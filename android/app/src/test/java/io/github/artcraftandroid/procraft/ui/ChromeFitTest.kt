@@ -30,15 +30,15 @@ class ChromeFitTest {
         // down to a phone's 300 across (#318: on a Galaxy A30s, narrower than 354, the tools had
         // covered Selection and Transform)
         for (width in widths(300, 2000)) assertTrue("$width", Pc.barFit(width).needs <= width)
-        assertEquals(26.dp, Pc.barFit(300.dp).button)
-        assertEquals(28.dp, Pc.barFit(340.dp).button)
-        assertEquals(32.dp, Pc.barFit(360.dp).button)
+        assertEquals(23.dp, Pc.barFit(300.dp).button)
+        assertEquals(26.dp, Pc.barFit(340.dp).button)
+        assertEquals(28.dp, Pc.barFit(360.dp).button)
     }
 
     @Test
     fun aTopBarButtonsGlyphShrinksOnlyBelowThirtyTwo() {
         for (width in listOf(32.dp, 36.dp, 44.dp)) assertEquals(1f, Pc.barGlyphScale(width))
-        assertEquals(26f / 32f, Pc.barGlyphScale(26.dp), 1e-4f)
+        assertEquals(23f / 32f, Pc.barGlyphScale(23.dp), 1e-4f)
         // so the glyphs crowd no more than on the 32 step (the tools' 44 frame on a 32 pitch)
         for (width in widths(300, 353)) {
             val fit = Pc.barFit(width)
@@ -48,10 +48,11 @@ class ChromeFitTest {
 
     @Test
     fun panelsStillHangFromTheirButtons() {
-        // the bar at 411: 8 margins and 36 buttons, nothing between them
-        assertEquals(26.dp, Pc.toolCentreFromRight(0, 411.dp))
-        assertEquals(170.dp, Pc.toolCentreFromRight(4, 411.dp))
-        assertEquals(84.dp, Pc.actionCentre(0, 411.dp))
+        // the bar at 411: 4 margins and 32 buttons, nothing between them (five actions now)
+        assertEquals(20.dp, Pc.toolCentreFromRight(0, 411.dp))
+        assertEquals(148.dp, Pc.toolCentreFromRight(4, 411.dp))
+        assertEquals(78.dp, Pc.actionCentre(0, 411.dp))
+        assertEquals(206.dp, Pc.actionCentre(4, 411.dp))
         // on a tablet, as ever
         assertEquals(62.dp, Pc.toolCentreFromRight(0, 1200.dp))
         assertEquals(342.dp, Pc.toolCentreFromRight(4, 1200.dp))
@@ -81,6 +82,6 @@ class ChromeFitTest {
             }
         }
         // the colour panel in a window 411 wide, which ran 28 off its right edge
-        assertEquals(17.5.dp, popoverPlace(376.dp, 411.dp - 26.dp, 411.dp, sideBarClear).left)
+        assertEquals(17.5.dp, popoverPlace(376.dp, 411.dp - 20.dp, 411.dp, sideBarClear).left)
     }
 }
