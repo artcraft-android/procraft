@@ -800,6 +800,9 @@ impl CanvasSession {
             let before = steps(st);
             st.end_transform(commit);
             st.flush();
+            if commit {
+                st.settle_place_return();
+            }
             if commit && st.selection.is_some() {
                 let made =
                     st.canvas.as_deref().and_then(procraft_gpu::Canvas::undo_step).filter(|_| steps(st) > before);
