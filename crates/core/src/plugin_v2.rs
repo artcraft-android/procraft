@@ -251,7 +251,7 @@ pub(crate) fn read_package(zip: &ZipReader<'_>) -> Result<Package, Refusal> {
         files.push((name, data));
     }
     let manifest = read_manifest(&text, listed)?;
-    Ok(Package { manifest, text, files })
+    Ok(Package { manifest, text, files, decoded_brushes: None })
 }
 
 #[derive(Serialize, Deserialize)]
