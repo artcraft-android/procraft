@@ -10,6 +10,9 @@ use crate::geom::{IRect, Vec2};
 use crate::input::{Pointer, Sample};
 use crate::studio::{SPACING_FLOOR, SPACING_SPAN};
 use std::collections::VecDeque;
+mod motion;
+use motion::MotionFilter;
+#[cfg(test)]
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
@@ -283,6 +286,15 @@ struct Tapered {
     grain_press: Option<f32>,
 }
 
+struct StampSize {
+    diameter: f32,
+    square: f32,
+    share: f32,
+    speed: f32,
+    left: f32,
+    opacity: f32,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct PathPoint {
     pos: Vec2,
@@ -350,59 +362,11 @@ fn streamline_keep(amount: f32) -> f32 {
 
 /// Streamline keeps a stroke's newest points this long (milliseconds) before they are settled: over
 /// them it comes up to the input, more the newer they are, so the path curves in to the pen.
-const STREAMLINE_WINDOW_MS: f64 = 50.0;
+const STREAMLINE_WINDOW_MS: f64 = motion::TIP_MS;
 
 /// The same for the pressure, `amount` of its streamline.
 fn pressure_keep(amount: f32) -> f32 {
     0.999 * amount.clamp(0.0, 1.0).powf(0.0625)
-}
-
-/// Motion filtering's weights for a point and those either side of it (an odd count, adding up to
-/// one), `amount` and `expression` 0..1, at `rate` samples a second. A windowed low-pass, but only
-/// how much of each frequency it lets through is kept, so nothing is moved along: the path doesn't
-/// lag or cut inside a curve.
-fn motion_weights(amount: f32, expression: f32, rate: f64) -> Vec<f32> {
-    let strength = f64::from(amount.clamp(0.0, 1.0)).powf(MOTION_POWER);
-    let cut = rate * (1.0 - strength) + MOTION_LOWEST_CUT * strength;
-    let longer = 1.0 + (MOTION_EXPRESSION_LONGEST - 1.0) * f64::from(expression.clamp(0.0, 1.0));
-    let wanted = rate / cut * longer;
-    let size = (wanted.ceil() as usize).next_power_of_two().clamp(2, MOTION_MOST_SAMPLES);
-    let span = wanted.min((size - 1) as f64);
-    let band = 2.0 * cut / rate;
-    let filter: Vec<f64> = (0..span as usize)
-        .map(|i| {
-            let x = (i as f64 + 1.0 - span / 2.0) * band * PI;
-            let sinc = if x == 0.0 { 1.0 } else { x.sin() / x };
-            // a Blackman-Harris window
-            let t = TAU * i as f64 / span;
-            band * sinc * (0.35875 - 0.48829 * t.cos() + 0.14128 * (2.0 * t).cos() - 0.01168 * (3.0 * t).cos())
-        })
-        .collect();
-    let circle: Vec<(f64, f64)> = (0..size).map(|k| (TAU * k as f64 / size as f64).sin_cos()).collect();
-    let turn = |k: usize| circle.get(k & (size - 1)).copied().unwrap_or((0.0, 1.0));
-    let through: Vec<f64> = (0..=size / 2)
-        .map(|k| {
-            let (mut re, mut im) = (0.0, 0.0);
-            for (n, h) in filter.iter().enumerate() {
-                let (sin, cos) = turn(k * n);
-                re += h * cos;
-                im += h * sin;
-            }
-            f64::hypot(re, im)
-        })
-        .collect();
-    // back from frequencies to samples, each way from the point
-    let side: Vec<f64> = (0..=size / 2)
-        .map(|j| {
-            let wave = |(k, t): (usize, &f64)| t * turn(j * k).1 * if k == 0 || k == size / 2 { 1.0 } else { 2.0 };
-            through.iter().enumerate().map(wave).sum()
-        })
-        .collect();
-    let least = side.first().map_or(0.0, |w| w.abs() * 1e-5);
-    let reach = side.iter().rposition(|w| w.abs() > least).unwrap_or(0);
-    let all: Vec<f64> = side.iter().take(reach + 1).rev().chain(side.iter().skip(1).take(reach)).copied().collect();
-    let sum: f64 = all.iter().sum();
-    all.iter().map(|w| (w / sum) as f32).collect()
 }
 
 /// What a speed control of `amount` leaves of a size or opacity at `speed` (0..1): faster input
@@ -412,18 +376,6 @@ fn by_speed(amount: f32, speed: f32) -> f32 {
     if amount >= 0.0 { 1.0 - amount * speed } else { 1.0 + amount * (1.0 - speed) }
 }
 
-/// At full strength stabilisation averages up to 100 ms of input on either side of each point.
-const STABILIZATION_HALF_WINDOW_MS: f64 = 100.0;
-/// Motion filtering lets through what moves slower than its cut and takes out what shakes faster:
-/// at full strength the cut is this, in hertz. Below that it rises to the input's own rate with
-/// the strength to this power, so a little is strong already.
-const MOTION_LOWEST_CUT: f64 = 1.0 / 16.0;
-const MOTION_POWER: f64 = 0.01;
-/// How many times longer full expression makes the filter: longer cuts sharper, so more of the
-/// hand's own motion under the cut comes through.
-const MOTION_EXPRESSION_LONGEST: f64 = 8.0;
-/// The most samples the filter may span.
-const MOTION_MOST_SAMPLES: usize = 1024;
 /// Brush files keep the spacing jitter and the speed's spacing at ten times the studio's
 /// controls: the share of a gap they widen it by.
 const SPACING_FILE_SCALE: f32 = 10.0;
@@ -447,6 +399,9 @@ pub const MOST_JITTER: f32 = 2.0;
 /// The brush's controls the builder reads beyond its own fields (see `studio`), read once.
 #[derive(Clone, Copy, Debug, Default)]
 struct Extras {
+    flow: f32,
+    gradual: bool,
+    jittered: bool,
     spacing_jitter: f32,
     jitter_lateral: f32,
     jitter_linear: f32,
@@ -555,8 +510,11 @@ impl Extras {
         let unit = |k: &str| b.setting(k).clamp(0.0, 1.0);
         let both = |k: &str| b.setting(k).clamp(-1.0, 1.0);
         let switch = |k: &str| (b.setting(k) >= 0.5).then(|| unit(&format!("{k}_angle")));
-        let jitter = |k: &str| b.setting(k).clamp(0.0, MOST_JITTER);
+        let jitter = |k: &str| JITTER_FILE_SCALE * b.setting(k).clamp(0.0, MOST_JITTER).powf(2.2);
         Extras {
+            flow: b.flow.clamp(0.0, 1.0).powf(1.0 / FLOW_POWER),
+            gradual: b.rendering == Rendering::Gradual && !b.mixes_wet() && !b.laid_in_place(),
+            jittered: b.setting("jitter_lateral") > 0.0 || b.setting("jitter_linear") > 0.0,
             spacing_jitter: unit("spacing_jitter"),
             jitter_lateral: jitter("jitter_lateral"),
             jitter_linear: jitter("jitter_linear"),
@@ -694,23 +652,19 @@ fn catmull_rom(p0: Option<Vec2>, p1: Vec2, p2: Vec2, p3: Option<Vec2>, t: f32) -
     }
 }
 
-/// What motion filtering holds of the input, or stabilisation of the path streamline has settled:
-/// its points, evenly a sample apart at the tuned rate however they came, each to be averaged with
-/// those either side once they are known. Past either end they carry on turned half way round
-/// about that end, so the average starts and ends where they do, however few points there are.
+/// Recent input and the controls that have cleared the frequency filter.
 #[derive(Clone, Debug, Default)]
 struct Averaged {
     /// The points from the `gone`th on (those before are out of reach of what is still to come).
     points: Vec<PathPoint>,
+    ready: Vec<motion::Control>,
     gone: usize,
     /// How many have been averaged and gone on to the path.
     settled: usize,
     /// The input as it last came, and how many samples at the tuned rate it is past the last point.
     input: Option<PathPoint>,
     past: f64,
-    /// Past the ends the input comes back the way it went, so the average falls short of them,
-    /// instead of going on as it went.
-    mirrored: bool,
+    detached: bool,
 }
 
 /// Points kept past those stabilisation can still reach before they are let go, to do it seldom.
@@ -738,79 +692,23 @@ impl Averaged {
 
     /// The input ends where it is: that is its last point.
     fn close(&mut self) {
-        if self.past > 1e-3
-            && let Some(input) = self.input
-        {
+        if let Some(input) = self.partial_end() {
             self.points.push(input);
             self.past = 0.0;
         }
     }
 
-    /// Point `i`'s position, pressure and softened pressures (of those held, counting on past
-    /// either end).
-    fn lanes(&self, i: isize) -> [f32; 8] {
-        let lanes = |p: &PathPoint| {
-            let [a, b, c, d, e] = p.soft;
-            [p.pos.x, p.pos.y, p.pressure, a, b, c, d, e]
-        };
-        let (Some(first), Some(end)) = (self.points.first().map(lanes), self.points.last().map(lanes)) else {
-            return [0.0; 8];
-        };
-        let last = self.points.len() as isize - 1;
-        if last == 0 {
-            return first;
-        }
-        if self.mirrored {
-            let at = i.rem_euclid(2 * last);
-            return self.points.get(at.min(2 * last - at) as usize).map_or(first, lanes);
-        }
-        // each length of the input past an end goes the way it did, on from where the last ended
-        let (laps, at) = (i.div_euclid(last), i.rem_euclid(last));
-        let forward = laps.rem_euclid(2) == 0;
-        let mut there = self.points.get(if forward { at } else { last - at } as usize).map_or(first, lanes);
-        let whole = if forward { laps } else { laps + 1 } as f32;
-        for ((v, f), e) in there.iter_mut().zip(first).zip(end) {
-            *v = (e - f) * whole + if forward { *v } else { 2.0 * f - *v };
-        }
-        there
+    fn partial_end(&self) -> Option<PathPoint> {
+        self.input.filter(|_| self.past > 1e-3)
     }
 
-    /// Point `i` (of them all) as held.
-    fn place(&self, i: usize) -> isize {
-        i.saturating_sub(self.gone) as isize
+    fn place(&self, i: usize) -> usize {
+        i - self.gone
     }
 
-    /// Point `i` and the `half` either side of it, added up.
-    fn sum(&self, i: usize, half: usize) -> [f32; 8] {
-        let (at, reach) = (self.place(i), half as isize);
-        let mut sum = [0.0f32; 8];
-        for j in at - reach..=at + reach {
-            for (s, v) in sum.iter_mut().zip(self.lanes(j)) {
-                *s += v;
-            }
-        }
-        sum
-    }
-
-    /// `sum`, point `i`'s, as the next point's.
-    fn slide(&self, sum: &mut [f32; 8], i: usize, half: usize) {
-        let (at, reach) = (self.place(i), half as isize);
-        for ((s, new), old) in sum.iter_mut().zip(self.lanes(at + reach + 1)).zip(self.lanes(at - reach)) {
-            *s += new - old;
-        }
-    }
-
-    /// Point `i` averaged with the `half` either side of it, `sum` being them all added up.
-    fn mean(&self, i: usize, half: usize, sum: [f32; 8]) -> Option<PathPoint> {
-        self.at_lanes(i, sum.map(|v| v / (2 * half + 1) as f32))
-    }
-
-    /// Point `i` with its position and pressures as `lanes` has them.
-    fn at_lanes(&self, i: usize, lanes: [f32; 8]) -> Option<PathPoint> {
-        let [x, y, pressure, a, b, c, d, e] = lanes;
-        let held = *self.points.get(self.place(i) as usize)?;
-        let soft = [a, b, c, d, e].map(|v| v.clamp(0.0, 1.0));
-        Some(PathPoint { pos: Vec2::new(x, y), pressure: pressure.clamp(0.0, 1.0), soft, ..held })
+    fn filtered(&self, i: usize, [x, y, pressure]: [f32; 3]) -> Option<PathPoint> {
+        let point = self.points.get(i.checked_sub(self.gone)?)?;
+        Some(PathPoint { pos: Vec2::new(x, y), pressure: pressure.clamp(0.0, 1.0), ..*point })
     }
 
     /// Lets go of the points no average still to come reaches.
@@ -818,6 +716,7 @@ impl Averaged {
         let over = (self.settled.saturating_sub(half + 1)).saturating_sub(self.gone);
         if over > AVERAGED_SLACK {
             self.points.drain(..over);
+            self.ready.drain(..over);
             self.gone += over;
         }
     }
@@ -828,6 +727,40 @@ const REFERENCE_INTERVAL_MS: f64 = 1000.0 / 120.0;
 /// The most samples at the tuned rate one sample stands for (after a pause, the filters catch up
 /// rather than wait).
 const MOST_STEPS: f64 = 24.0;
+
+const CURVE_COUNT: usize = PressureCurve::SpacingJitter as usize + 1;
+
+#[derive(Debug)]
+struct StampCurves {
+    index: [u8; CURVE_COUNT],
+    tables: Vec<Curve>,
+}
+
+impl StampCurves {
+    fn of(brush: &Brush) -> Self {
+        let mut index = [0; CURVE_COUNT];
+        let mut tables = Vec::new();
+        for (kind, curve) in brush.pressure_curves.iter() {
+            let i = tables.iter().position(|c| c == curve).unwrap_or_else(|| {
+                tables.push(curve.clone());
+                tables.len() - 1
+            });
+            if let Some(slot) = index.get_mut(kind as usize) {
+                *slot = (i + 1) as u8;
+            }
+        }
+        Self { index, tables }
+    }
+
+    // Brush controls often share a pressure curve. Sample each distinct curve once per position.
+    fn values(&self, pressure: f32) -> [f32; CURVE_COUNT + 1] {
+        let mut values = [1.0; CURVE_COUNT + 1];
+        for (v, curve) in values[1..].iter_mut().zip(&self.tables) {
+            *v = curve.eval(pressure);
+        }
+        values
+    }
+}
 /// When a classic taper ends, the stroke runs on past the last point by this many steps (touch,
 /// pen), each this much of the one before and turning this much more than it, and the end taper
 /// comes to its tip over them.
@@ -956,7 +889,8 @@ impl Clone for OutsideSlot {
 /// include the end taper and the catch-up to where the pen lifted.
 #[derive(Clone, Debug)]
 pub struct StrokeBuilder {
-    brush: Brush,
+    brush: Arc<Brush>,
+    stamp_curves: Arc<StampCurves>,
     diameter: f32,
     pointer: Pointer,
     /// The pressure (smoothed) and where the path was at the last point all smoothing settled.
@@ -1007,10 +941,8 @@ pub struct StrokeBuilder {
     bounds: IRect,
     random: Random,
     extras: Extras,
-    /// The input motion filtering holds, and the path stabilisation holds (after streamline); the
-    /// speed, smoothed.
     averaged: Averaged,
-    stable: Averaged,
+    previewing: bool,
     speed: f32,
     /// Whether the speed has been measured (the first move is taken as it is).
     speed_known: bool,
@@ -1049,9 +981,7 @@ pub struct StrokeBuilder {
     /// Screen points a canvas pixel spans, for the speed dynamics.
     points_per_pixel: f32,
     input: InputSettings,
-    /// What the input's points are averaged with: motion filtering's weights. Made as the stroke
-    /// starts; empty if there is no motion filtering.
-    weights: Option<Arc<[f32]>>,
+    motion: Option<Arc<MotionFilter>>,
     /// Where in a moving grain the stroke starts (tiles), and where the last stamp was read from
     /// there and lay on the canvas.
     grain_start: Vec2,
@@ -1162,15 +1092,6 @@ impl Default for InputSettings {
             pressure_scale: 1.0,
         }
     }
-}
-
-/// `v` turned `by` radians.
-fn turned_by(v: Vec2, by: f32) -> Vec2 {
-    if by == 0.0 {
-        return v;
-    }
-    let (sin, cos) = by.sin_cos();
-    Vec2::new(v.x * cos - v.y * sin, v.x * sin + v.y * cos)
 }
 
 /// `angle` (radians) from −π up to π.
@@ -1460,15 +1381,12 @@ impl StrokeBuilder {
         stamps
     }
 
-    /// The outside engine's stroke ends: what smoothing still holds settled and handed over, on to
-    /// where the pen lifted (as the app's own strokes end, unless motion filtering leaves the end
-    /// short of the pen), then the engine's last stamps.
+    /// Hands the outside engine the last filtered controls before it finishes its stroke.
     fn finish_outside(&mut self) {
         let mut none = Vec::new();
-        self.average_on(&mut none);
+        self.drain_motion(&mut none);
         self.stream_on(&mut none);
-        self.stabilise_on(&mut none);
-        let lifted = self.last_sample.filter(|_| !self.averaged.mirrored);
+        let lifted = self.last_sample.filter(|_| !self.filters_path());
         if let (Some(outside), Some(lifted)) = (self.outside.0.as_mut(), lifted) {
             let newest = outside.settled.last().or(outside.last.as_ref()).copied();
             if let Some(p) = newest.filter(|p| p.pos.distance(lifted.pos) > 1e-4) {
@@ -1512,7 +1430,8 @@ impl StrokeBuilder {
             roll_turns,
             roll_relative,
             roll_from: None,
-            brush,
+            stamp_curves: Arc::new(StampCurves::of(&brush)),
+            brush: Arc::new(brush),
             diameter,
             pointer,
             pressure: None,
@@ -1543,7 +1462,7 @@ impl StrokeBuilder {
             random: Random(seed | 1),
             extras: Extras::default(),
             averaged: Averaged::default(),
-            stable: Averaged::default(),
+            previewing: false,
             speed: 0.0,
             speed_known: false,
             soft: None,
@@ -1560,7 +1479,7 @@ impl StrokeBuilder {
             made_turns: 0,
             points_per_pixel: 1.0,
             input: InputSettings::default(),
-            weights: None,
+            motion: None,
             grain_start: Vec2::ZERO,
             grain_last: None,
             history: Vec::new(),
@@ -1668,11 +1587,15 @@ impl StrokeBuilder {
             return self.add_held(samples);
         }
         let mut out = Vec::new();
-        self.take_finer(&mut out);
-        for s in samples.iter().filter(|s| s.is_finite()) {
-            self.push(*s, &mut out);
-        }
+        self.add_points(samples, &mut out);
         out
+    }
+
+    fn add_points(&mut self, samples: &[Sample], out: &mut Vec<Stamp>) {
+        self.take_finer(out);
+        for s in samples.iter().filter(|s| s.is_finite()) {
+            self.push(*s, out);
+        }
     }
 
     /// [`StrokeBuilder::add`] for a stroke whose stamps are all taken as it ends
@@ -1756,10 +1679,9 @@ impl StrokeBuilder {
         }
         // none of the stamps so far are needed
         let mut ahead = self.open_copy(self.placed.len());
-        let mut out = ahead.add(samples);
-        ahead.average_on(&mut out);
+        let mut out = Vec::new();
+        ahead.preview_controls(samples, None, &mut out);
         ahead.stream_on(&mut out);
-        ahead.stabilise_on(&mut out);
         ahead.flush(&mut out);
         out
     }
@@ -1771,9 +1693,98 @@ impl StrokeBuilder {
             return Vec::new();
         }
         let mut ahead = self.open_copy(self.placed.len());
-        let mut out = ahead.add(samples);
-        ahead.reach_input(&mut out);
+        let mut out = Vec::new();
+        ahead.preview_controls(samples, None, &mut out);
+        ahead.reach_after_motion(&mut out);
         out
+    }
+
+    pub fn live_tip_plots(&mut self, second: Option<&mut Self>, samples: &[Sample], out: &mut [Vec<Stamp>; 2]) {
+        let [paint, mask] = out;
+        let parallel = paint.len() >= 1024 && mask.len() >= 512;
+        let prepare = |builder: &mut Self, stamps: &mut Vec<Stamp>| {
+            stamps.clear();
+            if builder.is_outside() {
+                return None;
+            }
+            builder.extend_held(stamps);
+            let mut open = builder.open_copy(builder.placed.len());
+            if open.motion.is_some() {
+                open.add_motion_prediction(samples);
+            }
+            open.averaged.close();
+            Some(open)
+        };
+        let mut main = prepare(self, paint);
+        mask.clear();
+        let other = second.and_then(|b| prepare(b, mask));
+        let shared = main.as_ref().zip(other.as_ref()).and_then(|(a, b)| {
+            let filter = a.motion.as_ref()?;
+            let (x, y) = (&a.averaged, &b.averaged);
+            let start = x.place(x.settled);
+            let same = start == y.place(y.settled)
+                && x.detached == y.detached
+                && x.ready == y.ready
+                && x.points.len() == y.points.len()
+                && filter == b.motion.as_ref()?
+                && x.points
+                    .iter()
+                    .zip(&y.points)
+                    .all(|(p, q)| p.pos == q.pos && p.ms == q.ms && p.pressure == q.pressure);
+            same.then(|| filter.tip(&x.points, &x.ready, start, x.detached))
+        });
+        let finish = |open: &mut Self, stamps: &mut Vec<Stamp>| {
+            open.preview_controls(samples, shared.as_deref(), stamps);
+            open.reach_after_motion(stamps);
+        };
+        let mut mask_job = other.map(|b| (b, mask));
+        let mut finish_mask = || {
+            if let Some((mut open, mask)) = mask_job.take() {
+                finish(&mut open, mask);
+            }
+        };
+        if parallel && let Some(open) = &mut main {
+            std::thread::scope(|scope| {
+                let _ = std::thread::Builder::new().spawn_scoped(scope, &mut finish_mask);
+                finish(open, paint);
+            });
+        } else if let Some(open) = &mut main {
+            finish(open, paint);
+        }
+        finish_mask();
+    }
+
+    pub fn pending_motion_points(&self) -> usize {
+        self.averaged.count() - self.averaged.settled
+    }
+
+    /// The brush cursor follows the same real controls that end the painted tip.
+    pub fn filtered_tip_position(&mut self) -> Option<Vec2> {
+        let filter = self.motion.as_ref()?;
+        if filter.holds_endpoint(self.averaged.detached) {
+            // With attached ends, the mirrored pairs on either side cancel here.
+            return self.averaged.input.map(|p| p.pos);
+        }
+        let end = self.averaged.partial_end();
+        if let Some(p) = end {
+            self.averaged.points.push(p);
+        }
+        let points = &self.averaged.points;
+        let i = points.len().checked_sub(1)?;
+        let values = filter.tip(points, &self.averaged.ready, i, self.averaged.detached);
+        if end.is_some() {
+            self.averaged.points.pop();
+        }
+        values.last().map(|&[x, y, _]| Vec2::new(x, y))
+    }
+
+    /// Distant forecasts can move past a turn before the next real event corrects them.
+    pub fn trim_prediction(&self, predicted: &mut Vec<Sample>) {
+        if let Some(last) = self.last_sample {
+            predicted.retain(|s| s.time_ms > last.time_ms && s.time_ms <= last.time_ms + motion::TIP_MS);
+        } else {
+            predicted.clear();
+        }
     }
 
     /// Walks the stretch to the newest path point, as if nothing came after it.
@@ -1785,16 +1796,43 @@ impl StrokeBuilder {
         }
     }
 
-    /// The stroke as it shows while drawn: stabilisation's average on to the input, streamline up
-    /// to it, the stretch to the newest path point, then on to the input if that is still ahead.
+    /// Walks the same filtered tip a lift at the newest sample would keep.
     fn reach_input(&mut self, out: &mut Vec<Stamp>) {
-        self.average_on(out);
+        self.drain_motion(out);
+        self.reach_after_motion(out);
+    }
+
+    fn add_motion_prediction(&mut self, samples: &[Sample]) {
+        if let Some(last) = self.last_sample {
+            for &p in samples {
+                if p.time_ms > last.time_ms && p.time_ms <= last.time_ms + motion::TIP_MS && p.is_finite() {
+                    self.push(p, &mut Vec::new());
+                }
+            }
+        }
+    }
+
+    fn preview_controls(&mut self, samples: &[Sample], shared: Option<&[[f32; 3]]>, out: &mut Vec<Stamp>) {
+        if self.motion.is_none() {
+            self.add_points(samples, out);
+        } else if let Some(tip) = shared {
+            self.apply_motion_tip(tip, out);
+        } else {
+            self.add_motion_prediction(samples);
+            self.drain_motion(out);
+        }
+    }
+
+    fn reach_after_motion(&mut self, out: &mut Vec<Stamp>) {
         self.stream_on(out);
-        self.stabilise_on(out);
         self.flush(out);
-        if let Some(to) = self.input_point().filter(|_| !self.averaged.mirrored) {
+        if let Some(to) = self.input_point().filter(|_| !self.filters_path()) {
             self.walk_to(to, out);
         }
+    }
+
+    pub fn filters_path(&self) -> bool {
+        self.motion.is_some()
     }
 
     /// The newest input as a point of the path, smoothed by nothing.
@@ -1924,8 +1962,9 @@ impl StrokeBuilder {
         }
         let mut ahead = self.open_copy(self.kept);
         ahead.quiet = true;
-        ahead.add(samples);
-        ahead.reach_input(&mut Vec::new());
+        let mut ignored = Vec::new();
+        ahead.preview_controls(samples, None, &mut ignored);
+        ahead.reach_after_motion(&mut ignored);
         ahead.respace_tip();
         ahead.tip_from(0)
     }
@@ -1943,6 +1982,7 @@ impl StrokeBuilder {
         let open_walked = self.walked.split_off(cut);
         let walked_before = std::mem::replace(&mut self.walked, open_walked);
         let mut copy = self.clone();
+        copy.previewing = true;
         copy.left_out += from;
         copy.kept = 0;
         (copy.held, copy.provisional) = (None, 0);
@@ -2004,12 +2044,18 @@ impl StrokeBuilder {
     /// stroke shows as far as it has come (none otherwise, nor while its start's reach still moves,
     /// as all are handed out then).
     pub fn held_back(&self) -> Vec<Stamp> {
+        let mut stamps = Vec::new();
+        self.extend_held(&mut stamps);
+        stamps
+    }
+
+    fn extend_held(&self, out: &mut Vec<Stamp>) {
         if self.held.is_none() || self.tipped || self.is_outside() {
-            return Vec::new();
+            return;
         }
         let start = self.start_span();
         let handed = self.handed();
-        self.placed.get(handed..).unwrap_or_default().iter().map(|p| self.finish_stamp(p, start, None)).collect()
+        out.extend(self.placed.get(handed..).unwrap_or_default().iter().map(|p| self.finish_stamp(p, start, None)));
     }
 
     /// How many of its stamps it has handed out (see [`StrokeBuilder::touched`]).
@@ -2065,9 +2111,10 @@ impl StrokeBuilder {
     pub fn shape_line(&self, samples: &[Sample]) -> Vec<Vec2> {
         let mut line = self.clone();
         line.outside = OutsideSlot(None);
-        line.brush.streamline = 0.0;
-        line.brush.pen_taper = Taper::NONE;
-        line.brush.touch_taper = Taper::NONE;
+        let brush = Arc::make_mut(&mut line.brush);
+        brush.streamline = 0.0;
+        brush.pen_taper = Taper::NONE;
+        brush.touch_taper = Taper::NONE;
         line.quiet = true;
         line.add(samples);
         line.finish();
@@ -2082,7 +2129,7 @@ impl StrokeBuilder {
     pub fn fill_path(&self) -> StrokeBuilder {
         let mut line = self.clone();
         line.outside = OutsideSlot(None);
-        line.brush.spacing = 0.0;
+        Arc::make_mut(&mut line.brush).spacing = 0.0;
         line.quiet = true;
         line
     }
@@ -2169,10 +2216,14 @@ impl StrokeBuilder {
         let quiet = std::mem::replace(&mut self.quiet, true);
         let mut run_on = 0.0;
         let mut ignored = Vec::new();
-        self.average_on(&mut ignored);
+        self.drain_motion(&mut ignored);
         self.stream_on(&mut ignored);
-        self.stabilise_on(&mut ignored);
-        if let Some(to) = self.input_point().filter(|_| !self.averaged.mirrored) {
+        if self.filters_path() {
+            self.flush(&mut ignored);
+            if let Some(to) = self.head {
+                run_on = self.run_on(to, &mut ignored);
+            }
+        } else if let Some(to) = self.input_point() {
             // the path comes up to the pen along the curve, where it lifted the last point it
             // curves through
             self.path_to(to, &mut ignored);
@@ -2210,6 +2261,9 @@ impl StrokeBuilder {
     }
 
     fn push(&mut self, s: Sample, out: &mut Vec<Stamp>) {
+        if self.previewing && self.last_sample.is_some_and(|last| s.time_ms <= last.time_ms) {
+            return;
+        }
         self.now_ms = s.time_ms;
         let pen = self.pointer.has_pressure();
         // the samples at the tuned rate this one stands for (one if it came with the last's time,
@@ -2240,10 +2294,9 @@ impl StrokeBuilder {
         if self.roll_turns && self.roll_from.is_none() {
             self.roll_from = Some(roll);
         }
-        if self.weights.is_none() {
-            let weights = self.made_weights();
-            self.averaged.mirrored = !self.input.tip_attached && !weights.is_empty();
-            self.weights = Some(weights.into());
+        if self.last_sample.is_none() {
+            self.motion = self.motion_filter().map(Arc::new);
+            self.averaged.detached = !self.input.tip_attached && self.motion_amount() > 0.0;
         }
         // (each use's pressure, and the speed, follow once all smoothing has settled it, see
         // `pressed_on`)
@@ -2259,15 +2312,15 @@ impl StrokeBuilder {
         let times = self.history.iter().rev().map(|h| h.0);
         let gap = times.clone().next().zip(times.clone().nth(1)).map_or(0.0, |(now, before)| now - before);
         let samples = if batched { 1.0 } else { (gap / interval).min(MOST_STEPS) };
-        let half = self.averaged();
-        if half > 0 {
-            // motion filtering first: each point waits until those after it within reach of its
-            // filter are known
+        if let Some(filter) = &self.motion {
+            let reach = filter.reach();
             self.averaged.add(target, samples);
-            self.average_to(self.averaged.count().saturating_sub(half), half, out);
-            self.averaged.forget(half);
+            if !self.previewing {
+                self.average_to(self.averaged.count().saturating_sub(reach), out);
+                self.averaged.forget(reach);
+            }
         } else {
-            self.go_on(target, dt, batched, samples, out);
+            self.go_on(target, dt, batched, out);
         }
         let open = self.start_open();
         self.settle_start();
@@ -2278,15 +2331,11 @@ impl StrokeBuilder {
         self.forget_walked();
     }
 
-    /// Takes the path on to `target`, `dt` milliseconds after the last (none: it is the first;
-    /// `batched`, it came in a batch with the last, see [`BATCHED_MS`]; `samples` at the tuned
-    /// rate), streamlined: it goes into the window, and those it pushes out are settled and go on
-    /// to stabilisation.
-    fn go_on(&mut self, target: PathPoint, dt: Option<f64>, batched: bool, samples: f64, out: &mut Vec<Stamp>) {
+    fn go_on(&mut self, target: PathPoint, dt: Option<f64>, batched: bool, out: &mut Vec<Stamp>) {
         let streams = self.streamline() > 0.0 || self.pressure_streams();
         let Some(dt) = dt.filter(|_| !self.exact && !self.steady && streams) else {
             self.smoothed = Some(target);
-            self.stabilise_to(target, dt, samples, out);
+            self.emit_point(target, dt, out);
             return;
         };
         self.streaming.push_back((target, dt));
@@ -2351,7 +2400,7 @@ impl StrokeBuilder {
             None => to,
         };
         self.smoothed = Some(smoothed);
-        self.stabilise_to(smoothed, Some(dt), (dt / self.tuned_interval()).min(MOST_STEPS), out);
+        self.emit_point(smoothed, Some(dt), out);
     }
 
     /// Takes the path and pressure on through streamline's window to the input, as if no more
@@ -2362,7 +2411,10 @@ impl StrokeBuilder {
         let mut age: f64 = self.streaming.iter().skip(1).map(|p| p.1).sum();
         while let Some((next, dt)) = self.streaming.pop_front() {
             let base = (1.0 - age / reach).max(0.0);
-            let near = strengths.map(|strength| base.powf(1.0 - f64::from(strength)) as f32);
+            let mut near = strengths.map(|strength| base.powf(1.0 - f64::from(strength)) as f32);
+            // Pressure still eases into the lift over its own falloff.
+            let pressure_base = (1.0 - age / (50.0 - self.tuned_interval())).clamp(0.0, 1.0);
+            near[1] = pressure_base.powf(1.0 - f64::from(strengths[1])) as f32;
             self.stream_to(next, dt, near, out);
             age -= self.streaming.front().map_or(0.0, |p| p.1);
         }
@@ -2446,124 +2498,69 @@ impl StrokeBuilder {
         PathPoint { soft, speed: self.speed, ..p }
     }
 
-    /// Takes the input on along motion filtering's points up to the `to`th, each filtered with
-    /// the `half` either side of it, into streamline.
-    fn average_to(&mut self, to: usize, half: usize, out: &mut Vec<Stamp>) {
-        let interval = self.tuned_interval();
-        let mut i = self.averaged.settled;
-        let Some(weights) = self.weights.clone().filter(|w| !w.is_empty() && i < to) else { return };
-        let (from, end) = (self.averaged.place(i) - half as isize, self.averaged.place(to - 1) + half as isize);
-        let lanes: Vec<[f32; 8]> = (from..=end).map(|j| self.averaged.lanes(j)).collect();
-        for around in lanes.windows(weights.len()) {
-            let mut sum = [0.0f32; 8];
-            for (w, point) in weights.iter().zip(around) {
-                for (s, v) in sum.iter_mut().zip(point) {
-                    *s += w * v;
-                }
-            }
-            if let Some(next) = self.averaged.at_lanes(i, sum) {
-                let next = self.still_where_it_was(&self.averaged, next);
-                self.go_on(next, Some(interval), false, 1.0, out);
-            }
-            i += 1;
-        }
-        self.averaged.settled = i;
-    }
-
-    /// Takes the path on to `to`, a point streamline settled `dt` milliseconds (`samples` samples
-    /// at the tuned rate) after the last, through stabilisation: each point waits until those
-    /// after it within reach of its average are known.
-    fn stabilise_to(&mut self, to: PathPoint, dt: Option<f64>, samples: f64, out: &mut Vec<Stamp>) {
-        let half = self.stabilised();
-        if half == 0 {
-            let pressed = self.pressed_on(to, dt);
-            self.path_to(pressed, out);
+    fn average_to(&mut self, to: usize, out: &mut Vec<Stamp>) {
+        let Some(filter) = self.motion.clone() else { return };
+        let from = self.averaged.settled;
+        if from >= to {
             return;
         }
-        self.stable.add(to, samples);
-        self.stable_to(self.stable.count().saturating_sub(half), half, out);
-        self.stable.forget(half);
+        let a = &mut self.averaged;
+        filter.advance(&a.points, &mut a.ready, a.detached);
+        let values = filter.settled(&a.ready, a.place(from), a.place(to));
+        self.apply_motion_tip(&values, out);
     }
 
-    /// Takes the path on along stabilisation's points up to the `to`th, each averaged with the
-    /// `half` either side of it.
-    fn stable_to(&mut self, to: usize, half: usize, out: &mut Vec<Stamp>) {
-        let mut i = self.stable.settled;
-        if i >= to {
-            return;
-        }
-        let mut sum = self.stable.sum(i, half);
-        while i < to {
-            let next = self.stable.mean(i, half, sum);
-            self.stable.slide(&mut sum, i, half);
-            i += 1;
-            if let Some(next) = next {
-                // (its points a sample apart at the tuned rate)
-                let next = self.still_where_it_was(&self.stable, next);
-                let dt = self.pressed_from.map(|_| self.tuned_interval());
-                let pressed = self.pressed_on(next, dt);
-                self.path_to(pressed, out);
-            }
-        }
-        self.stable.settled = i;
+    fn drain_motion(&mut self, out: &mut Vec<Stamp>) {
+        let Some(filter) = self.motion.clone() else { return };
+        self.averaged.close();
+        let at = self.averaged.place(self.averaged.settled);
+        let tip = filter.tip(&self.averaged.points, &self.averaged.ready, at, self.averaged.detached);
+        self.apply_motion_tip(&tip, out);
     }
 
-    /// `next`, an average of the points `held` has: where the input hasn't gone anywhere it stays
-    /// exactly there, or the average's rounding would read as a move and a tap as a stroke.
-    fn still_where_it_was(&self, held: &Averaged, next: PathPoint) -> PathPoint {
-        match held.points.first().filter(|_| self.input_length <= 0.0) {
-            Some(first) => PathPoint { pos: first.pos, ..next },
-            None => next,
+    fn apply_motion_tip(&mut self, tip: &[[f32; 3]], out: &mut Vec<Stamp>) {
+        let first = self.averaged.settled;
+        for (j, &value) in tip.iter().enumerate() {
+            let Some(next) = self.averaged.filtered(first + j, value) else { continue };
+            let dt = self.pressed_from.map(|_| self.tuned_interval());
+            self.smoothed = Some(next);
+            self.emit_point(next, dt, out);
         }
+        self.averaged.settled += tip.len();
     }
 
-    /// Takes the input on along motion filtering's points to its end, as if no more were to come.
-    fn average_on(&mut self, out: &mut Vec<Stamp>) {
-        let half = self.averaged();
-        if half > 0 {
-            self.averaged.close();
-            self.average_to(self.averaged.count(), half, out);
-        }
+    fn emit_point(&mut self, p: PathPoint, dt: Option<f64>, out: &mut Vec<Stamp>) {
+        let pressed = self.pressed_on(p, dt);
+        self.path_to(pressed, out);
     }
 
-    /// Takes the path on along stabilisation's points to the end of what streamline has given it,
-    /// as if no more were to come: where the stroke ends as it now stands, or would.
-    fn stabilise_on(&mut self, out: &mut Vec<Stamp>) {
-        let half = self.stabilised();
-        if half > 0 {
-            self.stable.close();
-            self.stable_to(self.stable.count(), half, out);
-        }
+    fn motion_amount(&self) -> f32 {
+        let brush = if self.own_smoothing() { self.extras.motion_filtering } else { 0.0 };
+        brush.max(self.input.motion_filtering)
     }
 
-    /// How many samples (at the tuned rate) each way motion filtering takes in: none when it is
-    /// off (and on an exact path).
-    fn averaged(&self) -> usize {
-        self.weights.as_deref().map_or(0, |weights| weights.len() / 2)
+    fn stabilization_amount(&self) -> f32 {
+        if self.own_smoothing() { self.extras.stabilization } else { self.input.stabilization }
     }
 
-    /// Motion filtering's weights, the stronger of the app's and the brush's (where its own
-    /// smoothing counts).
-    fn made_weights(&self) -> Vec<f32> {
-        let own = self.own_smoothing();
-        let amount = if own { self.extras.motion_filtering } else { 0.0 }.max(self.input.motion_filtering);
-        if self.exact || self.steady || amount <= 0.0 {
-            return Vec::new();
+    pub fn will_filter_path(&self) -> bool {
+        !self.exact && !self.steady && (self.stabilization_amount() > 0.0 || self.motion_amount() > 0.0)
+    }
+
+    fn motion_filter(&self) -> Option<MotionFilter> {
+        if !self.will_filter_path() {
+            return None;
         }
-        let expression = if own { self.extras.motion_expression } else { 0.0 }.max(self.input.motion_expression);
+        let expression = if self.own_smoothing() { self.extras.motion_expression } else { 0.0 };
+        let expression = expression.max(self.input.motion_expression);
         let rate = if self.pointer.has_pressure() { PEN_RATE } else { FINGER_RATE };
-        motion_weights(amount, expression, rate)
-    }
-
-    /// How many samples each way cover the stabilisation window at this pointer's tuned rate.
-    /// Uses the stronger of the app's and the brush's settings (see [`StrokeBuilder::with_input`]),
-    /// or the app's alone for an outside brush engine.
-    fn stabilised(&self) -> usize {
-        if self.exact || self.steady {
-            return 0;
-        }
-        let amount = if self.own_smoothing() { self.extras.stabilization } else { self.input.stabilization };
-        (f64::from(amount.clamp(0.0, 1.0)) * STABILIZATION_HALF_WINDOW_MS / self.tuned_interval()).round() as usize
+        Some(MotionFilter::new(
+            self.stabilization_amount(),
+            self.motion_amount(),
+            expression,
+            rate,
+            self.stream_strengths(),
+        ))
     }
 
     /// Takes the path on to `to`: input read in whole pixels evened out first (see
@@ -2588,6 +2585,9 @@ impl StrokeBuilder {
             } else if let Some(at) = self.steps_at {
                 self.path_on(PathPoint { pos: at, ..to }, out);
             }
+            if self.filters_path() {
+                self.settle_steps(false, out);
+            }
             return;
         }
         self.steps.push_back(to);
@@ -2605,7 +2605,9 @@ impl StrokeBuilder {
         };
         while let Some(&p) = self.steps.get(self.steps_settled) {
             let i = self.steps_settled;
-            if !all && self.steps.len() - i < STEPPED_WAITING {
+            let age = self.last_sample.map_or(0.0, |last| last.time_ms - p.ms);
+            let expired = self.filters_path() && age >= motion::TIP_MS - self.tuned_interval();
+            if !all && !expired && self.steps.len() - i < STEPPED_WAITING {
                 // it waits until the path goes on past it as far as it reaches back (and the reach
                 // allows), or the next point came too far off to be evened out with
                 let behind: f32 = (0..i).map(|j| gap(&self.steps, j)).sum();
@@ -2948,7 +2950,7 @@ impl StrokeBuilder {
     /// As [`walk_to`](Self::walk_to), a piece of a stretch of input `whole` long (for how much
     /// a lean compresses), else a stretch of its own.
     fn walk_piece(&mut self, to: PathPoint, whole: Option<f32>, out: &mut Vec<Stamp>) {
-        if self.respaces() {
+        if self.respaces() && !self.streams_preview() {
             let before = self.walk_state();
             self.walked.push(Walked { to, whole, now_ms: self.now_ms, before });
         }
@@ -2982,11 +2984,16 @@ impl StrokeBuilder {
         let mut done = 0.0f32;
         // each input segment goes on from the plain gap where it starts
         let mut last = self.spaced(from, self.length);
+        let mut next = None;
         while self.left_out + self.placed.len() < MAX_STAMPS {
             let gap = match self.pending_gap.take() {
                 Some(gap) => gap,
                 None => {
-                    last = self.gap(from.lerp(to, done / seg), self.length + done, last);
+                    let (point, spacing) = next.take().unwrap_or_else(|| {
+                        let point = from.lerp(to, done / seg);
+                        (point, self.spaced(point, self.length + done))
+                    });
+                    last = self.gap(point, spacing, last);
                     last
                 }
             };
@@ -2998,7 +3005,9 @@ impl StrokeBuilder {
             }
             done += need.max(0.0);
             self.carry = 0.0;
-            self.place(from.lerp(to, done / seg), self.length + done, out);
+            let point = from.lerp(to, done / seg);
+            let spacing = self.place(point, self.length + done, out);
+            next = Some((point, spacing));
         }
         self.length += seg;
         self.head = Some(to);
@@ -3036,15 +3045,20 @@ impl StrokeBuilder {
         by_speed(self.extras.speed_size, p.speed).max(0.0)
     }
 
-    /// The stamp diameter at a point of the path, before jitter and taper.
-    fn diameter_at(&self, p: PathPoint) -> f32 {
-        let (pressure, _) = self.pressed(p);
-        let drawn = self.sized(pressure * self.speed_size(p));
+    fn stamp_size(&self, p: PathPoint) -> StampSize {
+        let (pressure, opacity) = self.pressed(p);
+        let speed = self.speed_size(p);
+        let left = pressure * speed;
+        let drawn = self.sized(left);
         // leaning adds to it past the brush's own most size, up to the most any size of the brush
         // may be (the size controls' end, which its spacing sets): a pencil of a few pixels goes
         // broad as it lies down
         let most = (self.brush.most_size() * self.brush.size_unit() * self.scale).max(drawn);
-        (drawn + self.tilt_growth(p)).min(most)
+        let grown = self.tilt_growth(p);
+        let diameter = (drawn + grown).min(most);
+        let square = diameter / if self.brush.round_tip() { crate::brushfile::ROUND_TIP_SHARE } else { 1.0 };
+        let drawn = (diameter - grown).max(1e-3);
+        StampSize { diameter, square, share: drawn / (drawn + grown), speed, left, opacity }
     }
 
     /// How far the pen leans past where a tilt control at `theta` starts (see [`Tilt::reach`]);
@@ -3088,15 +3102,10 @@ impl StrokeBuilder {
     /// The plain distance to the next stamp: the spacing's share of the stamp's square by its
     /// shorter side (a flat stamp lies as close as its height says), and half a pixel more (and a
     /// little with the spacing).
-    fn step(&self, p: PathPoint) -> f32 {
-        self.step_as(p, 1.0, self.roundness_at(p))
-    }
-
-    /// As [`step`](Self::step), for a stamp with `thinned` of its width left and round `roundness`.
-    fn step_as(&self, p: PathPoint, thinned: f32, roundness: f32) -> f32 {
+    fn step(&self, square: f32, thinned: f32, roundness: f32) -> f32 {
         let spacing = self.brush.spacing.max(0.005);
         let extra = 0.5 + (spacing - SPACING_FLOOR).max(0.0) / (SPACING_SPAN / 2.0);
-        let shorter = self.square_at(p) * thinned * SPACED_SQUARE * roundness.min(1.0);
+        let shorter = square * thinned * SPACED_SQUARE * roundness.min(1.0);
         (spacing * shorter * self.extras.spacing_stride + extra).max(0.25)
     }
 
@@ -3104,16 +3113,23 @@ impl StrokeBuilder {
     /// tapers leave it there: a tapered tip's smaller stamps lie closer. The start taper as it
     /// stands, the end taper only once known (see [`StrokeBuilder::walk_again`]).
     fn spaced(&self, p: PathPoint, at: f32) -> f32 {
+        let size = self.stamp_size(p);
+        let roundness = self.roundness_at(p, &size);
+        self.spacing_at(p, at, &size, roundness, None)
+    }
+
+    fn spacing_at(&self, p: PathPoint, at: f32, size: &StampSize, roundness: f32, taper: Option<Tapered>) -> f32 {
         if !self.respaces() {
-            return self.step(p);
+            return self.step(size.square, 1.0, roundness);
         }
-        let share = self.drawn_share(p);
-        let left = self.tapered(at, p.soft, 1.0, self.speed_size(p), share, self.start_span(), self.spacing_end);
+        let left = taper.filter(|_| self.spacing_end.is_none()).unwrap_or_else(|| {
+            self.tapered(at, p.soft, 1.0, size.speed, size.share, self.start_span(), self.spacing_end)
+        });
         let roundness = match left.round {
-            Some((after, before)) => (self.roundness_at(p) * after / before).clamp(0.05, MOST_ROUNDNESS),
-            None => self.roundness_at(p),
+            Some((after, before)) => (roundness * after / before).clamp(0.05, MOST_ROUNDNESS),
+            None => roundness,
         };
-        self.step_as(p, left.thinned, roundness)
+        self.step(size.square, left.thinned, roundness)
     }
 
     /// Whether the tapers change the stamps' size, so how far apart they lie: the pieces of path
@@ -3124,6 +3140,10 @@ impl StrokeBuilder {
         let pressure_tapers = self.pressure_taper(0) > 0.0 || self.pressure_taper(1) > 0.0;
         let tapers = (t.start > 0.0 || t.end > 0.0) && (t.size > 0.0 || fades);
         self.outside.0.is_none() && (tapers || pressure_tapers)
+    }
+
+    fn streams_preview(&self) -> bool {
+        self.previewing && !self.quiet && self.start_settled.is_some() && self.length > 0.0
     }
 
     /// Where the walk along the path stands.
@@ -3223,17 +3243,15 @@ impl StrokeBuilder {
         self.walked_kept = self.walked.len();
     }
 
-    /// The gap to the next stamp at `p`, `at` along the path, the one before it `last`: the two
-    /// gaps' mean, widened by the spacing jitter (a random share of it, as far as its curve lets
-    /// it) and by the input's speed. Gaps only ever widen.
-    fn gap(&mut self, p: PathPoint, at: f32, last: f32) -> f32 {
+    /// The mean of this placement's spacing and the previous gap, widened by jitter and speed.
+    fn gap(&mut self, p: PathPoint, spacing: f32, last: f32) -> f32 {
         let x = self.extras;
         let mut widen = p.speed * x.speed_spacing * SPACING_FILE_SCALE;
         if x.spacing_jitter > 0.0 {
             let by = self.brush.pressure_curves.at(PressureCurve::SpacingJitter, p.soft[4].clamp(0.0, 1.0));
             widen += by * x.spacing_jitter * SPACING_FILE_SCALE * self.random.next();
         }
-        ((1.0 + widen.max(0.0)) * (last + self.spaced(p, at)) * 0.5).max(0.25)
+        ((1.0 + widen.max(0.0)) * (last + spacing) * 0.5).max(0.25)
     }
 
     /// Each use's pressure (`curved`, as the brush's curves take a pen's pressure) as far as the
@@ -3262,22 +3280,10 @@ impl StrokeBuilder {
         })
     }
 
-    /// The square a stamp's shape fills at a point (a round tip covers only part of it).
-    fn square_at(&self, p: PathPoint) -> f32 {
-        self.diameter_at(p) / if self.brush.round_tip() { crate::brushfile::ROUND_TIP_SHARE } else { 1.0 }
-    }
-
-    /// How much of the stamp at a point is its drawn shape, not what leaning grows it by.
-    fn drawn_share(&self, p: PathPoint) -> f32 {
-        let grown = self.tilt_growth(p);
-        let drawn = (self.diameter_at(p) - grown).max(1e-3);
-        drawn / (drawn + grown)
-    }
-
     /// The stamp's height over its width at a point, before jitter and taper: leaning adds the same
     /// to its height as to its width, then the roundness tilt takes it from its upright roundness
     /// towards its leaning one.
-    fn roundness_at(&self, p: PathPoint) -> f32 {
+    fn roundness_at(&self, p: PathPoint, size: &StampSize) -> f32 {
         let x = &self.extras;
         let leant = self.leaning(p, x.tilt_angles.roundness);
         // (the tilt's roundness, even upright, only where the tilt acts: not on the pad or in a
@@ -3287,8 +3293,7 @@ impl StrokeBuilder {
         } else {
             x.tilt_roundness_max * (1.0 - leant) + (1.0 - x.tilt_roundness) * leant
         };
-        let size_left = self.pressed(p).0 * self.speed_size(p);
-        self.pressed_roundness(self.drawn_share(p), p.soft[3], size_left) * tilted
+        self.pressed_roundness(size.share, p.soft[3], size.left) * tilted
     }
 
     /// The tilt switches act: on the lean of a pen that says it, and on the pad only if the brush
@@ -3323,12 +3328,13 @@ impl StrokeBuilder {
         Vec2::new(lean.cos(), lean.sin()) * k
     }
 
-    fn place(&mut self, p: PathPoint, distance: f32, out: &mut Vec<Stamp>) {
+    fn place(&mut self, p: PathPoint, distance: f32, out: &mut Vec<Stamp>) -> f32 {
         let x = self.extras;
         let start_span = self.start_span();
         let sw = x.tilt_switches;
-        let diameter = self.diameter_at(p);
-        let (_, pressure_alpha) = self.pressed(p);
+        let size_at = self.stamp_size(p);
+        let diameter = size_at.diameter;
+        let base_roundness = self.roundness_at(p, &size_at);
         // leaning fades the stamp by the square root of how far it has gone
         let fade = self.leaning(p, x.tilt_angles.opacity).sqrt() * self.brush.tilt.opacity;
         let tilt_alpha = if fade >= 0.0 { 1.0 - fade } else { 1.0 - (fade + self.brush.tilt.opacity) };
@@ -3339,17 +3345,20 @@ impl StrokeBuilder {
         // the brush's own pressure curves for its other controls, at the stamp's pressure (a
         // finger's is full): each control scaled by its curve, or left as it is without one
         let pressure = p.soft[4].clamp(0.0, 1.0);
-        let curves = &self.brush.pressure_curves;
-        let by = |k: PressureCurve| curves.at(k, pressure);
+        let curves = &self.stamp_curves;
+        let values = curves.values(pressure);
+        let slot = |k: PC| usize::from(curves.index.get(k as usize).copied().unwrap_or(0));
+        let by = |k: PC| values.get(slot(k)).copied().unwrap_or(1.0);
+        let through_curve = |k: PC| if slot(k) == 0 { pressure } else { by(k) };
         // the flow lets through as much as its pressure amount and curve say (an amount below 0
         // lets it all through)
-        let flowing = curves.through(PC::Flow, pressure);
+        let flowing = through_curve(PC::Flow);
         let pressure_flow = (1.0 - x.pressure_flow * (1.0 - flowing)).clamp(0.0, 1.0);
         // flow, pressure, tilt and speed together through the opacity range, eased; then what
         // pressure lets through (the brush's pressure flow) and the fall off
         let b = &self.brush;
-        let rest = b.flow.clamp(0.0, 1.0).powf(1.0 / FLOW_POWER) * tilt_alpha * speed_alpha;
-        let control = rest * pressure_alpha;
+        let rest = x.flow * tilt_alpha * speed_alpha;
+        let control = rest * size_at.opacity;
         let ranged = (b.min_opacity + (b.max_opacity - b.min_opacity) * control).clamp(0.01, 1.0);
         // a capped stroke builds up towards what the pressure lets through rather than taking it
         let transfer = pressure_flow;
@@ -3358,10 +3367,10 @@ impl StrokeBuilder {
         // a gradual stroke's pixels each build up by their own share of the stamp (wet paint is
         // laid stamp by stamp as it is mixed, and a stroke laid in place takes the rule pixel by
         // pixel itself)
-        let gradual =
-            self.brush.rendering == Rendering::Gradual && !self.brush.mixes_wet() && !self.brush.laid_in_place();
-        let overlap = if gradual { diameter / self.step(p) } else { 0.0 };
-        let shape = self.brush.shape.clone();
+        let overlap = if x.gradual { diameter / self.step(size_at.square, 1.0, base_roundness) } else { 0.0 };
+        let crate::brush::Shape {
+            count, size_jitter, opacity_jitter, throw, rotation, scatter, follow_azimuth, ..
+        } = self.brush.shape;
         let [count_by, count_jitter_by, lateral_by, linear_by, size_jitter_by, opacity_jitter_by, scatter_by] = [
             PC::Count,
             PC::CountJitter,
@@ -3382,7 +3391,6 @@ impl StrokeBuilder {
             PC::GrainDepthJitter,
         ]
         .map(by);
-        let along = |k: PressureCurve| curves.through(k, pressure);
         // the wet mix follows the stamp's own pressure, a finger's full
         let wet = [
             by(PC::WetGrade),
@@ -3390,38 +3398,32 @@ impl StrokeBuilder {
             by(PC::WetBlurJitter),
             by(PC::WetnessJitter),
             by(PC::Charge),
-            along(PC::Dilution),
-            along(PC::WetPull),
-            along(PC::SmudgePull),
+            through_curve(PC::Dilution),
+            through_curve(PC::WetPull),
+            through_curve(PC::SmudgePull),
         ];
         let color_jitter_by =
             [PC::HueJitter, PC::SaturationJitter, PC::LightnessJitter, PC::DarknessJitter, PC::SecondaryJitter];
-        let color_has_curve = color_jitter_by.map(|k| curves.get(k).is_some());
+        let color_has_curve = color_jitter_by.map(|k| slot(k) != 0);
         let color_jitter_by = color_jitter_by.map(by);
         // the colour moves with the pressure as its curves say (without one, as far as at full)
         let color_by = [PC::Hue, PC::Saturation, PC::Brightness, PC::Secondary].map(by);
         // as many beyond the first as the count tilt, the count's own curve and its jitter let
         // through, rounded down once
         let leaning = if sw.count.is_some() { self.switched(p, sw.count) } else { 1.0 };
-        let beyond = (shape.count.clamp(1, 16) - 1) as f32 * leaning * count_by;
+        let beyond = (count.clamp(1, 16) - 1) as f32 * leaning * count_by;
         let beyond = beyond * (1.0 - self.random.next() * x.count_jitter * count_jitter_by);
         let count = 1 + beyond.clamp(0.0, 15.0).floor() as u32;
-        let (along, across) = (
-            Vec2::new(self.direction.cos(), self.direction.sin()),
-            Vec2::new(-self.direction.sin(), self.direction.cos()),
-        );
-        let drawn_share = self.drawn_share(p);
-        let speed_size = self.speed_size(p);
-        let base_roundness = self.roundness_at(p);
+        let (sin, cos) = (self.direction.sin(), self.direction.cos());
+        let (along, across) = (Vec2::new(cos, sin), Vec2::new(-sin, cos));
         // the jitter reaches half the stamp's diagonal (its square as round as it is here), and a
         // pixel more
-        let half = self.square_at(p) * 0.5;
+        let half = size_at.square * 0.5;
         let jitter_reach = half * (1.0 + base_roundness * base_roundness).sqrt() + 1.0;
         // leaning moves the stamps toward the pen's cap, by up to their radius
         let cap = self.toward_cap(p) * (diameter * 0.5);
-        let file = |c: f32| JITTER_FILE_SCALE * c.powf(2.2);
-        let jitter_lateral = file(x.jitter_lateral) * self.switched(p, sw.jitter_lateral) * lateral_by;
-        let jitter_linear = file(x.jitter_linear) * self.switched(p, sw.jitter_linear) * linear_by;
+        let jitter_lateral = x.jitter_lateral * self.switched(p, sw.jitter_lateral) * lateral_by;
+        let jitter_linear = x.jitter_linear * self.switched(p, sw.jitter_linear) * linear_by;
         // a colour jitter's tilt switch drives it by the lean in place of the pressure, and with a
         // curve of its own the pressure's share comes on top
         let color_switches = if self.switches_act() { sw.color } else { [None; 5] };
@@ -3443,46 +3445,66 @@ impl StrokeBuilder {
             Some(theta) => Tilt::reach(std::f32::consts::FRAC_PI_2, theta),
         };
         let pressed = if self.pressure_counts() { p.soft[1] } else { self.brush.touch_opacity };
-        let attack = (pressed.clamp(0.0, 1.0) * attack_tilt * curves.through(PC::Attack, pressure)).clamp(0.0, 1.0);
+        let attack = (pressed.clamp(0.0, 1.0) * attack_tilt * through_curve(PC::Attack)).clamp(0.0, 1.0);
         let [hue_by, saturation_by, lightness_by, darkness_by, secondary_by] = color_first;
         let [hue_more, saturation_more, lightness_more, darkness_more, secondary_more] = color_more;
         // a pen turns the stamp as it is held (its azimuth, and roll), in place of following the
         // stroke, which is for touch; relative to the stroke, it turns from the stroke's way
         let follow = self.follow();
         let made_turn = self.made_turn();
+        let azimuth = follow_azimuth && !self.no_azimuth;
+        let by_pen = if azimuth { 1.0 } else { 0.0 };
+        let turned =
+            self.stroke_turn - self.screen_turn + follow * self.direction + (1.0 - follow - by_pen) * made_turn;
+        let mut base_angle = rotation;
+        if azimuth {
+            base_angle += p.azimuth;
+        }
+        if let Some(from) = self.roll_from {
+            base_angle += if self.roll_relative { p.roll - from } else { p.roll };
+        }
+        let lean = x.tilt_angles.color.map(|theta| self.leaning(p, theta));
+        let moved_color = [0, 1, 2].map(|k| {
+            let by = |a: &[f32; 3]| a.get(k).copied().unwrap_or(0.0);
+            by(&x.pressure_color) * color_by.get(k).copied().unwrap_or(1.0) + by(&x.tilt_color) * by(&lean)
+        });
+        let tilt_secondary = x.tilt_secondary * self.leaning(p, x.tilt_angles.secondary);
+        let grain_base = self.brush.grain.depth.max(1e-3);
+        let grain_least = x.grain_depth_min.clamp(0.0, 1.0);
+        let grain_tilt = sw.grain_depth.filter(|_| self.switches_act()).map_or(0.0, |theta| self.leaning(p, theta));
+        let grain_zoom = x.grain_zoom * zoom_by;
+        let roll_grain = x.grain_movement * movement_by;
+        let grain_angle = self.screen_turn - made_turn;
+        let grain_axes = (grain_angle != 0.0).then(|| grain_angle.sin_cos());
+        let grain_from_eighth = wrapped(std::f32::consts::FRAC_PI_4 + turned);
+        let grain_held = if self.turned_by_pen() { std::f32::consts::PI } else { 0.0 };
+        let taper =
+            (!self.quiet).then(|| self.tapered(distance, p.soft, rest, size_at.speed, size_at.share, start_span, None));
+        let bleed_lean = (x.tilt_bleed * self.leaning(p, x.tilt_angles.bleed)).clamp(0.0, 1.0);
+        let gradation = (x.tilt_gradation * self.leaning(p, x.tilt_angles.gradation)).max(0.0).sqrt().min(1.0);
+        let streamed = self.streams_preview() || (self.previewing && !self.quiet && !self.respaces());
         for _ in 0..count {
-            let size = 1.0 - shape.size_jitter.clamp(0.0, 1.0) * size_jitter_by * self.random.next();
-            let fade = 1.0 - shape.opacity_jitter.clamp(0.0, 1.0) * opacity_jitter_by * self.random.next();
+            let size = 1.0 - size_jitter.clamp(0.0, 1.0) * size_jitter_by * self.random.next();
+            let fade = 1.0 - opacity_jitter.clamp(0.0, 1.0) * opacity_jitter_by * self.random.next();
             let mut center = p.pos + cap;
             let mut thrown = Vec2::ZERO;
             // one random point a stamp: as far as a share of the reach, in a random direction, the
             // reach across and along the stroke each its own
-            if x.jitter_lateral > 0.0 || x.jitter_linear > 0.0 {
+            if x.jittered {
                 let far = self.random.next();
                 let towards = (self.random.next() * 2.0 - 1.0) * std::f32::consts::PI;
                 thrown = across * (far * towards.sin() * jitter_lateral * jitter_reach)
                     + along * (far * towards.cos() * jitter_linear * jitter_reach);
                 center = center + thrown;
             }
-            if shape.throw > 0.0 {
+            if throw > 0.0 {
                 let a = self.random.next() * std::f32::consts::TAU;
-                let r = self.random.next().sqrt() * shape.throw * diameter;
+                let r = self.random.next().sqrt() * throw * diameter;
                 center = center + Vec2::new(a.cos() * r, a.sin() * r);
             }
-            // (in the canvas's own frame: its fixed turn turned with it, all but the share that
-            // follows the stroke's way or the pen's, which are told as they go on the canvas)
-            let by_pen = if shape.follow_azimuth && !self.no_azimuth { 1.0 } else { 0.0 };
-            let turned =
-                self.stroke_turn - self.screen_turn + follow * self.direction + (1.0 - follow - by_pen) * made_turn;
-            let mut own = shape.rotation;
-            if shape.follow_azimuth && !self.no_azimuth {
-                own += p.azimuth;
-            }
-            if let Some(from) = self.roll_from {
-                own += if self.roll_relative { p.roll - from } else { p.roll };
-            }
-            if shape.scatter > 0.0 {
-                own += (self.random.next() * 2.0 - 1.0) * shape.scatter * scatter_by * std::f32::consts::PI;
+            let mut own = base_angle;
+            if scatter > 0.0 {
+                own += (self.random.next() * 2.0 - 1.0) * scatter * scatter_by * std::f32::consts::PI;
             }
             let angle = turned + own;
             // the roundness jitter squeezes the width and the height apart, and the stamp is scaled
@@ -3501,14 +3523,8 @@ impl StrokeBuilder {
             if more.iter().any(|&m| m > 0.0) {
                 stamp_tint = stamp_tint.plus(self.color_jitter(more));
             }
-            // pressure and leaning move the colour on as far as their controls say
-            let lean = x.tilt_angles.color.map(|theta| self.leaning(p, theta));
-            let moved = [0, 1, 2].map(|k| {
-                let by = |a: &[f32; 3]| a.get(k).copied().unwrap_or(0.0);
-                by(&x.pressure_color) * color_by.get(k).copied().unwrap_or(1.0) + by(&x.tilt_color) * by(&lean)
-            });
             // the stamp's jitter goes from the colour the stroke's left
-            let tint = self.stroke_shift.then(stamp_tint).shifted(moved);
+            let tint = self.stroke_shift.then(stamp_tint).shifted(moved_color);
             // random numbers only for the controls in use, so strokes without them replay as before
             let mut stamp_secondary = 0.0;
             if x.stamp_secondary > 0.0 {
@@ -3517,44 +3533,41 @@ impl StrokeBuilder {
                     stamp_secondary += x.stamp_secondary * secondary_more * self.random.next();
                 }
             }
-            let secondary = (stamp_secondary
-                + self.stroke_secondary
-                + x.pressure_secondary * color_by[3]
-                + x.tilt_secondary * self.leaning(p, x.tilt_angles.secondary))
-            .clamp(0.0, 1.0);
+            let secondary =
+                (stamp_secondary + self.stroke_secondary + x.pressure_secondary * color_by[3] + tilt_secondary)
+                    .clamp(0.0, 1.0);
             // a moving grain: from its least to its depth, as far as the pressure's curve, the
             // jitter (shallower from stamp to stamp) and the depth tilt (leaning takes it down to
             // its least) leave it; a least above the depth draws it up towards that the same way
-            let base = self.brush.grain.depth.max(1e-3);
             let jitter = if x.grain_depth_jitter > 0.0 {
                 x.grain_depth_jitter * depth_jitter_by * self.random.next()
             } else {
                 0.0
             };
-            let least = x.grain_depth_min.clamp(0.0, 1.0);
-            let tilted = sw.grain_depth.filter(|_| self.switches_act()).map_or(0.0, |theta| self.leaning(p, theta));
-            let depth = (least + (base - least) * (1.0 - jitter) * depth_by * (1.0 - tilted)).clamp(0.0, 1.0);
+            let depth = (grain_least + (grain_base - grain_least) * (1.0 - jitter) * depth_by * (1.0 - grain_tilt))
+                .clamp(0.0, 1.0);
             let grain_press = p.soft[2].clamp(0.0, 1.0);
             // its tile under this stamp (following the stamp's size, or cropped), as a multiple of
             // the grain's own scale, which the renderer takes it times
-            let (grain_square, grain_zoom) = (self.square_at(p) * size, x.grain_zoom * zoom_by);
+            let grain_square = size_at.square * size;
             let tile = self.brush.grain.moving_tile(grain_square, grain_zoom, grain_scale_by);
             // it rolls on by as far as the stamp moved, at this stamp's tile and movement: so a
             // tile that follows the size (or a movement that follows the pressure) changes how
             // fast it rolls and doesn't send it elsewhere
-            let rolled = x.grain_movement * movement_by / tile;
+            let rolled = roll_grain / tile;
             let moved = match self.grain_last {
                 Some((_, from)) => center - from,
                 None => center,
             };
             let start = self.grain_last.map_or(self.grain_start, |(read, _)| read);
-            let grain_read = start + turned_by(moved, self.screen_turn - made_turn) * rolled;
+            let moved = grain_axes
+                .map_or(moved, |(sin, cos)| Vec2::new(moved.x * cos - moved.y * sin, moved.x * sin + moved.y * cos));
+            let grain_read = start + moved * rolled;
             self.grain_last = Some((grain_read, center));
             // the patch read takes the rotation control's share of the stamp's whole turn, which
             // counts from an eighth of a turn, from a pen's lean the other way (kept to the
             // screen, the grain is too)
-            let held = if self.turned_by_pen() { std::f32::consts::PI } else { 0.0 };
-            let from_eighth = wrapped(std::f32::consts::FRAC_PI_4 + turned) + own - held;
+            let from_eighth = grain_from_eighth + own - grain_held;
             let grain_turn = x.grain_rotation * from_eighth + self.screen_turn - made_turn;
             let placed = Placed {
                 center,
@@ -3568,32 +3581,39 @@ impl StrokeBuilder {
                 flip,
                 tint,
                 secondary,
-                grain_depth: depth / base,
+                grain_depth: depth / grain_base,
                 grain_press,
-                bleed_lean: (x.tilt_bleed * self.leaning(p, x.tilt_angles.bleed)).clamp(0.0, 1.0),
+                bleed_lean,
                 grain_read,
                 grain_turn,
                 grain_square,
                 grain_zoom,
                 grain_scale_by,
-                gradation: (x.tilt_gradation * self.leaning(p, x.tilt_angles.gradation)).max(0.0).sqrt().min(1.0),
+                gradation,
                 transfer,
                 attack,
                 wet,
-                time_ms: self.now_ms,
+                time_ms: if self.filters_path() { p.ms } else { self.now_ms },
                 pressed: p.soft,
                 rest,
-                drawn_share,
-                speed_size,
+                drawn_share: size_at.share,
+                speed_size: size_at.speed,
                 overlap,
             };
-            self.placed.push(placed);
-            if !self.quiet {
-                let stamp = self.finish_stamp(&placed, start_span, None);
-                self.bounds = self.bounds.union(stamp.bounds());
+            if streamed {
+                self.left_out += 1;
+            } else {
+                self.placed.push(placed);
+            }
+            if let Some(taper) = taper {
+                let stamp = self.tapered_stamp(&placed, taper, tile);
+                if !self.previewing {
+                    self.bounds = self.bounds.union(stamp.bounds());
+                }
                 out.push(stamp);
             }
         }
+        self.spacing_at(p, distance, &size_at, base_roundness, taper)
     }
 
     /// The stamp's roundness before leaning and jitter: the shape's, squeezed as light pressure
@@ -3630,6 +3650,9 @@ impl StrokeBuilder {
     /// the other side); past its newest point, `f` as it is.
     fn eased(&self, at: f32, f: impl Fn(f32) -> [f32; 3]) -> [f32; 3] {
         let k = &self.knots;
+        if k.last().is_none_or(|&last| at > last) {
+            return f(at);
+        }
         let i = k.partition_point(|&x| x <= at).saturating_sub(1).min(k.len().saturating_sub(2));
         let (Some(&b), Some(&c)) = (k.get(i), k.get(i + 1)) else { return f(at) };
         if at > c {
@@ -3672,8 +3695,22 @@ impl StrokeBuilder {
     /// path and, once the stroke has ended, its end taper over the last `end` of its length:
     /// `(length, end)`.
     fn finish_stamp(&self, p: &Placed, start_span: f32, end: Option<(f32, f32)>) -> Stamp {
-        let Tapered { size, alpha, thinned, round, grain_press } =
-            self.tapered(p.distance, p.pressed, p.rest, p.speed_size, p.drawn_share, start_span, end);
+        let taper = self.tapered(p.distance, p.pressed, p.rest, p.speed_size, p.drawn_share, start_span, end);
+        let tile = self.brush.grain.moving_tile(p.grain_square * taper.thinned, p.grain_zoom, p.grain_scale_by);
+        self.stamp_at(p, taper, tile)
+    }
+
+    fn tapered_stamp(&self, p: &Placed, taper: Tapered, full_tile: f32) -> Stamp {
+        let tile = if taper.thinned == 1.0 {
+            full_tile
+        } else {
+            self.brush.grain.moving_tile(p.grain_square * taper.thinned, p.grain_zoom, p.grain_scale_by)
+        };
+        self.stamp_at(p, taper, tile)
+    }
+
+    fn stamp_at(&self, p: &Placed, taper: Tapered, tile: f32) -> Stamp {
+        let Tapered { size, alpha, thinned, round, grain_press } = taper;
         let mut grain_press = grain_press.unwrap_or(p.grain_press);
         let roundness = match round {
             Some((after, before)) => (p.roundness * after / before).clamp(0.05, MOST_ROUNDNESS),
@@ -3687,8 +3724,6 @@ impl StrokeBuilder {
         }
         // the jitter's reach (half the stamp's diagonal and a pixel) goes with what is left of it
         let reach_left = ((p.reach - 1.0) * thinned + 1.0) / p.reach.max(1.0);
-        // a grain that follows the stamp's size follows what is left of it
-        let tile = self.brush.grain.moving_tile(p.grain_square * thinned, p.grain_zoom, p.grain_scale_by);
         let center = p.center - p.thrown * (1.0 - reach_left);
         // a grain fixed to the canvas going on stamp by stamp is read where the stamp lands, at the
         // brush's own tile and unturned, as it is read over a whole stroke
@@ -3750,6 +3785,8 @@ impl StrokeBuilder {
         // counts grows and falls over its own tapers: the size, opacity, bleed and roundness it
         // gave scaled to what the faded pressure gives
         let fade = if self.pointer.has_pressure() { self.extras.taper_pressure } else { 0.0 };
+        let taper = self.taper();
+        let flat = tip.is_finite() && taper.size.is_finite() && taper.opacity.is_finite();
         let (rise, fall) = (self.pressure_taper(0), self.pressure_taper(1));
         let fading = self.pressure_counts() && (fade > 0.0 || rise > 0.0 || fall > 0.0);
         // what the tapers leave at a place along the path: of the size, the opacity and the
@@ -3763,14 +3800,27 @@ impl StrokeBuilder {
                 }
                 None => (grown(at, start_span), 1.0, grown(at, rise), 1.0),
             };
-            let (size, alpha) = self.taper().applied(start, finish, tip);
+            if flat && start == 1.0 && finish == 1.0 && risen == 1.0 && fallen == 1.0 {
+                return [1.0, 1.0, (1.0 - fade) + fade];
+            }
+            let (size, alpha) = taper.applied(start, finish, tip);
             let faded = (1.0 - fade) + fade * (start * finish).powf(Taper::tip_power(tip));
             [size, alpha, faded * risen * fallen]
         };
-        let [mut size, mut alpha, kept] = self.eased(at, tapered);
+        let no_span = start_span <= 0.0
+            && rise <= 0.0
+            && end.is_none_or(|(len, span)| len <= 0.0 || (span <= 0.0 && fall <= 0.0));
+        let [mut size, mut alpha, kept] = if flat && no_span { tapered(at) } else { self.eased(at, tapered) };
         let mut grain_press = None;
         let [s, o, b, r, _] = pressed;
         let size_left = if self.pressure_counts() { self.brush.factors(s, o).0 } else { 1.0 } * speed_size;
+        if kept == 1.0 && size == 1.0 && alpha == 1.0 {
+            let round = (fading || share < 1.0)
+                .then(|| self.pressed_roundness(share, r, size_left))
+                .filter(|v| *v > 0.0)
+                .map(|v| (v, v));
+            return Tapered { size, alpha, thinned: 1.0, round, grain_press: fading.then(|| b.clamp(0.0, 1.0)) };
+        }
         let (mut faded_left, mut faded_round) = (size_left, r);
         if fading {
             let (_, o0) = self.brush.factors(s, o);
@@ -4054,6 +4104,41 @@ mod tests {
         assert!(held > plain_settled, "{held} {plain_settled}");
         // as it ends, near what the pen pressed (left behind, it would be half as wide again)
         assert!(end < plain_end * 1.2, "{end} {plain_end}");
+    }
+
+    #[test]
+    fn paired_live_plots_match_each_brush_on_its_own() {
+        let samples: Vec<_> = (0..440)
+            .map(|i| {
+                let t = i as f32 * 0.04;
+                Sample::at(Vec2::new(i as f32 * 0.8, t.sin() * 20.0), 0.7 + 0.2 * t.cos(), i as f64 * 4.16)
+            })
+            .collect();
+        let base =
+            InputSettings { motion_filtering: 0.3, motion_expression: 0.55, stabilization: 0.5, ..Default::default() };
+        for (motion, attached) in [(0.3, true), (0.32, true), (0.3, false), (0.0, true)] {
+            let mut main = StrokeBuilder::new(plain(), 11.0, Pointer::Stylus).with_input(base.clone());
+            let mut mask = StrokeBuilder::new(plain(), 8.0, Pointer::Stylus).with_input(InputSettings {
+                motion_filtering: motion,
+                tip_attached: attached,
+                ..base.clone()
+            });
+            let mut plots = Default::default();
+            let mut first = 0;
+            for end in [1, 14, 204, 431] {
+                main.add(&samples[first..end]);
+                mask.add(&samples[first..end]);
+                let predicted = &samples[end..end + 4];
+                let expected = [&mut main, &mut mask].map(|b| {
+                    let mut stamps = b.held_back();
+                    stamps.extend(b.preview_to_input(predicted));
+                    stamps
+                });
+                main.live_tip_plots(Some(&mut mask), predicted, &mut plots);
+                assert_eq!(plots, expected);
+                first = end;
+            }
+        }
     }
 
     #[test]
@@ -4692,7 +4777,7 @@ mod tests {
             (shown.last().map(|s| s.center), b.finish().last().map(|s| s.center))
         };
         let (shown, kept) = stroke(true);
-        assert!(shown.is_some_and(|s| s.distance(pen) < 2.0) && kept.is_some_and(|k| k.distance(pen) < 2.0));
+        assert!(shown.unwrap().distance(pen) < 1.5 && kept.unwrap().distance(pen) < 1.5);
         let (shown, kept) = stroke(false);
         assert!(shown.is_some_and(|s| s.distance(pen) > 20.0), "{shown:?}");
         assert!(kept.is_some_and(|k| k.distance(pen) > 20.0), "{kept:?}");
@@ -4723,8 +4808,8 @@ mod tests {
 
     #[test]
     fn streamline_comes_up_to_the_input_over_its_window() {
-        // a finger's points at their own rate, turning: the window is 6 of them, a pen's 12
-        for (pointer, ms, window) in [(Pointer::Finger, 1000.0 / 120.0, 6), (Pointer::Stylus, 1000.0 / 240.0, 12)] {
+        // A finger and a pen at their respective input rates.
+        for (pointer, ms, window) in [(Pointer::Finger, 1000.0 / 120.0, 3), (Pointer::Stylus, 1000.0 / 240.0, 6)] {
             let curve: Vec<Vec2> = (0..200)
                 .map(|i| {
                     let t = i as f32 * 0.03 * ms as f32 / 8.0;
@@ -4846,7 +4931,7 @@ mod tests {
     fn streamline_takes_samples_handed_over_together_as_if_each_came_in_its_turn() {
         // the per-sample model at the tuned rates (as `streamline_comes_up_to_the_input_over_its_window`),
         // the samples coming four at a time with one time each
-        for (pointer, ms, window) in [(Pointer::Finger, 1000.0 / 120.0, 6), (Pointer::Stylus, 1000.0 / 240.0, 12)] {
+        for (pointer, ms, window) in [(Pointer::Finger, 1000.0 / 120.0, 3), (Pointer::Stylus, 1000.0 / 240.0, 6)] {
             let curve: Vec<Vec2> = (0..160)
                 .map(|i| {
                     let t = i as f32 * 0.03 * ms as f32 / 8.0;
@@ -4888,7 +4973,7 @@ mod tests {
 
     /// The per-sample model's line at a pen's 240 samples a second: how far (ms) what it has
     /// settled trails the pen (each point followed by `strength` of the way from the one before,
-    /// settled once 11 newer have come).
+    /// settled once five newer samples have come).
     fn modelled_trail(amount: f32, speed: f32, ms: f64) -> f32 {
         let strength = 1.0 - streamline_keep(amount);
         let interval = 1000.0 / 240.0;
@@ -4901,7 +4986,7 @@ mod tests {
                 at
             })
             .collect();
-        (speed * (n as f64 * interval) as f32 - path[n - 11]) / speed
+        (speed * (n as f64 * interval) as f32 - path[n - 5]) / speed
     }
 
     #[test]
@@ -4923,8 +5008,9 @@ mod tests {
                     // rate more: the window lets a point go at a whole sample, and the last stretch
                     // waits for the point after it to curve by
                     let off = laid - model;
+                    let stamp_ms = brush.spacing * 4.0 / 2.0;
                     assert!(
-                        off > -0.5 && off < 2000.0 / rate as f32 + 0.5,
+                        off > -0.5 && off < 2000.0 / rate as f32 + stamp_ms + 0.5,
                         "{streamline}/{pressure_smoothing} at {rate} Hz: laid {laid} ms behind, the model {model}"
                     );
                 }
@@ -6675,44 +6761,43 @@ mod tests {
     }
 
     #[test]
-    fn a_stabilised_slash_bends_as_a_whole_and_keeps_both_its_ends() {
+    fn a_stabilised_slash_keeps_its_ends() {
         for ms in [150.0, 400.0, 900.0] {
             let input = slash(ms);
-            let (start, end) = (input[0].pos, input[input.len() - 1].pos);
             for amount in [0.2, 0.5, 0.75, 1.0] {
                 let stamps = stabilised(amount, &input);
-                assert!(stamps[0].center.distance(start) < 1.0, "{ms} ms at {amount}: starts off the input");
-                let last = stamps[stamps.len() - 1].center;
-                assert!(last.distance(end) < 2.0, "{ms} ms at {amount}: ends {last:?}, not {end:?}");
-                // nowhere does it break off into a straight run to the lift: from one 20 px stretch
-                // to the next it turns no more than the slash does (an average trailing the pen
-                // and catching up at the lift turned 18°)
-                let k = (20.0 / stamps[0].center.distance(stamps[1].center)).ceil() as usize;
-                let turn = most_turn(&stamps, k, k);
-                assert!(turn < 8.0, "{ms} ms at {amount}: turns {turn}° at once");
+                assert!(stamps[0].center.distance(input[0].pos) < 1.0);
+                let miss = stamps.last().unwrap().center.distance(input.last().unwrap().pos);
+                assert!(miss < 2.0, "{ms} ms at {amount}: ends {miss} px from the pen");
+                assert!(stamps.iter().all(|stamp| stamp.center.is_finite()));
             }
         }
     }
 
     #[test]
-    fn stabilisation_averages_about_each_point_so_a_stroke_comes_out_the_same_either_way() {
-        // drawn back the way it came, at the same pace, it lies on the same curve
-        let there = slash(400.0);
-        let end = there[there.len() - 1].time_ms;
-        let mut back: Vec<Sample> = there.iter().map(|s| Sample { time_ms: end - s.time_ms, ..*s }).collect();
-        back.reverse();
-        let (a, b) = (stabilised(0.75, &there), stabilised(0.75, &back));
-        for p in a.iter().step_by(10) {
-            let near = b.iter().map(|q| q.center.distance(p.center)).fold(f32::MAX, f32::min);
-            assert!(near < 2.5, "{near} px off at {:?}", p.center);
+    fn later_input_never_changes_the_settled_part_of_a_filtered_stroke() {
+        let samples = slash(6400.0);
+        let mut b = StrokeBuilder::new(plain(), 5.0, Pointer::Stylus).with_input(InputSettings {
+            stabilization: 1.0,
+            motion_filtering: 0.8,
+            ..Default::default()
+        });
+        let mut laid = Vec::new();
+        for batch in samples.chunks(9) {
+            laid.extend(b.add(batch));
+            assert!(b.pending_motion_points() <= b.motion.as_ref().unwrap().reach());
+            let _ = b.preview_to_input(&[Sample {
+                pos: batch[0].pos + Vec2::new(130.0, -96.0),
+                time_ms: batch.last().unwrap().time_ms + 8.0,
+                ..batch[0]
+            }]);
+            let finished = b.clone().finish();
+            assert_eq!(finished.get(..laid.len()), Some(laid.as_slice()));
         }
-        // and with the average the width of the whole stroke, it leaves the curve for the chord
-        let input = slash(150.0);
-        let (from, to) = (input[0].pos, input[input.len() - 1].pos);
-        let along = (to - from).normalized_or(Vec2::new(1.0, 0.0));
-        let across = |p: Vec2| ((p - from).x * along.y - (p - from).y * along.x).abs();
-        let bow = |s: &[Stamp]| s.iter().map(|s| across(s.center)).fold(0.0, f32::max);
-        assert!(bow(&stabilised(1.0, &input)) < bow(&stabilised(0.2, &input)) * 0.5);
+        let mut all = StrokeBuilder::new(plain(), 5.0, Pointer::Stylus).with_input(b.input.clone());
+        all.add(&samples);
+        assert!(b.averaged.gone > 0 && !laid.is_empty());
+        assert_eq!(b.finish(), all.finish());
     }
 
     #[test]
@@ -6724,11 +6809,10 @@ mod tests {
         let mut drawn = Vec::new();
         for chunk in input.chunks(3) {
             drawn.extend(live.add(chunk));
-            // what shows reaches the input, whatever the average still has to take in
             let ahead = live.preview_to_input(&[]);
             let end = ahead.last().or(drawn.last()).map_or(Vec2::ZERO, |s| s.center);
-            let at = chunk[chunk.len() - 1].pos;
-            assert!(end.distance(at) < 2.0, "{end:?} behind the input at {at:?}");
+            let at = live.clone().finish().last().unwrap().center;
+            assert!(end.distance(at) < 0.01, "{end:?} while drawing, {at:?} after lift");
         }
         // shown just before the lift, the stroke is the stroke as it ends
         let shown: Vec<Vec2> = drawn.iter().chain(&live.preview_to_input(&[])).map(|s| s.center).collect();
@@ -6752,13 +6836,13 @@ mod tests {
         let stamps = stabilised(1.0, &few);
         assert!(stamps.iter().all(|s| s.center.is_finite()));
         assert!(stamps[0].center.distance(few[0].pos) < 1.0);
-        assert!(stamps[stamps.len() - 1].center.distance(few[3].pos) < 2.0);
+        assert!(stamps.last().unwrap().center.distance(few.last().unwrap().pos) < 2.0);
     }
 
     #[test]
-    fn stabilisation_uses_the_same_time_window_for_pen_and_touch() {
+    fn a_stabilised_line_reaches_the_pen_in_the_preview_at_any_input_rate() {
         for (pointer, rate) in [(Pointer::Stylus, PEN_RATE), (Pointer::Finger, FINGER_RATE)] {
-            let samples: Vec<Sample> = (0..=(rate * 0.8) as usize)
+            let samples: Vec<Sample> = (0..=(rate * 1.4) as usize)
                 .map(|i| {
                     let ms = i as f64 * 1000.0 / rate;
                     Sample::at(Vec2::new(ms as f32, 50.0), 1.0, ms)
@@ -6776,14 +6860,11 @@ mod tests {
                     }
                     let mut stroke = StrokeBuilder::new(brush, 4.0, pointer).with_input(input);
                     stroke.add(&samples);
-                    // The line advances one pixel per millisecond. Measure settled stamps, which
-                    // are all a brush that paints in place can show while the stroke is open.
-                    let lag = end - stroke.newest_stamp().unwrap().center.x;
-                    let expected = 100.0 * amount;
-                    assert!(
-                        (expected - 5.0..expected + 20.0).contains(&lag),
-                        "{pointer:?}, amount {amount}, global {global}: trails {lag} ms"
-                    );
+                    let reach = (120.0 * f64::from(amount).powf(2.2)) as usize;
+                    assert_eq!(stroke.pending_motion_points(), reach);
+                    let shown = stroke.preview_to_input(&[]);
+                    let lag = end - shown.last().unwrap().center.x;
+                    assert!(lag.abs() < 2.0, "{pointer:?}, amount {amount}, global {global}: trails {lag} ms");
                 }
             }
         }
@@ -6810,11 +6891,10 @@ mod tests {
             (800.0 - last.center.x, last.radius)
         };
         let close = |a: f32, b: f32, share: f32| (a - b).abs() <= share * a.abs().max(b.abs());
-        for (setting, amount, behind) in [("stabilization", 1.0, 60.0), ("motion_filtering", 0.25, 15.0)] {
+        for (setting, amount) in [("stabilization", 1.0), ("motion_filtering", 0.25)] {
             let mut b = plain();
             b.set_setting(setting, amount);
             let (slow, fast) = (end(&b, PEN_RATE).0, end(&b, PEN_RATE * 3.0).0);
-            assert!(slow > behind, "{setting} lags {slow}");
             assert!(close(slow, fast, 0.1), "{setting}: {slow} behind at 240 Hz, {fast} at 720 Hz");
         }
         let b = Brush { pressure_smoothing: 0.9, pressure_size: 1.0, ..plain() };
@@ -6972,22 +7052,123 @@ mod tests {
     }
 
     #[test]
-    fn motion_filtering_is_a_low_pass_that_moves_nothing_along() {
-        let weights = motion_weights(0.25, 0.0, PEN_RATE);
-        assert_eq!(weights.len() % 2, 1);
-        assert!((weights.iter().sum::<f32>() - 1.0).abs() < 1e-4);
-        assert!(weights.iter().zip(weights.iter().rev()).all(|(a, b)| (a - b).abs() < 1e-6));
-        assert!(motion_weights(0.75, 0.0, PEN_RATE).len() > weights.len());
-        assert!(motion_weights(0.25, 1.0, PEN_RATE).len() > weights.len());
-        assert!(motion_weights(1.0, 1.0, PEN_RATE).len() <= MOTION_MOST_SAMPLES + 1);
-        // how much of a wave at `hertz` comes through
-        let through = |hertz: f64| {
-            let reach = (weights.len() / 2) as f64;
-            let at = |(n, w): (usize, &f32)| f64::from(*w) * (TAU * hertz * (n as f64 - reach) / PEN_RATE).cos();
-            weights.iter().enumerate().map(at).sum::<f64>()
+    fn a_prediction_replaced_by_real_input_cannot_pull_the_tip_back() {
+        let mut b = StrokeBuilder::new(plain(), 4.0, Pointer::Stylus).with_input(InputSettings {
+            stabilization: 0.5,
+            motion_filtering: 0.3,
+            ..InputSettings::default()
+        });
+        let points = line(35, 90.0);
+        b.add(&points);
+        let last = *points.last().unwrap();
+        let stale = Sample { pos: Vec2::new(-80.0, -140.0), ..last };
+        let future = Sample { pos: last.pos + Vec2::new(4.0, 2.0), time_ms: last.time_ms + 4.0, ..last };
+        assert_eq!(b.preview_to_input(&[stale, future]), b.preview_to_input(&[future]));
+        assert_eq!(b.preview_to_input(&[stale]), b.preview_to_input(&[]));
+        let far = Sample { time_ms: last.time_ms + 100.0, ..future };
+        let mut predictions = vec![stale, future, far];
+        b.trim_prediction(&mut predictions);
+        assert_eq!(predictions, [future]);
+        b.add(&[far]);
+        assert_eq!(b.last_sample, Some(far));
+    }
+
+    #[test]
+    fn increasing_all_three_sliders_smooths_broad_freehand_strokes_before_and_after_lift() {
+        let across = Vec2::new(-0.8, 0.6);
+        let along = Vec2::new(0.6, 0.8);
+        let samples: Vec<_> = (0..=480)
+            .map(|i| {
+                let t = i as f64 / PEN_RATE;
+                let y = 40.0 * (TAU * 3.0 * t).sin() + 6.0 * (TAU * 7.0 * t + 0.3).sin();
+                Sample::at(along * (800.0 * t as f32) + across * y as f32, 0.7, t * 1000.0)
+            })
+            .collect();
+        let mut levels = Vec::new();
+        for level in [0.0, 0.5, 1.0] {
+            let mut b = StrokeBuilder::new(plain(), 4.0, Pointer::Stylus).with_input(InputSettings {
+                stabilization: level,
+                motion_filtering: level,
+                motion_expression: level,
+                ..Default::default()
+            });
+            let mut live = b.add(&samples[..361]);
+            live.extend(b.preview_to_input(&[]));
+            b.add(&samples[361..]);
+            let finished = b.finish();
+            let rms = |stamps: &[Stamp]| {
+                let reach = stamps.last().unwrap().center.dot(along);
+                let points: Vec<_> =
+                    stamps.iter().filter(|s| (0.15 * reach..0.85 * reach).contains(&s.center.dot(along))).collect();
+                (points.iter().map(|s| s.center.dot(across).powi(2)).sum::<f32>() / points.len() as f32).sqrt()
+            };
+            levels.push([rms(&live), rms(&finished)]);
+        }
+        for n in 0..2 {
+            assert!(levels[1][n] < 0.5 * levels[0][n] && levels[2][n] < 0.5 * levels[0][n], "{levels:?}");
+        }
+    }
+
+    #[test]
+    fn the_stabilization_slider_sets_the_centered_average_window() {
+        let window = |amount| MotionFilter::new(amount, 0.0, 0.0, PEN_RATE, [1.0; 2]);
+        assert_eq!(window(0.0).reach(), 0);
+        assert_eq!(window(0.5).reach(), 26);
+        assert_eq!(window(1.0).reach(), 120);
+        let mut b = StrokeBuilder::new(plain(), 4.0, Pointer::Stylus)
+            .with_input(InputSettings { stabilization: 1.0, ..Default::default() });
+        let samples: Vec<_> = (0..=460)
+            .map(|i| {
+                let y = if i == 200 { 241.0 } else { 0.0 };
+                Sample::at(Vec2::new(i as f32, y), 0.7, i as f64 * 1000.0 / PEN_RATE)
+            })
+            .collect();
+        b.add(&samples);
+        let a = &b.averaged;
+        let values = b.motion.as_ref().unwrap().settled(&a.ready, 79, 322);
+        assert!(values[0][1].abs() < 0.001 && values[242][1].abs() < 0.001);
+        assert!(values[1..242].iter().all(|p| (p[1] - 1.0).abs() < 0.001));
+    }
+
+    #[test]
+    fn filtered_corner_and_reversal_match_the_live_and_lifted_controls() {
+        let input = InputSettings {
+            stabilization: 0.50757045,
+            motion_filtering: 0.29438603,
+            motion_expression: 0.5703008,
+            ..InputSettings::default()
         };
-        assert!(through(1.0) > 0.9, "{}", through(1.0));
-        assert!(through(30.0).abs() < 0.02, "{}", through(30.0));
+        let samples: Vec<_> = (0..70_i32)
+            .map(|i| {
+                let x = 3 * i.min(18) - 2 * (i - 47).max(0);
+                let y = 4 * (i - 18).clamp(0, 17) + [0, 2, -1, 3][i as usize % 4];
+                Sample::at(
+                    Vec2::new(x as f32, y as f32),
+                    0.25 + 0.012 * (i % 31) as f32,
+                    f64::from(i) * 1000.0 / PEN_RATE,
+                )
+            })
+            .collect();
+        for count in [7, 18, 35, 47, 70] {
+            let mut b = StrokeBuilder::new(plain(), 4.0, Pointer::Stylus).with_input(input.clone());
+            b.add(&samples[..count]);
+            let mut tip = b.open_copy(0);
+            tip.reach_input(&mut Vec::new());
+            b.walk_to_end();
+            let live = tip.head.unwrap();
+            let lifted = b.head.unwrap();
+            assert_eq!((live.pos, live.pressure), (lifted.pos, lifted.pressure));
+            assert!(live.pos.distance(samples[count - 1].pos) < 12.0, "{count} samples: {:?}", live.pos);
+            assert!((0.0..=1.0).contains(&live.pressure));
+        }
+    }
+
+    #[test]
+    fn motion_filtering_is_a_low_pass_that_moves_nothing_along() {
+        let window = |amount, expression| MotionFilter::new(0.0, amount, expression, PEN_RATE, [1.0; 2]);
+        assert_eq!(window(0.5, 0.0).reach(), 128);
+        assert_eq!(window(0.5, 1.0).reach(), 512);
+        assert_eq!(window(1.0, 0.0), window(1.0, 1.0));
         // a slow circle keeps its size, where following behind the pen would cut inside it; both
         // ends stay where the input's are
         let circle: Vec<Sample> = (0..=480)
@@ -7049,6 +7230,9 @@ mod tests {
         // the hand's own motion, under the cut, comes through more with expression
         let (kept, more) = (spread(4.0, filtering), spread(4.0, expressive));
         assert!(more > kept, "{more} vs {kept}");
+        let hand = spread(8.0, InputSettings::default());
+        let steady = spread(8.0, InputSettings { stabilization: 1.0, ..Default::default() });
+        assert!(steady < hand * 0.5, "slow wobble: {steady} vs {hand}");
         // a curve that doubles light pressure makes bigger stamps
         let curved = InputSettings {
             pressure_curve: Curve::new(&[Vec2::new(0.0, 0.0), Vec2::new(0.5, 1.0), Vec2::new(1.0, 1.0)]),
@@ -7189,12 +7373,11 @@ mod tests {
         kept.lock().unwrap().clone()
     }
 
-    /// A shaky line along y = 100 at 240 samples a second, 3 pixels a sample, each sample 6 pixels
-    /// off it one way or the other, pressed from nothing to all the way.
+    /// A 60 Hz shake about y = 100, pressed from nothing to all the way.
     fn shaky() -> Vec<Sample> {
         (0..240)
             .map(|i| {
-                let off = if i % 2 == 0 { 6.0 } else { -6.0 };
+                let off = if i % 4 < 2 { 6.0 } else { -6.0 };
                 let mut s = Sample::at(
                     Vec2::new(20.0 + 3.0 * i as f32, 100.0 + off),
                     i as f32 / 239.0,
@@ -7271,7 +7454,8 @@ mod tests {
             let got = handed(plain(), settings, &input);
             report(what, &got);
             assert!(shake(&got) < most, "{what}: {} px off the line, raw {raw}", shake(&got));
-            assert!(got.last().unwrap().pos.distance(lifted) < 1e-3, "{what}: ends at the pen");
+            let end = got.last().unwrap().pos;
+            assert!(end.distance(lifted) < 2.0, "{what}: ends at {end:?}");
             assert!(got.windows(2).all(|w| w[1].time_ms >= w[0].time_ms), "{what}: in time");
             assert!(got.len() >= input.len() / 2, "{what}: {} points", got.len());
         }

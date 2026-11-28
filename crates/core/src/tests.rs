@@ -12524,6 +12524,43 @@ fn saving_while_idle_writes_only_what_changed() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[test]
+fn a_saved_stroke_updates_one_tile_and_undo_clears_it() {
+    let Some(s) = session(768, 768) else { return };
+    let dir = std::env::temp_dir().join(format!("procraft-tile-save-{}", std::process::id()));
+    let path = dir.to_string_lossy().into_owned();
+    let base = dir.join("layers").join(format!("{}.png", s.layers()[0].id));
+    s.save(path.clone()).unwrap();
+    let blank = std::fs::read(&base).unwrap();
+    let tiles = || {
+        dir.join("layers")
+            .read_dir()
+            .unwrap()
+            .flatten()
+            .filter(|p| p.path().extension().is_some_and(|x| x == "lz4"))
+            .count()
+    };
+    s.set_brush_size(0.02);
+    s.set_color(0.0, 0.0, 1.0);
+    s.stroke_begin(PointerKind::Finger, vec![sample(642.0, 642.0, 0.0)]);
+    s.stroke_end(vec![sample(650.0, 642.0, 20.0)]);
+    let ink = pixel(&s, 642, 642);
+    assert_ne!(ink, [255; 4]);
+    assert!(s.save_if_idle(path.clone()).unwrap());
+    assert_eq!(tiles(), 1);
+    assert_eq!(std::fs::read(&base).unwrap(), blank);
+    let gpu = s.shared.lock().gpu.as_ref().unwrap().clone();
+    let opened = opened_shown(&path, 768, false, &gpu);
+    assert_eq!(pixel(&opened, 642, 642), ink);
+    assert_eq!(pixel(&opened, 128, 128), [255; 4]);
+
+    s.undo();
+    assert!(s.save_if_idle(path.clone()).unwrap());
+    assert_eq!(tiles(), 0);
+    assert_eq!(pixel(&opened_shown(&path, 768, false, &gpu), 642, 642), [255; 4]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The autosave reads ahead the layers that changed, outside the snapshot's hold, and the
 /// snapshot then takes them as read where their pixels haven't changed since and reads again only
 /// those that have: none is waited for under the hold. While more is left to read than may come

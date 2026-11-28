@@ -12,7 +12,6 @@ import io.github.artcraftandroid.procraft.AppLog
 import io.github.artcraftandroid.procraft.core.CanvasSession
 import io.github.artcraftandroid.procraft.core.MobileException
 import io.github.artcraftandroid.procraft.core.PenPreferred
-import io.github.artcraftandroid.procraft.core.PenSample
 import io.github.artcraftandroid.procraft.core.CompanionMode
 import io.github.artcraftandroid.procraft.core.PointerKind
 import io.github.artcraftandroid.procraft.core.TouchCommand
@@ -615,23 +614,6 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
             val axes = device?.motionRanges.orEmpty().filter { it.source and e.source != 0 }.map { MotionEvent.axisToString(it.axis) }.distinct()
             AppLog.i(TAG, "its axes: ${axes.joinToString().ifEmpty { "none said" }}")
         }
-    }
-
-    /** The pointer's samples in this event: the batched ones since the last event, then the latest. */
-    private fun samples(e: MotionEvent, i: Int): List<PenSample> {
-        val out = ArrayList<PenSample>(e.historySize + 1)
-        for (h in 0 until e.historySize) {
-            out += PenSample(
-                e.getHistoricalX(i, h),
-                e.getHistoricalY(i, h),
-                e.getHistoricalPressure(i, h),
-                penLean(e.getHistoricalAxisValue(MotionEvent.AXIS_TILT, i, h), e.getHistoricalOrientation(i, h)),
-                e.getHistoricalOrientation(i, h),
-                e.getHistoricalEventTime(h).toDouble(),
-            )
-        }
-        out += PenSample(e.getX(i), e.getY(i), e.getPressure(i), penLean(e.getAxisValue(MotionEvent.AXIS_TILT, i), e.getOrientation(i)), e.getOrientation(i), e.eventTime.toDouble())
-        return out
     }
 
     private companion object {

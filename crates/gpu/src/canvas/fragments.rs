@@ -17,8 +17,8 @@ use procraft_engine::geom::IRect;
 use super::{
     Aside, Canvas, Carry, Kept, LAYER_FORMAT, LIQUIFY_LEAST_RADIUS, LiquifyStamp, LiquifyUniform, RULE_LISTS_KEPT,
     SMUDGE_GRID, SMUDGE_REACH, SMUDGE_UNIFORM_SIZE, SmudgeUniform, StampInstance, UNIFORM_SIZE, UniformData,
-    WET_PASS_SIZE, WET_PLOT_MOST, WET_PLOTS_TEXELS, by_rule, carry_hand_overs, copy_at, extent, quad_reach, rule_lists,
-    smudge, texture,
+    WET_PASS_SIZE, WET_PLOT_MOST, WET_PLOTS_TEXELS, by_rule, carry_hand_overs, copy_at, extent, rule_lists, smudge,
+    texture,
 };
 use crate::Gpu;
 
@@ -615,7 +615,8 @@ impl Canvas {
         let most = self.rule_list_most.min(usize::try_from(RULE_ROW * rows_most).unwrap_or(usize::MAX));
         let full = self.full();
         for chunk in instances.chunks(RULE_STAMPS_MOST) {
-            let bounds = chunk.iter().fold(IRect::EMPTY, |b, s| b.union(quad_reach(s))).intersect(full);
+            let stamp_bounds: Vec<_> = chunk.iter().map(super::rule_stamp_bounds).collect();
+            let bounds = stamp_bounds.iter().copied().fold(IRect::EMPTY, IRect::union).intersect(full);
             let mut stamps = bytemuck::cast_slice::<StampInstance, u8>(chunk).to_vec();
             stamps.resize(RULE_STAMPS_BYTES as usize, 0);
             let step = part as i32;
@@ -625,7 +626,7 @@ impl Canvas {
                 while x0 < bounds.x1 {
                     let whole = IRect { x0, y0, x1: (x0 + step).min(bounds.x1), y1: (y0 + step).min(bounds.y1) };
                     x0 += step;
-                    for (rect, words) in rule_lists(chunk, 0, whole, rule, most) {
+                    for (rect, words) in rule_lists(&stamp_bounds, 0, whole, rule, most) {
                         let Some(bind) =
                             self.fragment_rule_list(gpu, (&words, &stamps), &binds, &fragments.rule_layout)
                         else {

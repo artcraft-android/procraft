@@ -794,20 +794,23 @@ impl Default for Touches {
 }
 
 /// How far a touch waited on to be held still has gone (window pixels): all told, since a hold's
-/// wait last began and since draw and hold's did; and where it was last.
+/// wait last began and since draw and hold's did; and the points used to measure that travel.
 #[derive(Clone, Copy, Debug, Default)]
 struct Travel {
     last: (f32, f32),
     all: f32,
     hold: f32,
     shape: f32,
+    shape_at: (f32, f32),
+    shape_filtered: (f32, f32),
+    shape_ms: Option<f64>,
 }
 
 impl Touches {
     /// The touch waited on to be held still came down at `at`: nothing gone yet, and draw and hold
     /// waits until it has gone far enough.
     fn travel_from(&mut self, at: (f32, f32)) {
-        self.travel = Travel { last: at, ..Travel::default() };
+        self.travel = Travel { last: at, shape_at: at, shape_filtered: at, ..Travel::default() };
         self.quickshape_due = None;
     }
 
@@ -833,9 +836,20 @@ impl Touches {
                     self.hold_due = Some(s.time_ms + self.settings.hold_ms);
                 }
             }
-            if shapes && travel.all > from {
-                travel.shape += step;
-                if travel.shape > still {
+            if shapes {
+                // Keep high-rate pen jitter from using up the hold distance.
+                let dt = travel.shape_ms.replace(s.time_ms).map_or(16.0, |last| (s.time_ms - last).max(0.0));
+                let by = (dt / (dt + 8.0)) as f32;
+                travel.shape_filtered.0 += (at.0 - travel.shape_filtered.0) * by;
+                travel.shape_filtered.1 += (at.1 - travel.shape_filtered.1) * by;
+                let moved = dist(travel.shape_filtered, travel.shape_at);
+                if moved > self.scale * 0.25 {
+                    travel.shape_at = travel.shape_filtered;
+                    if travel.all > from {
+                        travel.shape += moved;
+                    }
+                }
+                if travel.all > from && travel.shape > still {
                     travel.shape = 0.0;
                     self.quickshape_due = Some(s.time_ms + self.settings.quickshape_ms);
                     again = true;
@@ -4846,6 +4860,22 @@ mod tests {
         }
         let d = due(&s).unwrap_or_default();
         assert!((5400.0 - 16.0..=5400.0).contains(&(d - 650.0)), "{d}");
+    }
+
+    #[test]
+    fn pen_jitter_does_not_restart_the_quickshape_hold() {
+        let s = session();
+        let pt = per_point(&s);
+        s.touch_down(1, PointerKind::Stylus, at(100.0, 100.0, 100.0));
+        for k in 1..=50 {
+            s.touch_move(1, at(100.0 + 2.0 * pt * k as f32, 100.0, 100.0 + 8.0 * f64::from(k)));
+        }
+        for k in 1..=250 {
+            let y = 100.0 + 0.2 * pt * (k % 2) as f32;
+            s.touch_move(1, at(100.0 + 100.0 * pt, y, 500.0 + 2.0 * f64::from(k)));
+        }
+        let due = s.touches().quickshape_due.unwrap();
+        assert!(due < 1200.0, "the hold kept restarting until {due}");
     }
 
     #[test]

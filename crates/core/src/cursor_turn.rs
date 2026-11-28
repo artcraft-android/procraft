@@ -12,6 +12,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use procraft_engine::geom::Vec2;
 use procraft_engine::stroke::{HeldPen, hover_angle};
 
 use crate::{CanvasSession, Shared, State};
@@ -78,6 +79,7 @@ pub(crate) struct CursorTurns {
     /// its radius on the screen (window pixels).
     painted: AtomicU32,
     painted_radius: AtomicU32,
+    painted_tip: parking_lot::Mutex<Option<Vec2>>,
     /// As last worked out where the pointer hovers.
     hovered: AtomicU32,
     heading: parking_lot::Mutex<Heading>,
@@ -93,6 +95,7 @@ impl Default for CursorTurns {
         CursorTurns {
             painted: AtomicU32::new(f32::NAN.to_bits()),
             painted_radius: AtomicU32::new(f32::NAN.to_bits()),
+            painted_tip: parking_lot::Mutex::new(None),
             hovered: AtomicU32::new(0f32.to_bits()),
             heading: parking_lot::Mutex::new(Heading::default()),
             points: AtomicU32::new(1f32.to_bits()),
@@ -146,16 +149,19 @@ impl State {
 impl Shared {
     /// Notes the newest stamp's turn and size for the cursor, the stroke's stamps laid (as `st`
     /// now is).
-    pub(crate) fn note_painted_turn(&self, st: &State) {
+    pub(crate) fn note_painted_turn(&self, st: &mut State) {
         let (turn, radius) = st.painted_stamp().unwrap_or((f32::NAN, f32::NAN));
         store(&self.cursor.painted, turn);
         store(&self.cursor.painted_radius, radius);
+        let tip = if st.shape.is_none() { st.stroke.as_mut().and_then(|s| s.filtered_tip_position()) } else { None };
+        *self.cursor.painted_tip.lock() = tip.zip(st.view).map(|(p, v)| v.to_screen().apply(p));
     }
 
     /// No stroke is painted: the cursor turns as it hovers, as big as the brush.
     pub(crate) fn forget_painted_turn(&self) {
         store(&self.cursor.painted, f32::NAN);
         store(&self.cursor.painted_radius, f32::NAN);
+        *self.cursor.painted_tip.lock() = None;
     }
 }
 
@@ -197,11 +203,12 @@ impl CanvasSession {
         if painted.is_finite() { painted } else { load(&self.shared.cursor.hovered) }
     }
 
-    /// Where the brush cursor shows for a pointer at (`x`, `y`), window pixels: where a stroke's
-    /// sample there lands, as the plugins on the `position` hook move it (there, with none on), so
-    /// the cursor stands where the stroke goes, hovering and painting alike. Read without waiting on
-    /// the canvas.
+    /// The cursor in window pixels. While smoothing it follows the filtered stroke.
+    /// Hover and unsmoothed input follow the position hook.
     pub fn cursor_point(&self, x: f32, y: f32) -> Vec<f32> {
+        if let Some(p) = *self.shared.cursor.painted_tip.lock() {
+            return vec![p.x, p.y];
+        }
         let hooks = self.shared.cursor.hooks.lock().clone();
         let (x, y) = hooks.map_or((x, y), |hooks| hooks.position(x, y));
         vec![x, y]
@@ -218,6 +225,47 @@ impl CanvasSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_painted_cursor_shares_the_filtered_path_and_releases_on_lift() {
+        use crate::PointerKind;
+        use crate::tests::{sample, session};
+        let Some(s) = session(1024, 768) else { return };
+        s.set_input_settings(1.0, 1.0, 0.77, 0.0, false, Vec::new());
+        let point = |i: usize| {
+            let t = i as f32 / 240.0;
+            sample(90.0 + 360.0 * t, 200.0 + 9.0 * (t * std::f32::consts::TAU * 8.0).sin(), f64::from(t) * 1000.0)
+        };
+        let library = s.brush_library();
+        for name in ["Mossbank", "Swallow"] {
+            let brush = library.iter().flat_map(|set| &set.brushes).find(|b| b.name == name).unwrap();
+            assert!(s.select_brush(brush.set, brush.index));
+            s.set_brush_size(0.31);
+            s.touch_down(1, PointerKind::Stylus, vec![point(0)]);
+            let mut square = 0.0;
+            let mut count = 0;
+            for i in (1..=359).step_by(2) {
+                let p = point(i + 1);
+                s.touch_moves(vec![crate::touch::TouchMove { id: 1, samples: vec![point(i), p] }]);
+                if i > 150 {
+                    let at = s.cursor_point(p.x, p.y);
+                    square += (at[1] - 200.0).powi(2);
+                    count += 1;
+                }
+            }
+            let rms = (square / count as f32).sqrt();
+            println!("{name}: live brush cursor wobble {rms:.2} screen pixels RMS");
+            assert!(rms < 2.5, "{name}: cursor wobble {rms} screen pixels");
+            let last = point(361);
+            {
+                let _canvas = s.shared.lock();
+                s.stroke_add(vec![last]);
+            }
+            s.touch_up(1, vec![last]);
+            assert_eq!(s.cursor_point(last.x, last.y), [last.x, last.y]);
+            s.undo();
+        }
+    }
 
     #[test]
     fn a_hovering_pointer_s_way_follows_its_moves_and_holds_when_it_stops() {

@@ -1,6 +1,8 @@
 package io.github.artcraftandroid.procraft.canvas
 
 import android.view.MotionEvent
+import android.os.Build
+import io.github.artcraftandroid.procraft.core.PenSample
 import kotlin.math.atan
 import kotlin.math.cos
 import kotlin.math.sin
@@ -29,3 +31,18 @@ internal fun penLean(tilt: Float, orientation: Float): Float {
 
 /** Whether the device [e] came from says how a pen leans: it has a tilt axis. */
 internal fun tiltKnown(e: MotionEvent): Boolean = e.device?.getMotionRange(MotionEvent.AXIS_TILT) != null
+
+internal fun samples(e: MotionEvent, i: Int): List<PenSample> {
+    val precise = Build.VERSION.SDK_INT >= 34
+    val out = ArrayList<PenSample>(e.historySize + 1)
+    for (h in 0 until e.historySize) {
+        val angle = e.getHistoricalOrientation(i, h)
+        val time = if (precise) e.getHistoricalEventTimeNanos(h) / 1_000_000.0 else e.getHistoricalEventTime(h).toDouble()
+        out += PenSample(e.getHistoricalX(i, h), e.getHistoricalY(i, h), e.getHistoricalPressure(i, h),
+            penLean(e.getHistoricalAxisValue(MotionEvent.AXIS_TILT, i, h), angle), angle, time)
+    }
+    val angle = e.getOrientation(i)
+    val time = if (precise) e.eventTimeNanos / 1_000_000.0 else e.eventTime.toDouble()
+    out += PenSample(e.getX(i), e.getY(i), e.getPressure(i), penLean(e.getAxisValue(MotionEvent.AXIS_TILT, i), angle), angle, time)
+    return out
+}

@@ -1,5 +1,5 @@
-// Layer compositing, blend modes and stroke commits. Every texture here is the canvas's size, so
-// pixels are read with textureLoad at the fragment's own position: no filtering, no coordinates.
+// Layer compositing, blend modes and stroke commits. Read pixels directly, offsetting cropped
+// stroke previews by their origin.
 // Colours are premultiplied; blend modes work on straight colour (separable and non-separable
 // modes as usually defined for compositing).
 
@@ -61,6 +61,10 @@ struct LayerUniform {
     paper: vec4<f32>,
     // where the grain fixed to the canvas starts, in tiles (xy): a fill's place of its own
     grain_start: vec4<f32>,
+    layer_origin: vec2<i32>,
+    clip_origin: vec2<i32>,
+    mask_origin: vec2<i32>,
+    clip_mask_origin: vec2<i32>,
 }
 
 // in stroke_blend: the stroke mixed in by its coverage in squared colour (nearer to light)
@@ -261,10 +265,10 @@ fn with_stroke(c0: vec4<f32>, p: vec2<i32>) -> vec4<f32> {
 
 // a layer as it composites: stroke, mask, clipping, opacity
 fn layer_color(p: vec2<i32>) -> vec4<f32> {
-    var c = textureLoad(layer_tex, p, 0);
+    var c = textureLoad(layer_tex, p - lu.layer_origin, 0);
     var m = vec4<f32>(1.0);
     if (lu.masked > 0.5) {
-        m = textureLoad(mask_tex, p, 0);
+        m = textureLoad(mask_tex, p - lu.mask_origin, 0);
     }
     // the stroke goes into the layer, or into its mask: one place for it (its blend written once)
     let into_mask = lu.stroke_on_mask > 0.5;
@@ -279,10 +283,10 @@ fn layer_color(p: vec2<i32>) -> vec4<f32> {
         c = c * clamp(dot(m.rgb, vec3<f32>(0.299, 0.587, 0.114)), 0.0, 1.0);
     }
     if (lu.clipped == CLIP_BY_BASE) {
-        var base = textureLoad(clip_tex, p, 0).a;
+        var base = textureLoad(clip_tex, p - lu.clip_origin, 0).a;
         if (lu.clip_masked > 0.5) {
             // the base as its mask shows it
-            base = base * clamp(dot(textureLoad(clip_mask_tex, p, 0).rgb, vec3<f32>(0.299, 0.587, 0.114)), 0.0, 1.0);
+            base = base * clamp(dot(textureLoad(clip_mask_tex, p - lu.clip_mask_origin, 0).rgb, vec3<f32>(0.299, 0.587, 0.114)), 0.0, 1.0);
         }
         c = c * base;
     }
@@ -324,9 +328,9 @@ fn fs_blend(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 fn fs_filter(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let p = vec2<i32>(pos.xy);
     let b = textureLoad(backdrop_tex, p, 0);
-    var m = textureLoad(layer_tex, p, 0);
+    var m = textureLoad(layer_tex, p - lu.layer_origin, 0);
     if (lu.masked > 0.5) {
-        m = mix(b, m, clamp(dot(textureLoad(mask_tex, p, 0).rgb, vec3<f32>(0.299, 0.587, 0.114)), 0.0, 1.0));
+        m = mix(b, m, clamp(dot(textureLoad(mask_tex, p - lu.mask_origin, 0).rgb, vec3<f32>(0.299, 0.587, 0.114)), 0.0, 1.0));
     }
     var r = m;
     if (lu.blend != 0u && m.a > 0.0 && b.a > 0.0) {
@@ -337,9 +341,9 @@ fn fs_filter(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     }
     var k = lu.opacity;
     if (lu.clipped == CLIP_BY_BASE) {
-        var base = textureLoad(clip_tex, p, 0).a;
+        var base = textureLoad(clip_tex, p - lu.clip_origin, 0).a;
         if (lu.clip_masked > 0.5) {
-            base = base * clamp(dot(textureLoad(clip_mask_tex, p, 0).rgb, vec3<f32>(0.299, 0.587, 0.114)), 0.0, 1.0);
+            base = base * clamp(dot(textureLoad(clip_mask_tex, p - lu.clip_mask_origin, 0).rgb, vec3<f32>(0.299, 0.587, 0.114)), 0.0, 1.0);
         }
         k = k * base;
     }
@@ -381,7 +385,7 @@ fn fs_commit(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 @fragment
 fn fs_commit_locked(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let p = vec2<i32>(pos.xy);
-    return with_stroke(textureLoad(layer_tex, p, 0), p);
+    return with_stroke(textureLoad(layer_tex, p - lu.layer_origin, 0), p);
 }
 
 // ---- blending -------------------------------------------------------------------------------

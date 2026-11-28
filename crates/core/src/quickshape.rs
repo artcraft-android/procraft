@@ -931,6 +931,21 @@ impl State {
         found
     }
 
+    fn fit_quickshape(
+        &self,
+        drawn: &[Vec2],
+        samples: &[Sample],
+        began: Option<&LastStroke>,
+    ) -> (Vec<Vec2>, Vec<Shape>) {
+        let line = match began {
+            Some(began) if !began.line.will_filter_path() => began.shape_line(samples, drawn),
+            _ => drawn.to_vec(),
+        };
+        let line = self.without_end_hook(line);
+        let found = self.recognised(&line);
+        (line, found)
+    }
+
     /// The curve a plugin offers for the stroke `line`, QuickShape having found `best` first (-1:
     /// a curve asked for by name), if one does.
     fn plugin_curve(&self, line: &[Vec2], best: i32) -> Option<Shape> {
@@ -1172,10 +1187,7 @@ impl CanvasSession {
         if st.stroke.is_none() || st.shape.is_some() {
             return None;
         }
-        // fitted to the stroke's line as stabilisation and motion filtering smoothed it
-        let line = st.began.as_ref().map_or_else(|| st.drawn.clone(), |b| b.shape_line(&st.drawn_samples, &st.drawn));
-        let line = st.without_end_hook(line);
-        let found = st.recognised(&line);
+        let (line, found) = st.fit_quickshape(&st.drawn, &st.drawn_samples, st.began.as_deref());
         let first = found.first()?.clone();
         let choices = found.iter().map(|s| s.kind).collect();
         let held = st.drawn.last().map(|&at| Held { snapped: first.clone(), from: at, at, finger: false });
@@ -1201,12 +1213,11 @@ impl CanvasSession {
         if st.plugin_layer_kind(last.layer).is_some() {
             return None;
         }
-        let line = st.without_end_hook(last.shape_line(&last.samples, &last.drawn));
         let canvas = st.canvas.as_mut()?;
         if canvas.step_of_stroke(last.stroke) != Some(canvas.steps_made()) || canvas.can_redo() {
             return None;
         }
-        let found = st.recognised(&line);
+        let (line, found) = st.fit_quickshape(&last.drawn, &last.samples, Some(&last));
         let first = found.first()?.clone();
         let choices = found.iter().map(|s| s.kind).collect();
         let canvas = st.canvas.as_mut()?;
@@ -1549,6 +1560,23 @@ mod tests {
 
     fn positions(samples: &[Sample]) -> Vec<Vec2> {
         samples.iter().map(|s| s.pos).collect()
+    }
+
+    #[test]
+    fn a_fast_closed_stroke_can_snap_with_all_smoothing_on() {
+        let Some(s) = crate::tests::session(1000, 1000) else { return };
+        s.set_input_settings(1.0, 1.0, 1.0, 0.0, true, Vec::new());
+        let mut samples = circle(1.0, 2.0)
+            .into_iter()
+            .map(|p| crate::tests::sample(p.pos.x, 400.0 + (p.pos.y - 400.0) * 0.7, p.time_ms));
+        s.stroke_begin(PointerKind::Stylus, vec![samples.next().unwrap()]);
+        s.stroke_add(samples.collect());
+        assert_eq!(s.quickshape_hold().map(|shape| shape.kind), Some(QuickShapeKind::Ellipse));
+        let st = s.shared.lock();
+        let nodes = &st.shape.as_ref().unwrap().shape.nodes;
+        let mut radii = [nodes[0].distance(nodes[1]), nodes[0].distance(nodes[2])];
+        radii.sort_by(f32::total_cmp);
+        assert!((130.0..150.0).contains(&radii[0]) && (190.0..210.0).contains(&radii[1]), "{radii:?}");
     }
 
     #[test]

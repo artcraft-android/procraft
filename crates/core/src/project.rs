@@ -3,6 +3,7 @@
 //! - `artwork.json`: the format, the title and the document (layers and their settings).
 //! - `layers/<id>.png`: each layer's pixels, premultiplied RGBA8 stored losslessly in a PNG (an
 //!   internal store, not for other apps).
+//! - `layers/<id>-<x>-<y>-<hash>.lz4`: tiles changed since that PNG, named in the document.
 //! - `layers/<id>.store`: what a brush keeps with the layer between strokes, if it keeps anything
 //!   (see `layer_store.rs`).
 //! - `thumbnail.png`: the picture at up to [`THUMBNAIL_SIDE`] pixels, for the gallery.
@@ -10,6 +11,7 @@
 //! Files are written beside their final name and renamed into place, so an interrupted save
 //! leaves the previous version whole.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
@@ -17,6 +19,8 @@ use std::sync::Arc;
 
 use procraft_engine::document::{BlendMode, Document, LayerId, LayerKind};
 use procraft_engine::formats::{self, PsdKind, PsdLayer};
+use procraft_engine::geom::IRect;
+use procraft_gpu::{Canvas, DOCUMENT_TILE};
 
 use crate::{CanvasSession, MobileError};
 
@@ -62,7 +66,35 @@ fn autosave_wait(every: std::time::Duration, took: std::time::Duration) -> std::
 /// A package's preview's longest side, pixels.
 const PACKAGE_PREVIEW_SIDE: u32 = 1024;
 const FORMAT: &str = "procraft-artwork";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+const MAX_TILE_READS: usize = 32;
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct LayerTile {
+    x: u32,
+    y: u32,
+    hash: u64,
+}
+
+impl LayerTile {
+    fn rect(x: u32, y: u32, w: u32, h: u32) -> Option<IRect> {
+        let x = x.checked_mul(DOCUMENT_TILE)?;
+        let y = y.checked_mul(DOCUMENT_TILE)?;
+        (x < w && y < h).then(|| {
+            IRect::new(
+                x as i32,
+                y as i32,
+                x.saturating_add(DOCUMENT_TILE).min(w) as i32,
+                y.saturating_add(DOCUMENT_TILE).min(h) as i32,
+            )
+        })
+    }
+
+    fn path(self, base: &Path) -> PathBuf {
+        let id = base.file_stem().unwrap_or_default().to_string_lossy();
+        base.with_file_name(format!("{id}-{}-{}-{:016x}.lz4", self.x, self.y, self.hash))
+    }
+}
 
 /// Whether the artwork in `dir` plays: a model, which turns, or Animation Assist or Page Assist on, from its file alone.
 #[uniffi::export]
@@ -132,6 +164,8 @@ struct ArtworkFile {
     version: u32,
     name: String,
     document: Document,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    tiles: HashMap<LayerId, Vec<LayerTile>>,
     /// Read as kept, or its default if it can't be (as are the document's own settings).
     #[serde(default, deserialize_with = "procraft_engine::document::or_default")]
     info: ArtworkInfo,
@@ -255,6 +289,7 @@ pub(crate) struct SaveSnapshot {
     layers: Vec<(LayerId, u64, Vec<u8>)>,
     /// Layers on their way back from the GPU, to be checked against the folder once here.
     reading: Vec<(LayerId, procraft_gpu::Readback)>,
+    tile_reads: Vec<(LayerId, u32, u32, procraft_gpu::Readback)>,
     /// Layers still the PNG files they were opened from (not shown yet), written as they are.
     files: Vec<(LayerId, Vec<u8>)>,
     /// The picture for the gallery, made small on the GPU (only it comes back, not the canvas).
@@ -360,6 +395,7 @@ impl LayersAhead {
 pub(crate) struct Saved {
     dir: PathBuf,
     layers: std::collections::HashMap<LayerId, u64>,
+    tiles: HashMap<LayerId, Vec<LayerTile>>,
     sets: crate::scene3d::SavedSets,
     /// Which autosave may save: one started under another number has been stopped.
     autosave: u64,
@@ -382,6 +418,7 @@ impl Saved {
     pub(crate) fn opened(&mut self, dir: &Path) {
         self.dir = dir.to_path_buf();
         self.layers.clear();
+        self.tiles.clear();
         self.reference_picture = None;
         self.more_pictures.clear();
         self.layer_data.clear();
@@ -495,9 +532,10 @@ impl crate::State {
         self.turns = self.shown_turns();
         let file = ArtworkFile {
             format: FORMAT.to_owned(),
-            version: VERSION,
+            version: 1,
             name: self.name.clone(),
             document: self.doc.clone(),
+            tiles: HashMap::new(),
             info: self.info.clone(),
             turns: Some(self.turns).filter(|&t| t != 0),
             view: None,
@@ -519,6 +557,7 @@ impl crate::State {
         };
         let mut layers = Vec::new();
         let mut reading = Vec::new();
+        let mut tile_reads = Vec::new();
         let mut files = Vec::new();
         let mut composite = None;
         let mut unshown = None;
@@ -532,6 +571,19 @@ impl crate::State {
         if let (Some(canvas), Some(gpu)) = (self.canvas.as_mut(), self.gpu.as_ref()) {
             canvas.render(gpu, &mut self.doc, None);
             let (w, h) = (self.doc.width(), self.doc.height());
+            let mut tile_room = MAX_TILE_READS;
+            let mut partial = HashMap::new();
+            if model.is_none() {
+                for id in self.doc.pixel_layer_ids() {
+                    if self.unreadable.contains(&id) || !known.contains_key(&id) || !layer_path(dir, id).is_file() {
+                        continue;
+                    }
+                    if let Some(tiles) = save_tiles(canvas, &self.doc, id).filter(|tiles| tiles.len() <= tile_room) {
+                        tile_room -= tiles.len();
+                        partial.insert(id, tiles.clone());
+                    }
+                }
+            }
             // bounded: what is left to read must come back after the hold, a lot of it at most
             if bounded {
                 let changed = canvas.changed();
@@ -542,7 +594,7 @@ impl crate::State {
                     .filter(|&id| {
                         let wanted = changed.contains(&id) || !known.contains_key(&id) || !layer_path(dir, id).exists();
                         let left_as_it_is = self.unreadable.contains(&id) && !changed.contains(&id);
-                        wanted && !left_as_it_is && !read(id)
+                        wanted && !left_as_it_is && !partial.contains_key(&id) && !read(id)
                     })
                     .count();
                 if unread > 1 && unread.saturating_mul(layer_read_bytes(w, h)) > read_after_lock() {
@@ -569,6 +621,17 @@ impl crate::State {
                             fs::copy(&from, &to).map_err(|e| file_error("keeping a layer's unreadable file", e))?;
                         }
                         self.unreadable.remove(&id);
+                    }
+                    if let Some(tiles) = partial.remove(&id) {
+                        for (x, y) in tiles {
+                            if let Some(rect) = LayerTile::rect(x, y, w, h) {
+                                let read = canvas
+                                    .start_reading_layer_part(gpu, id, rect)
+                                    .map_err(|e| file_error("reading a tile", e))?;
+                                tile_reads.push((id, x, y, read));
+                            }
+                        }
+                        continue;
                     }
                     // read ahead as it is now: taken as read (its pixels' version hasn't moved)
                     if let Some((hash, rgba)) = ahead.as_deref_mut().and_then(|a| a.take(id, canvas.layer_version(id)))
@@ -637,6 +700,12 @@ impl crate::State {
                         }
                     }
                     Opened::Pixels(rgba) => layers.extend(changed(*id, rgba.clone())),
+                    Opened::Tiled(from, tiles) => {
+                        if *from != layer_path(dir, *id) {
+                            let rgba = read_tiled(from, tiles, self.doc.width(), self.doc.height())?;
+                            layers.extend(changed(*id, rgba));
+                        }
+                    }
                 }
             }
             for (id, bytes) in &self.pending_stores {
@@ -652,7 +721,7 @@ impl crate::State {
                 let (w, h) = (self.doc.width(), self.doc.height());
                 unshown = self.pending_pixels.iter().rev().find_map(|(_, layer)| match layer {
                     Opened::Pixels(rgba) => Some(thumbnail(rgba, w, h, THUMBNAIL_SIDE)),
-                    Opened::File(_) | Opened::Png(_) => None,
+                    Opened::File(_) | Opened::Png(_) | Opened::Tiled(..) => None,
                 });
             }
         }
@@ -686,6 +755,7 @@ impl crate::State {
             file,
             layers,
             reading,
+            tile_reads,
             files,
             composite,
             unshown,
@@ -967,12 +1037,23 @@ impl CanvasSession {
             let st = self.shared.lock();
             let (Some(canvas), Some(gpu)) = (st.canvas.as_ref(), st.gpu.as_ref()) else { return Ok(()) };
             let changed = canvas.changed();
+            let mut tile_room = MAX_TILE_READS;
             let ids: Vec<LayerId> = st
                 .doc
                 .pixel_layer_ids()
                 .filter(|&id| changed.contains(&id) || !there.contains(&id))
                 // (one whose file couldn't be read is the snapshot's to see to)
                 .filter(|id| !st.unreadable.contains(id))
+                .filter(|&id| {
+                    if there.contains(&id)
+                        && let Some(tiles) = save_tiles(canvas, &st.doc, id)
+                        && tiles.len() <= tile_room
+                    {
+                        tile_room -= tiles.len();
+                        return false;
+                    }
+                    true
+                })
                 .filter(|&id| !ahead.has(id, canvas.layer_version(id)))
                 .collect();
             (gpu.clone(), layer_read_bytes(st.doc.width(), st.doc.height()), ids)
@@ -1025,13 +1106,21 @@ fn layer_read_bytes(width: u32, height: u32) -> usize {
     (width as usize * 4).div_ceil(256) * 256 * height as usize
 }
 
+fn save_tiles<'a>(canvas: &'a Canvas, doc: &Document, id: LayerId) -> Option<&'a HashSet<(u32, u32)>> {
+    let layer = doc.layer(id)?;
+    let tiles = canvas.changed_tiles(id)?;
+    let whole = doc.width().div_ceil(DOCUMENT_TILE) as usize * doc.height().div_ceil(DOCUMENT_TILE) as usize;
+    (layer.plugin.is_none() && canvas.store(id).is_none() && tiles.len() < whole).then_some(tiles)
+}
+
 /// Writes a save into `dir` (made if missing): the layers that changed since the last save there,
 /// the thumbnail and the document.
 fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Result<(), MobileError> {
     let SaveSnapshot {
-        file,
+        mut file,
         mut layers,
         reading,
+        tile_reads,
         files,
         composite,
         unshown,
@@ -1055,6 +1144,14 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
             layers.push((id, hash, rgba));
         }
     }
+    let patches = tile_reads
+        .into_iter()
+        .map(|(id, x, y, read)| {
+            let rgba = read.pixels().map_err(|e| file_error("reading a tile", e))?;
+            let tile = LayerTile { x, y, hash: pixels_hash(&rgba) };
+            Ok((id, tile, procraft_engine::applz4::encode(&rgba)))
+        })
+        .collect::<Result<Vec<_>, MobileError>>()?;
     let composite = composite
         .map(procraft_gpu::PendingThumbnail::pixels)
         .transpose()
@@ -1066,11 +1163,20 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
     if saved.dir != dir {
         saved.dir = dir.to_path_buf();
         saved.layers.clear();
+        saved.tiles.clear();
         saved.sets.clear();
         saved.reference_picture = None;
         saved.more_pictures.clear();
         saved.layer_data.clear();
     }
+    file.tiles = saved.tiles.clone();
+    for (id, ..) in &layers {
+        file.tiles.remove(id);
+    }
+    for (id, _) in &files {
+        file.tiles.remove(id);
+    }
+    file.tiles.retain(|id, _| file.document.layer(*id).is_some());
     let (w, h) = (file.document.width(), file.document.height());
     // (what it writes beside isn't taken for a save cut short meanwhile)
     let _saving = SavingInto::begin(dir);
@@ -1113,6 +1219,23 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
                 to,
                 &mut staged,
             )?;
+        }
+        for (id, tile, bytes) in &patches {
+            let to = tile.path(&layer_path(dir, *id));
+            if !to.is_file() {
+                let written =
+                    stage_beside(&to, |p| crate::storage::write(p, bytes).map_err(|e| file_error("writing a tile", e)));
+                stage(written, to, &mut staged)?;
+            }
+            let tiles = file.tiles.entry(*id).or_default();
+            match tiles.binary_search_by_key(&(tile.y, tile.x), |t| (t.y, t.x)) {
+                Ok(i) => {
+                    if let Some(previous) = tiles.get_mut(i) {
+                        *previous = *tile;
+                    }
+                }
+                Err(i) => tiles.insert(i, *tile),
+            }
         }
         if let Some(model) = model.as_ref() {
             crate::scene3d::write_model(&mut saved.sets, dir, model)?;
@@ -1201,6 +1324,9 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
             });
             stage(written, path, &mut staged)?;
         }
+        if !file.tiles.is_empty() {
+            file.version = VERSION;
+        }
         let json = serde_json::to_string(&file).map_err(|e| file_error("writing the artwork", e))?;
         let doc = dir.join("artwork.json");
         stage(
@@ -1228,6 +1354,11 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
     for (id, hash, _) in &layers {
         saved.layers.insert(*id, *hash);
     }
+    for (id, ..) in &patches {
+        // A complete hash is only known after a complete read.
+        saved.layers.insert(*id, 0);
+    }
+    saved.tiles = file.tiles;
     for (id, data) in &layer_data {
         saved.layer_data.insert(*id, pixels_hash(data));
     }
@@ -1259,8 +1390,12 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
         });
         // (and a layer's store while it has one)
         let stores = stored.iter().map(|id| crate::layer_store::store_path(dir, *id));
-        let keep: Vec<PathBuf> =
-            file.document.layer_ids().map(|id| layer_path(dir, id)).chain(plugins).chain(stores).collect();
+        let tiles = saved.tiles.iter().flat_map(|(&id, tiles)| {
+            let base = layer_path(dir, id);
+            tiles.iter().map(move |tile| tile.path(&base))
+        });
+        let keep: HashSet<PathBuf> =
+            file.document.layer_ids().map(|id| layer_path(dir, id)).chain(plugins).chain(stores).chain(tiles).collect();
         for entry in entries.flatten() {
             let path = entry.path();
             if !keep.contains(&path) {
@@ -1390,7 +1525,9 @@ impl CanvasSession {
             }
             let path = layer_path(&dir, layer.id);
             // a layer with no file is empty
-            if path.exists() {
+            if let Some(tiles) = file.tiles.get(&layer.id) {
+                pngs.push((layer.id, Opened::Tiled(path, tiles.clone())));
+            } else if path.exists() {
                 pngs.push((layer.id, Opened::File(path)));
             }
         }
@@ -1411,6 +1548,7 @@ impl CanvasSession {
         {
             let mut saving = session.shared.saving.lock().unwrap_or_else(|e| e.into_inner());
             saving.opened(&dir);
+            saving.tiles = file.tiles;
             saving.reference_picture = reference_picture.as_deref().map(pixels_hash);
             saving.more_pictures =
                 more_references.iter().map(|m| m.picture.as_deref().map(|png| pixels_hash(png))).collect();
@@ -2519,6 +2657,7 @@ fn png_bytes(width: u32, height: u32, rgba: &[u8], icc: &[u8]) -> Result<Vec<u8>
 pub(crate) enum Opened {
     Pixels(Vec<u8>),
     File(PathBuf),
+    Tiled(PathBuf, Vec<LayerTile>),
     /// Its PNG file's bytes, read before its folder went (see [`CanvasSession::hold_opened_files`]).
     Png(Vec<u8>),
 }
@@ -2530,16 +2669,33 @@ impl Opened {
     pub(crate) fn pixels(self, width: u32, height: u32) -> Result<Vec<u8>, MobileError> {
         match self {
             Opened::Pixels(rgba) => Ok(rgba),
-            Opened::File(path) => {
-                // (tried twice: the file was there)
-                let file = fs::File::open(&path)
-                    .or_else(|_| fs::File::open(&path))
-                    .map_err(|e| file_error("opening a layer", e))?;
-                decode_png_into(BufReader::new(file), width, height, true)
-            }
+            Opened::File(path) => read_tiled(&path, &[], width, height),
+            Opened::Tiled(path, tiles) => read_tiled(&path, &tiles, width, height),
             Opened::Png(bytes) => decode_png_into(std::io::Cursor::new(bytes), width, height, true),
         }
     }
+}
+
+fn read_tiled(path: &Path, tiles: &[LayerTile], w: u32, h: u32) -> Result<Vec<u8>, MobileError> {
+    let file = fs::File::open(path).or_else(|_| fs::File::open(path)).map_err(|e| file_error("opening a layer", e))?;
+    let mut pixels = decode_png_into(BufReader::new(file), w, h, true)?;
+    for tile in tiles {
+        let rect =
+            LayerTile::rect(tile.x, tile.y, w, h).ok_or_else(|| file_error("opening a tile", "outside the canvas"))?;
+        let bytes = fs::read(tile.path(path)).map_err(|e| file_error("opening a tile", e))?;
+        let stride = rect.width() as usize * 4;
+        let len = stride * rect.height() as usize;
+        let rgba = procraft_engine::applz4::decode(&bytes, len)
+            .filter(|rgba| rgba.len() == len && pixels_hash(rgba) == tile.hash)
+            .ok_or_else(|| file_error("opening a tile", "damaged pixels"))?;
+        for (y, src) in rgba.chunks_exact(stride).enumerate() {
+            let at = ((rect.y0 as usize + y) * w as usize + rect.x0 as usize) * 4;
+            let row =
+                pixels.get_mut(at..at + stride).ok_or_else(|| file_error("opening a tile", "outside the canvas"))?;
+            row.copy_from_slice(src);
+        }
+    }
+    Ok(pixels)
 }
 
 impl CanvasSession {
@@ -2549,11 +2705,20 @@ impl CanvasSession {
     /// (it is told, and shows empty, when the canvas is made).
     pub fn hold_opened_files(&self) {
         let mut st = self.shared.lock();
+        let (w, h) = (st.doc.width(), st.doc.height());
         for (_, layer) in &mut st.pending_pixels {
-            if let Opened::File(path) = layer
-                && let Ok(bytes) = fs::read(&*path)
-            {
-                *layer = Opened::Png(bytes);
+            match layer {
+                Opened::File(path) => {
+                    if let Ok(bytes) = fs::read(&*path) {
+                        *layer = Opened::Png(bytes);
+                    }
+                }
+                Opened::Tiled(path, tiles) => {
+                    if let Ok(pixels) = read_tiled(path, tiles, w, h) {
+                        *layer = Opened::Pixels(pixels);
+                    }
+                }
+                _ => {}
             }
         }
     }

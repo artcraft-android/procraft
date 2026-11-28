@@ -36,6 +36,7 @@ struct StampUniform {
     // in their own colours; 2 lightness maps, their grey the colour's lightness; 3 gradient maps,
     // their grey a colour between the brush's and the secondary. All but masks RGBA, premultiplied.
     tip_kind: u32,
+    target_rect: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> su: StampUniform;
@@ -121,7 +122,8 @@ fn vs_stamp(@builtin(vertex_index) vi: u32, inst: StampIn) -> StampOut {
     let s = sin(inst.angle);
     let p = inst.center + vec2<f32>(local.x * c - local.y * s, local.x * s + local.y * c);
     var o: StampOut;
-    o.pos = vec4<f32>(p.x / su.canvas_size.x * 2.0 - 1.0, 1.0 - p.y / su.canvas_size.y * 2.0, 0.0, 1.0);
+    let q_target = (p - su.target_rect.xy) / su.target_rect.zw;
+    o.pos = vec4<f32>(q_target.x * 2.0 - 1.0, 1.0 - q_target.y * 2.0, 0.0, 1.0);
     o.q = q;
     o.radius = r;
     o.alpha = inst.alpha;
@@ -326,7 +328,7 @@ fn stamp_paint(i: StampOut) -> vec4<f32> {
         a = a * small * small;
     }
     // paint keeps inside the selection
-    let inside_selection = textureSampleLevel(selected, shape_smp, i.pos.xy / su.canvas_size, 0.0).r;
+    let inside_selection = textureSampleLevel(selected, shape_smp, (i.pos.xy + su.target_rect.xy) / su.canvas_size, 0.0).r;
     a = a * i.alpha * inside_selection;
     return vec4<f32>(colour * a, a);
 }

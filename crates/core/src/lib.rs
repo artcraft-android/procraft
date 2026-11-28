@@ -165,7 +165,7 @@ use procraft_engine::document::Document;
 use procraft_engine::geom::Vec2;
 use procraft_engine::input::{Pointer, Sample};
 use procraft_engine::library::BrushSet;
-use procraft_engine::stroke::StrokeBuilder;
+use procraft_engine::stroke::{Stamp, StrokeBuilder};
 use procraft_engine::view::View;
 use procraft_gpu::{Canvas, Gpu, SecondStroke, StrokeStyle, StrokeTool};
 
@@ -797,6 +797,7 @@ pub(crate) struct State {
     /// The platform's newest prediction of where the input goes next (canvas pixels), drawn ahead
     /// of the stroke at the next frame (see [`State::draw_ahead`]); none since the samples after it.
     pub(crate) ahead_of: Vec<Sample>,
+    tip_plots: [Vec<Stamp>; 2],
     /// The platform sends predicted input after the stroke's samples.
     pub(crate) predicting: bool,
     /// The open stroke's pressure as plugins give it.
@@ -1125,6 +1126,7 @@ impl State {
 
     /// Finishes an open stroke.
     fn finish_stroke(&mut self) {
+        self.tip_plots = Default::default();
         // a stroke filling what it encloses fills it
         if self.end_fill(&[]) {
             return;
@@ -1619,7 +1621,7 @@ fn draw_samples(
     if ahead_later {
         return true;
     }
-    let tip_shown = show_ahead(canvas, builder, second, &[], guide);
+    let tip_shown = show_ahead(canvas, builder, second, &[], guide, &mut Default::default());
     // (holding its start, what it holds back shows in the tip; and a tip moving on while the
     // stroke's smoothing settles none of it asks for a frame too)
     !stamps.is_empty() || builder.holds_start() || tip_shown
@@ -1662,23 +1664,23 @@ fn show_ahead(
     second: Option<&mut StrokeBuilder>,
     samples: &[Sample],
     guide: &procraft_engine::guide::Guide,
+    plots: &mut [Vec<Stamp>; 2],
 ) -> bool {
-    // (with the stamps it holds back until they no longer change, see `hold_start`)
-    let ahead = |builder: &mut StrokeBuilder| {
-        let mut tip = builder.held_back();
-        tip.extend(builder.preview_to_input(samples));
-        tip
-    };
     if canvas.shows_tip() {
-        let tip = ahead(builder);
-        canvas.set_tip(&guide::mirrored(guide, &tip));
-        return !tip.is_empty();
+        builder.live_tip_plots(None, samples, plots);
+        canvas.set_tip(&guide::mirrored(guide, &plots[0]));
+        return !plots[0].is_empty();
     } else if canvas.shows_dual_tip() || canvas.shows_in_place_tip() {
-        // without it a dual brush's stroke, or one painting in place, showed only what its
-        // smoothing had settled: as far behind the pen as motion filtering or stabilisation hold
-        // the input back
-        let (tip, second) = (ahead(builder), second.map(ahead).unwrap_or_default());
-        let (tip, second) = (guide::mirrored(guide, &tip), guide::mirrored(guide, &second));
+        // Forecasts also change the smoothing of points already on the canvas.
+        let samples = if canvas.shows_in_place_tip()
+            && (builder.filters_path() || second.as_ref().is_some_and(|b| b.filters_path()))
+        {
+            &[]
+        } else {
+            samples
+        };
+        builder.live_tip_plots(second, samples, plots);
+        let (tip, second) = (guide::mirrored(guide, &plots[0]), guide::mirrored(guide, &plots[1]));
         if canvas.shows_dual_tip() {
             canvas.set_dual_tip(&tip, &second);
         } else {
@@ -1707,7 +1709,7 @@ impl State {
             let tip = if predicted.is_empty() { builder.tip_now() } else { builder.preview_tip(&predicted) };
             canvas.set_tip(&guide::mirrored(&guide, &tip));
         } else {
-            show_ahead(canvas, builder, self.second.as_deref_mut(), &predicted, &guide);
+            show_ahead(canvas, builder, self.second.as_deref_mut(), &predicted, &guide, &mut self.tip_plots);
         }
     }
 }
@@ -2556,6 +2558,7 @@ impl CanvasSession {
             airbrush: None,
             ahead: false,
             ahead_of: Vec::new(),
+            tip_plots: Default::default(),
             predicting: false,
             pressing: pressure::Pressing::default(),
             filling: None,
@@ -3136,11 +3139,16 @@ impl Shared {
         if st.shape.is_some() || st.filling.as_ref().is_some_and(|f| f.shown == lasso_fill::FillShown::Growing) {
             return;
         }
-        let canvas_samples = st.to_canvas(&samples);
-        st.predicting = !canvas_samples.is_empty();
-        if st.stroke.is_none() || st.canvas.is_none() {
+        let Some(builder) = st.stroke.as_ref() else { return };
+        let Some(canvas) = st.canvas.as_ref() else { return };
+        if canvas.shows_in_place_tip()
+            && (builder.filters_path() || st.second.as_ref().is_some_and(|b| b.filters_path()))
+        {
             return;
         }
+        let mut canvas_samples = st.to_canvas(&samples);
+        builder.trim_prediction(&mut canvas_samples);
+        st.predicting = !canvas_samples.is_empty();
         // what runs ahead is worked out at the next frame, on to the newest prediction (and what
         // the samples before left to run ahead with it): a pen's events come faster than frames
         st.ahead_of = canvas_samples;
@@ -3155,9 +3163,10 @@ impl CanvasSession {
     pub fn stroke_end(&self, samples: Vec<PenSample>) {
         let mut guard = self.shared.lock();
         let st = &mut *guard;
-        self.shared.forget_painted_turn();
+        st.tip_plots = Default::default();
         // (the input waiting for the canvas came before)
         self.shared.take_queued_input(st);
+        self.shared.forget_painted_turn();
         let mut samples = samples;
         st.press(None, &mut samples);
         st.airbrush = None;
@@ -3229,6 +3238,7 @@ impl CanvasSession {
     pub fn stroke_cancel(&self) {
         let mut guard = self.shared.lock();
         let st = &mut *guard;
+        st.tip_plots = Default::default();
         self.shared.forget_painted_turn();
         self.shared.drop_queued_input();
         st.airbrush = None;
