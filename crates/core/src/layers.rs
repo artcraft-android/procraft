@@ -735,6 +735,10 @@ impl CanvasSession {
         let white = vec![255u8; st.doc.width() as usize * st.doc.height() as usize * 4];
         if let (Some(canvas), Some(gpu)) = (st.canvas.as_mut(), st.gpu.as_ref()) {
             let _ = canvas.upload_layer(gpu, mask, &white);
+        } else if st.pixels_waiting() {
+            // an artwork opened, its canvas not made yet: the mask waits for it, white, with the
+            // layers' pixels as opened
+            st.pending_pixels.push((mask, crate::project::Opened::Pixels(white)));
         }
         self.shared.frame(st);
         Some(mask.0)
@@ -757,6 +761,9 @@ impl CanvasSession {
         let st = &mut *guard;
         st.finish_stroke();
         st.settle();
+        if st.pixels_waiting() {
+            return None;
+        }
         let before = st.doc.clone();
         let layer = st.doc.flatten(LayerId(id))?;
         if let Some(canvas) = st.canvas.as_mut() {
@@ -981,6 +988,9 @@ impl CanvasSession {
         let st = &mut *guard;
         st.finish_stroke();
         st.settle();
+        if st.pixels_waiting() {
+            return false;
+        }
         let id = LayerId(id);
         // a group's takes its top layer into the one under that, in the group or not
         let pair = if st.doc.layer(id).is_some_and(|l| l.kind == LayerKind::Group) {
@@ -1065,7 +1075,7 @@ impl CanvasSession {
         // a plugin moving picked layers together: each of them, if this is one
         let hooks = self.shared.lock().hooks.clone();
         let together = hooks.is_some_and(|hooks| hooks.opacity_together());
-        self.change_live("layer opacity", done, |d| {
+        self.change_live_of("layer opacity", done, Some(LayerId(id)), |d| {
             let chosen = d.chosen();
             if !(together && chosen.len() > 1 && chosen.contains(&LayerId(id))) {
                 return d.set_opacity(LayerId(id), opacity);
@@ -1088,7 +1098,7 @@ impl CanvasSession {
     /// Apply a centered mode immediately, keeping the picker movement as one undo step.
     pub fn preview_layer_blend(&self, id: u64, blend: u32) -> bool {
         let Some(mode) = BlendMode::from_id(blend) else { return false };
-        self.change_live(BLEND_MODE_STEP, false, |d| {
+        self.change_live_of(BLEND_MODE_STEP, false, Some(LayerId(id)), |d| {
             changed(d, id, |l| l.blend != mode) && d.set_blend(LayerId(id), mode)
         })
     }
@@ -1392,6 +1402,15 @@ impl CanvasSession {
         if let Some(canvas) = st.canvas.as_mut() {
             canvas.name_next_step(name);
             canvas.duplicate_layers(pairs, before);
+        } else {
+            // its canvas not made yet: each copy waits for it with its layer's pixels as opened
+            let copies: Vec<_> = pairs
+                .iter()
+                .filter_map(|(from, to)| {
+                    st.pending_pixels.iter().find(|(at, _)| at == from).map(|(_, p)| (*to, p.clone()))
+                })
+                .collect();
+            st.pending_pixels.extend(copies);
         }
         st.revision += 1;
         self.shared.frame(st);
@@ -1404,6 +1423,9 @@ impl CanvasSession {
         let st = &mut *guard;
         st.finish_stroke();
         st.settle();
+        if st.pixels_waiting() {
+            return false;
+        }
         // a mask pinched into its own layer is merged into it
         if let Some((a, b)) = between {
             let mask_of = |m: LayerId, l: LayerId| {
@@ -1528,6 +1550,19 @@ impl CanvasSession {
     /// A change made continuously, called `name` by undo and redo: shown at once, recorded as one
     /// step when `done`.
     pub(crate) fn change_live(&self, name: &str, done: bool, f: impl FnOnce(&mut Document) -> bool) -> bool {
+        self.change_live_of(name, done, None, f)
+    }
+
+    /// [`CanvasSession::change_live`] of the settings of layer `dragged`, if one: it composites
+    /// live with the layers worked on until the change is done, the composite's caches kept as
+    /// they are meanwhile (see `Canvas::settings_dragged`).
+    pub(crate) fn change_live_of(
+        &self,
+        name: &str,
+        done: bool,
+        dragged: Option<LayerId>,
+        f: impl FnOnce(&mut Document) -> bool,
+    ) -> bool {
         let mut guard = self.shared.lock();
         let st = &mut *guard;
         st.finish_stroke();
@@ -1541,7 +1576,7 @@ impl CanvasSession {
         st.pending_doc.get_or_insert(before);
         st.pending_name = Some(name.to_owned());
         if let Some(canvas) = st.canvas.as_mut() {
-            canvas.invalidate();
+            canvas.settings_dragged(dragged);
         }
         if done {
             st.settle();
@@ -1676,11 +1711,21 @@ impl CanvasSession {
 }
 
 impl crate::State {
+    /// Whether layers' pixels as opened are still waiting for the canvas (an artwork opened and
+    /// not shown yet, its canvas still being made, or one that couldn't be made): a change that
+    /// needs them (a merge, a group flattened) waits for it, as made without them it would take
+    /// away layers whose paint was never on it, lost at the next save.
+    pub(crate) fn pixels_waiting(&self) -> bool {
+        self.canvas.is_none() && !self.pending_pixels.is_empty()
+    }
+
     /// Takes the time-lapse frame asked for (see [`CanvasSession::record_time_lapse`]), if there
     /// is one: in a frame (`at_once` false) once the frames have laid what they lay a share at a
     /// time, an open shape's stroke among it (not the stroke the pen is drawing), and the caches are
-    /// whole (else a frame after this one does, more asked for until then); otherwise now, laying
-    /// that at once. Its picture
+    /// whole (else a frame after this one does, more asked for until then), and once a change made
+    /// continuously (a slider dragged) is done, as it is one step (the frame after it takes it: the
+    /// apps ask for one at each of its moves, and each frame of the drag took one); otherwise now,
+    /// laying that at once. Its picture
     /// (private layers left out, so a private insert never shows in the replay or its video) is
     /// only started on the GPU here and handed to the keeper, never waited for. (Taken while a big
     /// shape's stroke was still being laid a share a frame, the render it is read with laid all
@@ -1699,6 +1744,10 @@ impl crate::State {
         // (and an open shape's stroke still being laid: not the pen's own stroke, whose work comes as
         // it moves)
         let laying_shape = self.shape.is_some() && (canvas.catching_up() || canvas.relaying());
+        // (a change still being made: its end asks for a frame, which takes it)
+        if !at_once && self.pending_doc.is_some() {
+            return;
+        }
         if !at_once && (canvas.busy() || canvas.lays_over_frames() || laying_shape) {
             self.needs_frame = true;
             return;

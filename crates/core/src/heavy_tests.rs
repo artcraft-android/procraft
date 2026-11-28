@@ -131,12 +131,14 @@ fn recorded_wet_pixels() {
     let (width, height) = (dimension("HEAVY_W", 3840), dimension("HEAVY_H", 2160));
     let batch = dimension("HEAVY_PIXEL_BATCH", 32).max(1) as usize;
     let s = crate::CanvasSession::new(width, height);
+    let separate = std::env::var("HEAVY_SEPARATE_PREVIEW").as_deref() != Ok("0");
     {
         let mut st = s.shared.lock();
         st.window_size = (width, height);
         st.view = Some(View::fit((width, height), (width, height)));
         st.gpu = Some(gpu.clone());
         st.ensure_canvas();
+        st.canvas.as_mut().unwrap().set_separate_wet_previews(separate);
     }
     let library = s.brush_library();
     let b = library.iter().flat_map(|set| &set.brushes).find(|b| b.name == name).expect("recorded brush");

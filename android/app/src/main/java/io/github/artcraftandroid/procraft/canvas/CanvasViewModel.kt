@@ -115,6 +115,17 @@ internal fun placeAfterSetMove(set: Int, from: Int, to: Int): Int = when (set) {
 }
 
 /**
+ * The sample strokes held by place ("set-index", [order]: the oldest kept first) as brushes dropped
+ * in the library moved them, by the core's [changes] (from a place to a place; a copy from its
+ * original's place to its own): which stroke goes to which place, in the order they were kept (each
+ * copy just after its original). A stroke no change names isn't held; nothing is drawn again.
+ */
+internal fun previewsAfterDrop(order: List<String>, changes: List<Pair<String, String>>): List<Pair<String, String>> {
+    val rank = order.withIndex().associate { it.value to it.index }
+    return changes.filter { it.first in rank }.sortedBy { rank.getValue(it.first) }
+}
+
+/**
  * Whether a touch at [at] leaves a slider's panel up: on the side bar ([bar]) or the panel beside
  * it ([panel]), which reaches past the bar. Anywhere else the panel goes, and the touch goes on to
  * do what it does there (a stroke on the canvas is drawn).
@@ -458,8 +469,29 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     var cursorFillLook by mutableStateOf(io.github.artcraftandroid.procraft.core.HoverFill(1f, 1f))
         private set
 
-    /** The stamp [cursorFill] was made from, and its side, to make it again only when it changes. */
-    private var cursorFillMade: Pair<Int, ByteArray>? = null
+    /**
+     * How strongly the cursor's outline and its fill show (0..1): painting, the outline whole;
+     * hovering, each fading in once the pen has hovered a moment (the core's), none as it comes
+     * back from a stroke, so nothing stands over the picture between strokes.
+     */
+    var cursorShown by mutableFloatStateOf(1f)
+        private set
+    var cursorFillShown by mutableFloatStateOf(0f)
+        private set
+
+    /** What names the brush's shape loops and its stamp the cursor has (the core's), to be sent again only when they change. */
+    private var cursorShapeKey = 0UL
+    private var cursorStampKey = 0UL
+
+    /** The brush's stamp as last sent, whether or not it fills the cursor now. */
+    private var cursorStamp: androidx.compose.ui.graphics.ImageBitmap? = null
+
+    /** When the hover began (uptime ms). */
+    private var hoverBegan = 0L
+
+    /** The last hover, to show the cursor fading in while the pen holds still (no moves come). */
+    private var lastHover: Triple<Offset, io.github.artcraftandroid.procraft.core.CursorPen?, Float?>? = null
+    private var hoverFading: kotlinx.coroutines.Job? = null
 
     /** When the brush cursor shows: while the pen hovers, while painting, or both. */
     enum class CursorShows { HOVERING, PAINTING, BOTH }
@@ -542,52 +574,104 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      * zoom, as long as it shows when [hovering] (or painting); a hovering pen held as [pen] says
      * (none: a mouse, or a pen that doesn't tell).
      */
-    fun showCursor(p: Offset?, hovering: Boolean = false, pen: io.github.artcraftandroid.procraft.core.CursorPen? = null) {
+    fun showCursor(
+        p: Offset?,
+        hovering: Boolean = false,
+        pen: io.github.artcraftandroid.procraft.core.CursorPen? = null,
+        height: Float? = null,
+    ) {
         val wanted = if (hovering) cursorShows != CursorShows.PAINTING else cursorShows != CursorShows.HOVERING
+        if (!hovering || p == null) stopHoverFading()
         if (!brushCursorOn || p == null || !wanted) {
-            // (hovering again, it goes on from where it comes back)
-            if (p == null) session?.cursorHoverGone()
+            // (hovering again, it goes on from where it comes back, fading in afresh)
+            if (p == null || cursorHovering) session?.cursorHoverGone()
             cursorAt = null
+            cursorHovering = false
             return
         }
         // where a stroke's sample there lands, as a plugin may move it: the cursor stands where the stroke goes
         val at = session?.cursorPoint(p.x, p.y)?.takeIf { it.size == 2 }?.let { Offset(it[0], it[1]) } ?: p
-        // sized as it shows, and while hovering again now and then: the size may have changed
-        // meanwhile (painting, it takes its newest stamp's below)
+        // sized and styled as the brush is, read again now and then while it shows (the size may
+        // have changed meanwhile), without waiting on the canvas: a frame holding it leaves the look
+        // as it was, read again at the next move (painting, it is as big as its newest stamp, below)
         val now = android.os.SystemClock.uptimeMillis()
-        if (cursorAt == null || (hovering && now - cursorReadAt >= CURSOR_REREAD_MS)) session?.let { s ->
-            cursorRadius = s.info().let { it.brushDiameter * it.zoom / 2f }
-            cursorOutline = s.currentBrushSetting("cursor_outline").roundToInt()
-            // a shape or a fill that can't be read leaves the round tip's circle, in lines: the
-            // cursor still shows
-            cursorShape = runCatching { s.brushOutline() }.getOrDefault(emptyList())
-            val look = if (hovering) runCatching { s.hoverFill() }.getOrNull() else null
-            cursorFill = look?.let { runCatching { fillStamp(s) }.getOrNull() }
-            look?.let { cursorFillLook = it }
-            cursorReadAt = now
-        }
-        // turned as its stamps are: the newest one painting, one laid where it hovers else; and
-        // painting, as big as the newest stamp is laid (read without waiting on the canvas)
+        if (cursorAt == null || now - cursorReadAt >= CURSOR_REREAD_MS) session?.let { s -> readCursorLook(s, now) }
         session?.let { s ->
-            cursorTurn = if (hovering) s.cursorHovers(at.x, at.y, pen) else s.cursorTurn()
-            if (!hovering) s.cursorRadius()?.let { cursorRadius = it }
+            if (hovering) {
+                // turned as a stamp laid where it hovers; fading in as the hover goes on
+                val shown = s.cursorHoverAt(at.x, at.y, pen, now / 1000.0, height)
+                cursorTurn = shown.turn
+                cursorShown = shown.outline
+                cursorFillShown = shown.fill
+                // the size is the brush's while it hovers, its newest stamp's while it paints
+                cursorRadius = cursorBrushRadius
+                lastHover = Triple(p, pen, height)
+                if (!cursorHovering) hoverBegan = now
+                // (still fading in: shown again as it goes, though the pen holds still)
+                if ((shown.outline < 1f || shown.fill < 1f) && now - hoverBegan < CURSOR_FADE_MS) fadeOnWhileStill()
+            } else {
+                // a stroke ends the hover: the next one fades in afresh
+                if (cursorHovering) s.cursorHoverGone()
+                cursorTurn = s.cursorTurn()
+                cursorShown = 1f
+                cursorFillShown = 0f
+                cursorRadius = s.cursorRadius() ?: cursorBrushRadius
+            }
         }
         cursorHovering = hovering
         cursorAt = at
     }
 
+    /** The brush's own radius on the screen (window pixels), as the look last read said. */
+    private var cursorBrushRadius = 0f
+
     /**
-     * The brush's stamp at the cursor's size on the screen, white with its coverage as alpha; made
-     * again only when it changes. None for a stamp too faint to see there: the outline shows instead.
+     * Reads the brush cursor's look (the core's, read without waiting on the canvas): its size,
+     * outline, shape and hover fill, the shape and the stamp sent only when they change. A look
+     * that can't be read now keeps the one before.
      */
-    private fun fillStamp(s: CanvasSession): androidx.compose.ui.graphics.ImageBitmap? {
-        val n = (cursorRadius * 2f).roundToInt().coerceIn(2, CURSOR_FILL_MOST)
-        val alpha = s.brushStamp(n.toUInt())
-        if (alpha.size < n * n || alpha.none { (it.toInt() and 0xFF) >= CURSOR_FILL_FAINTEST }) return null
-        cursorFillMade?.let { (side, made) -> if (side == n && made.contentEquals(alpha)) return cursorFill }
-        cursorFillMade = n to alpha
-        val colors = IntArray(n * n) { i -> (alpha[i].toInt() and 0xFF shl 24) or 0xFFFFFF }
-        return android.graphics.Bitmap.createBitmap(colors, n, n, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+    private fun readCursorLook(s: CanvasSession, now: Long) {
+        val look = runCatching { s.cursorLook(CURSOR_FILL_MOST.toUInt(), cursorShapeKey, cursorStampKey) }.getOrNull() ?: return
+        cursorReadAt = now
+        cursorBrushRadius = look.diameter / 2f
+        cursorOutline = look.outline
+        look.shape?.let {
+            cursorShape = it
+            cursorShapeKey = look.shapeKey
+        }
+        look.stamp?.let {
+            cursorStamp = fillPicture(it, look.side.toInt())
+            cursorStampKey = look.stampKey
+        }
+        cursorFill = if (look.fill != null) cursorStamp else null
+        look.fill?.let { cursorFillLook = it }
+    }
+
+    /**
+     * A stamp [side] x [side] of coverage as a picture, white with its coverage as alpha; none for
+     * one too faint to see (the outline shows instead).
+     */
+    private fun fillPicture(alpha: ByteArray, side: Int): androidx.compose.ui.graphics.ImageBitmap? {
+        if (side < 1 || alpha.size < side * side || alpha.none { (it.toInt() and 0xFF) >= CURSOR_FILL_FAINTEST }) return null
+        val colors = IntArray(side * side) { i -> (alpha[i].toInt() and 0xFF shl 24) or 0xFFFFFF }
+        return android.graphics.Bitmap.createBitmap(colors, side, side, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+    }
+
+    /** While the cursor fades in and the pen holds still (no moves come), it goes on fading in. */
+    private fun fadeOnWhileStill() {
+        if (hoverFading?.isActive == true) return
+        hoverFading = viewModelScope.launch {
+            kotlinx.coroutines.delay(CURSOR_FADE_STEP_MS)
+            hoverFading = null
+            val (p, pen, height) = lastHover ?: return@launch
+            if (cursorHovering && cursorAt != null) showCursor(p, hovering = true, pen = pen, height = height)
+        }
+    }
+
+    private fun stopHoverFading() {
+        hoverFading?.cancel()
+        hoverFading = null
+        lastHover = null
     }
 
     /** When the cursor's size was last read (uptime ms). */
@@ -3458,15 +3542,31 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** The open artwork as a layered package in the cache, to share, named with [extension] (ours or the other app's). */
-    suspend fun exportPackageFile(extension: String = OWN_EXTENSION): File? = withExportCard("The artwork couldn't be exported.") { s ->
-        withContext(Dispatchers.IO) {
-            runCatching {
+    /**
+     * The open artwork as a layered package in the cache, to share, named with [extension] (ours or
+     * the other app's). Its time-lapse's frames not yet in videos are made into them first, which
+     * can take minutes for a long one: the card's pie fills half with that (else none of it), and
+     * Cancel stops it as it does the package.
+     */
+    suspend fun exportPackageFile(extension: String = OWN_EXTENSION): File? {
+        val s = session ?: return null
+        val t = timeLapse
+        val videos = VideosMade()
+        return withExportCard(
+            "The artwork couldn't be exported.",
+            what = "package",
+            progress = { videos.share(s.exportProgress()) },
+            stage = { videos.stage ?: s.exportStage() },
+        ) {
+            withContext(Dispatchers.IO) {
                 val base = io.github.artcraftandroid.procraft.core.exportFileName(s.name(), true)
                 val out = File(File(getApplication<Application>().cacheDir, "exports").apply { mkdirs() }, "$base.$extension")
-                s.exportPackage(out.path, System.nanoTime().toULong(), timeLapse?.forPackage())
-                out
-            }.onFailure { AppLog.e("ProCraft", "exporting a package", it) }.getOrNull()
+                val lapse = t?.let { lapse -> videos.made(lapse) { !exportCancelled } ?: return@withContext null }
+                runCatching {
+                    s.exportPackage(out.path, System.nanoTime().toULong(), lapse)
+                    out
+                }.onFailure { if (!exportCancelled) AppLog.e("ProCraft", "exporting a package", it) }.getOrNull()
+            }
         }
     }
 
@@ -3611,30 +3711,68 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         return io.github.artcraftandroid.procraft.core.androidRunEnd(ended.reason)
     }
 
-    /** How many of the gallery's artworks being shared are written, as a share of them. */
+    /** How many of the gallery's artworks being shared are written. */
     @Volatile
-    private var galleryShared = 0f
+    private var galleryShared = 0
+
+    /** The gallery's artwork being written, opened just for it (its stage and progress are the export's). */
+    @Volatile
+    private var galleryOpen: CanvasSession? = null
+
+    /** Its time-lapse's videos being made (a package's). */
+    @Volatile
+    private var galleryVideos = VideosMade()
+
+    /** How far the gallery's share of [count] artworks has come (0..1), within the one being written too. */
+    private fun galleryProgress(count: Int): Float {
+        val within = galleryOpen?.let { s -> runCatching { s.exportProgress() }.getOrNull() }?.let(galleryVideos::share) ?: 0f
+        return ((galleryShared + within) / count.coerceAtLeast(1)).coerceIn(0f, 1f)
+    }
+
+    /** Where the gallery's share is, for the log: which artwork, and its own stage. */
+    private fun galleryStage(): String {
+        val within = galleryVideos.stage ?: galleryOpen?.let { s -> runCatching { s.exportStage() }.getOrNull() }.orEmpty()
+        return listOf(exportStage, within).filter { it.isNotEmpty() }.joinToString(": ")
+    }
 
     /**
      * Artworks from the gallery written as [format] (as [shareableFiles]) with the export card, its
-     * pie filling an artwork at a time; its Cancel stops after the artwork being written. Null if
-     * cancelled or none could be written (that is told).
+     * pie filling as each artwork is written; its Cancel stops the one being written. Null if
+     * cancelled or none could be written (that is told); some left out are told too.
      */
     suspend fun shareFromGallery(list: List<Artwork>, format: String, pdfQuality: Int = 100, group: String = GROUP_NAME): Pair<List<File>, String>? {
-        galleryShared = 0f
-        return withCard("The artwork couldn't be exported.", { galleryShared }) {
-            shareableFiles(list, format, pdfQuality, group) { written -> galleryShared = written / list.size.coerceAtLeast(1).toFloat() }
+        galleryShared = 0
+        val missed = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val made = withCard(
+            "The artwork couldn't be exported.",
+            { galleryProgress(list.size) },
+            what = "$format of ${list.size} from the gallery",
+            stage = ::galleryStage,
+            discard = { (files, _) -> files.forEach { it.delete() } },
+        ) {
+            shareableFiles(list, format, pdfQuality, group, missed) { written -> galleryShared = written }
                 .takeIf { it.first.isNotEmpty() }
         }
+        // some written, some not: those left out said, not shared as if all were
+        if (made != null && missed.isNotEmpty()) showNotice(galleryMissedNote(missed.size, list.size), warning = true)
+        return made
     }
 
     /**
      * Artworks from the gallery written as [format] (one of [SHARE_FORMATS] but the animated ones)
      * into the cache, to share; with the type they are. Several as a PDF are one file named
-     * [group], a page each in their order. [written] hears how many are done after each; a
-     * cancelled export stops before the next.
+     * [group], a page each in their order. [written] hears how many are done after each; [missed]
+     * hears the name of each that couldn't be written. A cancelled export stops the one being
+     * written.
      */
-    suspend fun shareableFiles(list: List<Artwork>, format: String, pdfQuality: Int = 100, group: String = GROUP_NAME, written: (Int) -> Unit = {}): Pair<List<File>, String> = withContext(Dispatchers.IO) {
+    suspend fun shareableFiles(
+        list: List<Artwork>,
+        format: String,
+        pdfQuality: Int = 100,
+        group: String = GROUP_NAME,
+        missed: MutableList<String>? = null,
+        written: (Int) -> Unit = {},
+    ): Pair<List<File>, String> = withContext(Dispatchers.IO) {
         val (extension, mime) = when (format) {
             "PSD" -> "psd" to "image/vnd.adobe.photoshop"
             "PDF" -> "pdf" to "application/pdf"
@@ -3645,19 +3783,43 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             else -> OWN_EXTENSION to "application/octet-stream"
         }
         val dir = File(getApplication<Application>().cacheDir, "exports").apply { mkdirs() }
-        if (format == "PDF" && list.size >= 2) return@withContext groupPdf(list, File(dir, "${io.github.artcraftandroid.procraft.core.exportFileName(group, false)}.$extension"), pdfQuality, written) to mime
+        if (format == "PDF" && list.size >= 2) return@withContext groupPdf(list, File(dir, "${io.github.artcraftandroid.procraft.core.exportFileName(group, false)}.$extension"), pdfQuality, missed, written) to mime
         val used = mutableSetOf<String>()
         val files = mutableListOf<File>()
         for ((i, a) in list.withIndex()) {
             if (exportCancelled) break
+            exportStage = "artwork ${i + 1} of ${list.size}"
             val base = io.github.artcraftandroid.procraft.core.exportFileName(a.name, false)
             var name = base
             var n = 2
             while (!used.add(name)) name = "$base ${n++}"
-            File(dir, "$name.$extension").takeIf { io.github.artcraftandroid.procraft.gallery.exportArtwork(a.dir, format, it, pdfQuality) }?.let(files::add)
+            val file = File(dir, "$name.$extension")
+            galleryVideos = VideosMade()
+            val why = io.github.artcraftandroid.procraft.gallery.exportArtwork(
+                a.dir, format, file, pdfQuality,
+                opened = ::openedToExport,
+                going = { !exportCancelled },
+                videos = galleryVideos,
+            )
+            if (why == null) {
+                files.add(file)
+            } else if (!exportCancelled) {
+                missed?.add(a.name)
+                AppLog.w(TAG, "artwork ${i + 1} of ${list.size} wasn't exported as $format: $why")
+            }
             written(i + 1)
         }
         files to mime
+    }
+
+    /**
+     * An artwork just opened to be exported from the gallery ([s]; null once it is closed): the
+     * card's Cancel reaches it, even one that came as it opened.
+     */
+    private fun openedToExport(s: CanvasSession?) {
+        galleryOpen = s
+        exportStops = if (s != null) ({ s.cancelExport() }) else null
+        if (s != null && exportCancelled) s.cancelExport()
     }
 
     /**
@@ -3665,17 +3827,32 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      * size, kept at [quality]); one that can't be read is left out. Nothing if cancelled or none
      * could be written. [written] hears how many are done after each.
      */
-    private fun groupPdf(list: List<Artwork>, out: File, quality: Int, written: (Int) -> Unit): List<File> =
+    private fun groupPdf(list: List<Artwork>, out: File, quality: Int, missed: MutableList<String>?, written: (Int) -> Unit): List<File> =
         runCatching {
             io.github.artcraftandroid.procraft.core.PdfBook.create(out.path, quality.coerceIn(1, 100).toUByte()).use { book ->
                 for ((i, a) in list.withIndex()) {
                     // left unfinished, the book leaves nothing
                     if (exportCancelled) return@runCatching emptyList<File>()
-                    runCatching { CanvasSession.open(a.dir.path).use { s -> if (s.prepareOffscreen()) book.add(s) } }
-                        .onFailure { AppLog.e("ProCraft", "a page of a PDF", it) }
+                    exportStage = "page ${i + 1} of ${list.size}"
+                    val added = runCatching {
+                        CanvasSession.open(a.dir.path).use { s ->
+                            s.resetExportProgress()
+                            openedToExport(s)
+                            try {
+                                if (!s.prepareOffscreen()) error("its canvas couldn't be made (the lines above say why)")
+                                book.add(s)
+                            } finally {
+                                openedToExport(null)
+                            }
+                        }
+                    }
+                    added.exceptionOrNull()?.takeIf { !exportCancelled }?.let {
+                        missed?.add(a.name)
+                        AppLog.e("ProCraft", "page ${i + 1} of ${list.size} of a PDF", it)
+                    }
                     written(i + 1)
                 }
-                if (book.pages() == 0u) return@runCatching emptyList<File>()
+                if (exportCancelled || book.pages() == 0u) return@runCatching emptyList<File>()
                 book.finish()
                 listOf(out)
             }
@@ -3690,8 +3867,23 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             exportingFromGallery = true
             val s = session ?: return@openArtwork
             viewModelScope.launch {
-                while (session === s && !s.canvasMade()) kotlinx.coroutines.delay(16)
-                if (session === s) animatedExport = kind
+                val started = android.os.SystemClock.uptimeMillis()
+                while (session === s && !s.canvasMade()) {
+                    // one never made (its device lost, or no memory for it) is told, and the
+                    // gallery comes back, rather than the artwork shown with no export for good
+                    val waited = android.os.SystemClock.uptimeMillis() - started
+                    if (waited > CANVAS_WAIT_MS) {
+                        AppLog.w(TAG, "the animated export ($kind) given up on: the artwork's canvas wasn't made in $waited ms")
+                        showNotice("This artwork can't be exported.", warning = true)
+                        endAnimatedExport()
+                        return@launch
+                    }
+                    kotlinx.coroutines.delay(16)
+                }
+                if (session === s) {
+                    AppLog.i(TAG, "the animated export ($kind) shows: the artwork's canvas made in ${android.os.SystemClock.uptimeMillis() - started} ms")
+                    animatedExport = kind
+                }
             }
         }
     }
@@ -5361,10 +5553,17 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile
     private var exportCancelled = false
 
-    /** The export card's Cancel: the export stops, and nothing is shared. */
+    /** The exports, one at a time, each apart from its card (see [ExportRunner]). */
+    private val exports = ExportRunner(viewModelScope, { AppLog.i(TAG, it) })
+
+    /** The stage an export made here (not by the core) is at, for the log. */
+    @Volatile
+    private var exportStage = ""
+
+    /** The export card's Cancel: the card goes at once, the export stops, and nothing is shared. */
     fun cancelExport() {
         exportCancelled = true
-        exportStops?.invoke()
+        exports.cancel()
     }
 
     /**
@@ -5380,30 +5579,50 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             AppLog.i(TAG, "a time-lapse export asked while another export runs: not begun")
             return null
         }
+        if (exports.busy) {
+            AppLog.i(TAG, "a time-lapse export asked while the one before still ends: not begun")
+            showNotice(EXPORT_STILL_ENDING, warning = true)
+            return null
+        }
         timeLapseExporting = true
         exportCancelled = false
+        exportStage = ""
         exportShown = ExportShown(0f)
         try {
-            val made = withContext(Dispatchers.IO) {
-                val dir = File(getApplication<Application>().cacheDir, "exports").apply { mkdirs() }
-                val base = io.github.artcraftandroid.procraft.core.exportFileName(s.name(), false)
-                val out = File(dir, "$base.mp4")
-                out.delete()
-                var shownAt = -1
-                val ok = runCatching {
-                    t.export(out, seconds) { done ->
-                        // a step a hundredth, so the card isn't redrawn for every frame
-                        val step = (done * 100).toInt()
-                        if (step != shownAt) {
-                            shownAt = step
-                            exportShown = ExportShown(done)
+            // (how far it has come, a step a hundredth, read by the card as the runner asks)
+            var done = 0f
+            val ended = exports.run(
+                "time-lapse",
+                progress = { done },
+                stage = { exportStage },
+                shown = { exportShown = ExportShown(it) },
+                stop = { exportCancelled = true },
+                discard = { it.delete() },
+            ) {
+                withContext(Dispatchers.IO) {
+                    val dir = File(getApplication<Application>().cacheDir, "exports").apply { mkdirs() }
+                    val base = io.github.artcraftandroid.procraft.core.exportFileName(s.name(), false)
+                    val out = File(dir, "$base.mp4")
+                    out.delete()
+                    val ok = runCatching {
+                        t.export(out, seconds) { now ->
+                            done = (now * 100).toInt() / 100f
+                            exportStage = "making the video (${(now * 100).toInt()}%)"
+                            !exportCancelled
                         }
-                        !exportCancelled
-                    }
-                }.onFailure { AppLog.e(TAG, "exporting the time-lapse", it) }.getOrDefault(false)
-                out.takeIf { ok }
+                    }.onFailure { AppLog.e(TAG, "exporting the time-lapse", it) }.getOrDefault(false)
+                    // (a video cut short by Cancel, or none: never left behind)
+                    if (!ok || exportCancelled) out.delete()
+                    out.takeIf { ok && !exportCancelled }
+                }
+            } ?: return null
+            when (ended) {
+                is ExportRunner.Ended.Cancelled -> return null.also { AppLog.i(TAG, "the time-lapse export was cancelled at ${ended.stage.ifEmpty { "its start" }} after ${ended.ms} ms: its card went at once") }
+                is ExportRunner.Ended.Stuck -> return null.also { showNotice(EXPORT_STUCK, warning = true) }
+                else -> {}
             }
-            if (exportCancelled) return null.also { AppLog.i(TAG, "the time-lapse export was cancelled") }
+            if (exportCancelled) return null.also { (ended as? ExportRunner.Ended.Made)?.value?.delete() }
+            val made = (ended as? ExportRunner.Ended.Made)?.value
             if (made == null) {
                 // which of the three: they are different faults, in a report too
                 val why = withContext(Dispatchers.IO) {
@@ -6375,9 +6594,19 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** The studio is open on a brush just made: cancelling throws it away. */
     private var studioNew = false
 
-    /** After a change to the library: read it again, keep it, and draw previews again (they go by place). */
-    private fun libraryChanged() {
+    /**
+     * After a change to the library: read it again, keep it, and draw previews again (they go by place); or, with the
+     * core's [moved] places of a drop, keep each sample stroke with its brush (a copy its original's), drawing none again.
+     */
+    private fun libraryChanged(moved: List<io.github.artcraftandroid.procraft.core.BrushPlaceChange>? = null) {
         val s = session ?: return
+        // the strokes going with their brushes, taken before they are let go
+        val key = { p: io.github.artcraftandroid.procraft.core.BrushPlace -> "${p.set}-${p.index}" }
+        val kept = moved?.let { changes ->
+            previewsAfterDrop(previewOrder.toList(), changes.map { key(it.was) to key(it.now) }).mapNotNull { (was, now) ->
+                previews[was]?.let { Triple(now, it, shadedNames[was] == true) }
+            }
+        }
         // picks go by place, which may hold another brush now, and so do sample strokes being drawn
         pickedBrushes.clear()
         previewRound++
@@ -6388,6 +6617,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         recentBrushes = s.recentBrushes()
         readSliders()
         letGoOfPreviews()
+        kept?.forEach { (now, bitmap, shaded) -> keepPreview(now, bitmap, shaded) }
         keepBrushLibrary(s)
     }
 
@@ -6460,9 +6690,12 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      * `brushDropPlace` says where).
      */
     fun dropBrushesOver(brushes: List<BrushInfo>, over: io.github.artcraftandroid.procraft.core.BrushDropOver) {
+        val s = session ?: return
         val first = brushes.firstOrNull() ?: return
         val indices = brushes.filter { it.set == first.set }.map { it.index }
-        if (session?.dropBrushesOver(first.set, indices, over) == true) libraryChanged()
+        // the sample strokes held go with their brushes, none drawn again (the rows would show blank meanwhile)
+        val kept = previews.keys.mapNotNull(::pickedPlace).map { (set, index) -> io.github.artcraftandroid.procraft.core.BrushPlace(set, index) }
+        libraryChanged(s.dropBrushesOverKeeping(first.set, indices, over, kept) ?: return)
     }
 
     /** A new brush at the top of the shown set, opened in the studio. */
@@ -6629,7 +6862,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         }
         val set = shownSet.toUInt()
         val writing = io.github.artcraftandroid.procraft.core.BrushFileWriting()
-        return withCard("This brush set couldn't be shared.", writing::progress, writing::cancel) {
+        return withCard("This brush set couldn't be shared.", writing::progress, writing::cancel, what = "brush set", discard = { it.delete() }) {
             withContext(Dispatchers.IO) {
                 runCatching { s.writeBrushSetFile(set, file.path, writing) }
                     .onFailure { if (!exportCancelled) AppLog.e(TAG, "sharing a brush set", it) }
@@ -6647,7 +6880,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         val safe = libraryName.replace(Regex("[^A-Za-z0-9 _-]"), "_").ifBlank { "Brushes" }
         val file = File(exportFolder(), "$safe.$BRUSH_LIBRARY_EXTENSION")
         val writing = io.github.artcraftandroid.procraft.core.BrushFileWriting()
-        return withCard("This library couldn't be shared.", writing::progress, writing::cancel) {
+        return withCard("This library couldn't be shared.", writing::progress, writing::cancel, what = "brush library", discard = { it.delete() }) {
             withContext(Dispatchers.IO) {
                 runCatching { s.writeBrushLibraryFile(file.path, writing) }
                     .onFailure { if (!exportCancelled) AppLog.e(TAG, "sharing a brush library", it) }
@@ -7718,11 +7951,11 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      * Cancel leaves the files unshared (none returned). A failure is told.
      */
     suspend fun export(kind: Export, pdfQuality: Int = 100): List<File> =
-        withExportCard("The artwork couldn't be exported.") { s -> exportFiles(s, kind, pdfQuality).takeIf { it.isNotEmpty() } }.orEmpty()
+        withExportCard("The artwork couldn't be exported.", what = kind.name) { s -> exportFiles(s, kind, pdfQuality).takeIf { it.isNotEmpty() } }.orEmpty()
 
     /** The file a plugin makes of the artwork's layers of a kind it adds ([e]), written into the cache to share. */
     suspend fun exportPlugin(e: io.github.artcraftandroid.procraft.core.PluginExport): File? =
-        withExportCard("The artwork couldn't be exported.") { s ->
+        withExportCard("The artwork couldn't be exported.", what = "a plugin's ${e.extension}") { s ->
             withContext(Dispatchers.IO) {
                 val dir = File(getApplication<Application>().cacheDir, "exports").apply { mkdirs() }
                 val base = io.github.artcraftandroid.procraft.core.exportFileName(s.name(), false)
@@ -7739,44 +7972,88 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Runs [work], an export by the core, with the export card showing how far it has come (as the
-     * core tells it) and a check once made: what it made, or null if it was cancelled (its result
-     * left unshared) or made nothing ([failed] is then told). One export at a time.
+     * core tells it, or [progress]) and a check once made: what it made, or null if it was cancelled
+     * (its result left unshared) or made nothing ([failed] is then told). Cancel stops the core's
+     * export. One export at a time.
      */
-    private suspend fun <T : Any> withExportCard(failed: String, work: suspend (CanvasSession) -> T?): T? {
+    private suspend fun <T : Any> withExportCard(
+        failed: String,
+        what: String = "a file",
+        progress: (() -> Float)? = null,
+        stage: (() -> String)? = null,
+        work: suspend (CanvasSession) -> T?,
+    ): T? {
         val s = session ?: return null
         if (exportShown != null || timeLapseExporting) return null
         s.resetExportProgress()
-        return withCard(failed, s::exportProgress) { work(s) }
+        return withCard(
+            failed,
+            progress ?: s::exportProgress,
+            { s.cancelExport() },
+            what = what,
+            stage = stage ?: s::exportStage,
+            discard = { made -> deleteExported(made) },
+        ) { work(s) }
     }
 
     /**
-     * As [withExportCard], how far it has come told by [progress] (0..1); the card's Cancel calls
-     * [cancel] too, if given, to stop the work.
+     * As [withExportCard], how far it has come told by [progress] (0..1) and where it is by [stage];
+     * the card's Cancel calls [cancel] too, if given, to stop the work. The card waits on the work
+     * apart from it (see [ExportRunner]): Cancel takes it away at once, and what the work still
+     * makes goes to [discard]; one that makes no progress for two minutes is given up on, told.
      */
-    private suspend fun <T : Any> withCard(failed: String, progress: () -> Float, cancel: (() -> Unit)? = null, work: suspend () -> T?): T? {
+    private suspend fun <T : Any> withCard(
+        failed: String,
+        progress: () -> Float,
+        cancel: (() -> Unit)? = null,
+        what: String = "a file",
+        stage: () -> String = { exportStage },
+        discard: (T) -> Unit = {},
+        work: suspend () -> T?,
+    ): T? {
         if (exportShown != null || timeLapseExporting) return null
+        if (exports.busy) {
+            AppLog.i(TAG, "an export ($what) asked while the one before still ends: not begun")
+            showNotice(EXPORT_STILL_ENDING, warning = true)
+            return null
+        }
         exportCancelled = false
         exportStops = cancel
+        exportStage = ""
         exportShown = ExportShown(0f)
-        val following = viewModelScope.launch {
-            while (true) {
-                exportShown = ExportShown(progress())
-                kotlinx.coroutines.delay(EXPORT_POLL_MS)
-            }
-        }
         try {
-            val made = work()
-            following.cancel()
-            if (exportCancelled) return null
-            if (made == null) {
-                showNotice(failed, warning = true)
-                return null
+            val ended = exports.run(
+                what,
+                progress,
+                stage,
+                shown = { exportShown = ExportShown(it) },
+                stop = {
+                    exportCancelled = true
+                    exportStops?.invoke()
+                },
+                discard = discard,
+                work = work,
+            ) ?: return null
+            when (ended) {
+                is ExportRunner.Ended.Made -> {
+                    // (a Cancel as it ended: nothing shared, as asked)
+                    if (exportCancelled) return null.also { discard(ended.value) }
+                    AppLog.i(TAG, "the export ($what) ready to share in ${ended.ms} ms")
+                    exportShown = ExportShown(1f, done = true)
+                    kotlinx.coroutines.delay(EXPORT_DONE_MS)
+                    return ended.value
+                }
+                is ExportRunner.Ended.Failed -> {
+                    if (exportCancelled) return null
+                    AppLog.w(TAG, "the export ($what) made nothing in ${ended.ms} ms", ended.error)
+                    showNotice(failed, warning = true)
+                }
+                is ExportRunner.Ended.Cancelled ->
+                    AppLog.i(TAG, "the export ($what) was cancelled at ${ended.stage.ifEmpty { "its start" }} after ${ended.ms} ms: its card went at once")
+                is ExportRunner.Ended.Stuck -> showNotice(EXPORT_STUCK, warning = true)
             }
-            exportShown = ExportShown(1f, done = true)
-            kotlinx.coroutines.delay(EXPORT_DONE_MS)
-            return made
+            return null
         } finally {
-            following.cancel()
             exportStops = null
             exportShown = null
         }
@@ -7785,6 +8062,14 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** What stops the export under way, if it can be stopped (see [withCard]). */
     @Volatile
     private var exportStops: (() -> Unit)? = null
+
+    /** What an export made that won't be shared (cancelled, or given up on), gone from the cache. */
+    private fun deleteExported(made: Any) {
+        when (made) {
+            is File -> made.delete()
+            is List<*> -> made.forEach { (it as? File)?.delete() }
+        }
+    }
 
     private suspend fun exportFiles(s: CanvasSession, kind: Export, pdfQuality: Int): List<File> =
         withContext(Dispatchers.IO) {
@@ -7815,7 +8100,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 listOf(file)
             } catch (e: MobileException) {
-                AppLog.e(TAG, "exporting", e)
+                if (!exportCancelled) AppLog.e(TAG, "exporting", e)
                 emptyList()
             }
         }
@@ -7848,7 +8133,14 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         val s = session ?: return null
         s.resetExportProgress()
         videoDone = 0f
-        return withCard("The animation could not be exported.", { if (format.video) videoDone else s.exportProgress() }) {
+        return withCard(
+            "The animation could not be exported.",
+            { if (format.video) videoDone else s.exportProgress() },
+            { s.cancelExport() },
+            what = "turntable ${format.name}",
+            stage = { if (format.video) "making the video (${(videoDone * 100).toInt()}%)" else s.exportStage() },
+            discard = { it.delete() },
+        ) {
             exportModelAnimation(format) { exportCancelled }
         }
     }
@@ -7990,7 +8282,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 file
             } catch (e: MobileException) {
-                AppLog.e(TAG, "exporting an animation", e)
+                if (!exportCancelled) AppLog.e(TAG, "exporting an animation", e)
                 null
             }
         } }
@@ -8001,13 +8293,20 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         val s = session ?: return null
         s.resetExportProgress()
         videoDone = 0f
-        return withCard("The animation could not be exported.", { if (format.video) videoDone else s.exportProgress() }) {
+        return withCard(
+            "The animation could not be exported.",
+            { if (format.video) videoDone else s.exportProgress() },
+            { s.cancelExport() },
+            what = "animated ${format.name}",
+            stage = { if (format.video) "making the video (${(videoDone * 100).toInt()}%)" else s.exportStage() },
+            discard = { it.delete() },
+        ) {
             exportAnimation(format, webReady, dither, perFramePalette, transparent, fps) { exportCancelled }
         }
     }
 
     /** The flattened picture as a JPEG or PNG in the cache, to share, with the export card. */
-    suspend fun exportImage(jpeg: Boolean): File? = withExportCard("The picture couldn't be exported.") { s ->
+    suspend fun exportImage(jpeg: Boolean): File? = withExportCard("The picture couldn't be exported.", what = if (jpeg) "JPEG" else "PNG") { s ->
         withContext(Dispatchers.IO) {
             val dir = File(getApplication<Application>().cacheDir, "exports").apply { mkdirs() }
             val base = io.github.artcraftandroid.procraft.core.exportFileName(s.name(), false)
@@ -8015,7 +8314,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 if (jpeg) s.exportJpeg(file.path) else s.exportPng(file.path)
             } catch (e: MobileException) {
-                AppLog.e(TAG, "exporting", e)
+                if (!exportCancelled) AppLog.e(TAG, "exporting", e)
                 return@withContext null
             }
             file
@@ -8294,6 +8593,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         val could = canUndo
         val name = session?.let { s -> if (recoloring) pourNow { s.undo() } else s.undo() }
         if (could || name != null) session?.stepNotice(true, name)?.let { showNotice(it) }
+        // a freehand selection being drawn: the core took its last stretch or point back
+        if (selecting) freehandChanged()
         followQuickShape()
         // a model's tile chosen before comes back, with its channel's colour
         if (modelOpen) {
@@ -8368,6 +8669,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         // recoloring, the core steps the open fill aside and makes it again over what comes back
         val name = session?.let { s -> if (recoloring) pourNow { s.redo() } else s.redo() }
         if (could) session?.stepNotice(false, name)?.let { showNotice(it) }
+        if (selecting) freehandChanged()
         followQuickShape()
         if (modelOpen) followModelChannel()
         refresh()
@@ -10128,19 +10430,22 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** Whether the chosen layers include a locked one (Delete then removes nothing). */
     fun chosenLocked(): Boolean = session?.chosenLocked() == true
 
-    /** The current and picked layers each as a PNG in the cache, to share. */
-    suspend fun chosenLayerFiles(): List<File> {
-        val s = session ?: return emptyList()
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                val folder = File(File(getApplication<Application>().cacheDir, "exports"), "layers").apply {
-                    deleteRecursively()
-                    mkdirs()
-                }
-                s.exportChosenPngs(folder.path).map { File(it) }
-            }.onFailure { AppLog.e(TAG, "exporting layers", it) }.getOrDefault(emptyList())
-        }
-    }
+    /**
+     * The current and picked layers each as a PNG in the cache, to share, with the export card (as
+     * every export has: a failure was only in the log, the share never coming).
+     */
+    suspend fun chosenLayerFiles(): List<File> =
+        withExportCard("The layers couldn't be exported.", what = "chosen layers as PNGs") { s ->
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val folder = File(File(getApplication<Application>().cacheDir, "exports"), "layers").apply {
+                        deleteRecursively()
+                        mkdirs()
+                    }
+                    s.exportChosenPngs(folder.path).map { File(it) }
+                }.onFailure { if (!exportCancelled) AppLog.e(TAG, "exporting layers", it) }.getOrNull()?.takeIf { it.isNotEmpty() }
+            }
+        }.orEmpty()
 
     fun clearCurrentLayer() {
         refresh()
@@ -10306,6 +10611,15 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         /** How often the export card asks the core how far an export has come (ms). */
         private const val EXPORT_POLL_MS = 50L
 
+        /** What is said when an export is asked while a cancelled one is still ending. */
+        private const val EXPORT_STILL_ENDING = "The last export is still stopping. Try again in a moment."
+
+        /** What is said when an export made no progress for two minutes and was given up on. */
+        private const val EXPORT_STUCK = "The export stopped responding and was cancelled. Try again, or restart the app."
+
+        /** How long an animated export opened from the gallery waits for its artwork's canvas (ms). */
+        private const val CANVAS_WAIT_MS = 60_000L
+
         /**
          * The import card's pie: the copy in fills this share of it; while the file is read it
          * creeps on towards [IMPORT_CREEP_TO], this share of the way left each poll.
@@ -10393,8 +10707,14 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         const val COLOR_MODE = "color_mode"
         const val COLOUR_MODEL = "colour_model"
 
-        /** How often a hovering brush cursor reads its size again, ms. */
+        /** How often a brush cursor reads its size again, ms. */
         const val CURSOR_REREAD_MS = 100L
+
+        /** While a hovering cursor fades in, it is shown again this often though no moves come, ms. */
+        const val CURSOR_FADE_STEP_MS = 16L
+
+        /** A hover's cursor has faded in by this long after it began (the core's fade, a little over), ms. */
+        const val CURSOR_FADE_MS = 300L
 
         /** The hover fill's stamp is made at most this many pixels across (larger, it is drawn bigger). */
         const val CURSOR_FILL_MOST = 256

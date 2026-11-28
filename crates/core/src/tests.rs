@@ -5279,6 +5279,122 @@ fn artworks_save_and_open() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `dir`'s artwork opened as the app opens it, its canvas made; how many layers it names, those
+/// of them whose file isn't there, and those that couldn't be read.
+fn named_and_missing(dir: &std::path::Path) -> (std::sync::Arc<CanvasSession>, usize, Vec<u64>, Vec<u64>) {
+    let opened = CanvasSession::open(dir.to_string_lossy().into_owned()).unwrap();
+    let ids: Vec<_> = opened.shared.lock().doc.pixel_layer_ids().collect();
+    let missing = ids.iter().filter(|id| !dir.join("layers").join(format!("{}.png", id.0)).is_file()).map(|id| id.0);
+    let missing = missing.collect();
+    {
+        let mut st = opened.shared.lock();
+        let side = st.doc.width();
+        st.window_size = (side, side);
+        st.view = Some(View::fit((side, side), (side, side)));
+        st.gpu = Some(Gpu::headless().unwrap());
+    }
+    opened.shared.make_canvas();
+    let unread = opened.shared.lock().unreadable.iter().map(|id| id.0).collect();
+    (opened, ids.len(), missing, unread)
+}
+
+/// #414's missing layer file: an artwork painted on a new layer and saved, the app ended at each
+/// step of that save in turn (a file written beside its place, one put in place), then opened
+/// again: its document names no layer whose file isn't there, nothing fails to be read, and the
+/// new layer is in it once the document saying so is in place (the earlier save until then).
+#[test]
+fn an_artwork_ended_at_any_step_of_a_save_names_no_layer_file_it_lacks() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let dir = std::env::temp_dir().join(format!("procraft-ended-save-{}", std::process::id()));
+    let path = dir.to_string_lossy().into_owned();
+    let mut steps = 0;
+    let mut layers_seen = Vec::new();
+    for step in 0.. {
+        let _ = std::fs::remove_dir_all(&dir);
+        // a stroke on the first layer, saved whole; then a new layer painted
+        let Some(s) = session(64, 64) else { return };
+        s.set_color(0.0, 0.0, 0.0);
+        s.set_brush_size(0.3);
+        s.stroke_begin(PointerKind::Finger, vec![sample(20.0, 20.0, 0.0)]);
+        s.stroke_end(vec![]);
+        s.save(path.clone()).unwrap();
+        s.add_layer();
+        s.stroke_begin(PointerKind::Finger, vec![sample(44.0, 44.0, 0.0)]);
+        s.stroke_end(vec![]);
+        crate::project::cut_short::after(Some(step));
+        let ended = catch_unwind(AssertUnwindSafe(|| s.save(path.clone()))).is_err();
+        crate::project::cut_short::after(None);
+        let (_, named, missing, unread) = named_and_missing(&dir);
+        assert!(missing.is_empty() && unread.is_empty(), "step {step}: missing {missing:?}, unread {unread:?}");
+        layers_seen.push(named);
+        if !ended {
+            steps = step;
+            break;
+        }
+    }
+    println!("a save of a new layer, ended after each of its {steps} steps: layers named {layers_seen:?}");
+    assert!(steps >= 4, "{steps}");
+    // the earlier save's one layer until the document is in place, the new one after
+    assert_eq!(layers_seen.first(), Some(&1));
+    assert_eq!(layers_seen.last(), Some(&2));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #414: an artwork changed before its canvas is made (as on a slow GPU still making its
+/// pipelines, the layers panel already there), then saved: no paint is lost (a merge or a copy
+/// made then has its layers' paint), its document names no layer whose file isn't there, and
+/// opened again every layer reads.
+#[test]
+fn an_artwork_changed_before_its_canvas_is_made_loses_no_paint_nor_names_a_layer_file_it_lacks() {
+    let Some(s) = session(64, 64) else { return };
+    s.set_color(0.0, 0.0, 0.0);
+    s.set_brush_size(0.3);
+    let dot = |s: &CanvasSession, x: f32, y: f32| {
+        s.stroke_begin(PointerKind::Finger, vec![sample(x, y, 0.0)]);
+        s.stroke_end(vec![]);
+    };
+    dot(&s, 20.0, 20.0);
+    s.add_layer();
+    dot(&s, 44.0, 44.0);
+    let dir = std::env::temp_dir().join(format!("procraft-before-canvas-{}", std::process::id()));
+    let path = dir.to_string_lossy().into_owned();
+    let inked = |s: &CanvasSession| [pixel(s, 20, 20)[0] < 128, pixel(s, 44, 44)[0] < 128];
+    let mut failed = Vec::new();
+    for change in ["add", "duplicate", "merge", "mask"] {
+        let _ = std::fs::remove_dir_all(&dir);
+        s.save(path.clone()).unwrap();
+        let opened = CanvasSession::open(path.clone()).unwrap();
+        // the top layer (the one with a layer to merge into), and the other
+        let layers = opened.layers();
+        let top = layers.iter().find(|l| l.can_merge).map(|l| l.id).unwrap();
+        let bottom = layers.iter().find(|l| l.id != top).map(|l| l.id).unwrap();
+        match change {
+            "add" => {
+                opened.add_layer();
+            }
+            "duplicate" => {
+                opened.duplicate_layer(top);
+            }
+            "merge" => {
+                // (it waits for the canvas: made without the paint, the top layer's would be lost)
+                assert!(!opened.merge_down(top), "merged before the canvas was made");
+            }
+            _ => {
+                opened.add_mask(bottom);
+            }
+        }
+        opened.save(path.clone()).unwrap();
+        let (again, named, missing, unread) = named_and_missing(&dir);
+        let ink = inked(&again);
+        println!("{change}: {named} layers named, missing {missing:?}, unread {unread:?}, ink {ink:?}");
+        if ink != [true, true] || !missing.is_empty() || !unread.is_empty() {
+            failed.push(format!("{change}: ink {ink:?}, missing {missing:?}, unread {unread:?}"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(failed.is_empty(), "paint lost or layer files missing: {failed:?}");
+}
+
 #[test]
 fn a_layer_whose_file_cannot_be_read_is_never_saved_over_and_is_kept_aside_once_painted_on_or_deleted() {
     let Some(s) = session(100, 100) else { return };
@@ -9703,6 +9819,38 @@ fn drawing_assist_is_a_step_and_a_mask_follows_its_layer() {
     assert!(!assisted(layer) && !assisted(mask));
 }
 
+/// #331: Drawing Assist is the layer's own. With symmetry assisting the first layer, a new layer
+/// starts without it (the guide still on and shown), so its strokes aren't mirrored, until it is
+/// turned on for that layer too; the first layer keeps it all along.
+#[test]
+fn a_new_layer_starts_without_drawing_assist_until_it_is_turned_on_for_it() {
+    use crate::guide::{GuideType, SymmetryType};
+    let Some(s) = session(100, 100) else { return };
+    s.set_color(0.0, 0.0, 0.0);
+    s.set_brush_size(0.3);
+    let first = s.layers()[0].id;
+    s.set_guide_on(true);
+    s.set_guide_kind(GuideType::Symmetry);
+    s.set_guide_symmetry(SymmetryType::Vertical, false);
+    s.set_guide_assisted(true);
+    let assisted = |id| s.layers().iter().find(|l| l.id == id).is_some_and(|l| l.assisted);
+    let dot = |x: f32, y: f32| {
+        s.stroke_begin(PointerKind::Finger, vec![sample(x, y, 0.0)]);
+        s.stroke_end(vec![]);
+    };
+    dot(20.0, 20.0);
+    assert!(pixel(&s, 80, 20)[0] < 128, "mirrored on the first layer");
+    let new = s.add_layer();
+    assert!(!assisted(new) && assisted(first));
+    assert!(s.guide().on && !s.guide().assisted, "the guide stays on, not assisting the new layer");
+    dot(20.0, 50.0);
+    assert!(pixel(&s, 20, 50)[0] < 128 && pixel(&s, 80, 50)[0] > 128, "not mirrored on the new layer");
+    s.set_guide_assisted(true);
+    assert!(assisted(new) && assisted(first));
+    dot(20.0, 80.0);
+    assert!(pixel(&s, 80, 80)[0] < 128, "mirrored once it is turned on for the new layer");
+}
+
 #[test]
 fn a_layer_s_options_follow_what_it_is() {
     use crate::layers::{LayerOption as O, LayerOptionRow, LayerType};
@@ -11505,6 +11653,263 @@ fn brushes_let_go_on_a_brush_move_along_their_set_and_are_copied_into_another() 
     assert_eq!(s.brush_library(), kept);
 }
 
+/// Every brush of the library named apart (its set's place and its own, as the library first
+/// was), so that where each went shows by its name.
+fn name_every_brush_apart(s: &CanvasSession) {
+    for (set, l) in s.brush_library().iter().enumerate() {
+        assert!(s.rename_brush_set(set as u32, format!("set {set}")));
+        for i in 0..l.brushes.len() {
+            assert!(s.rename_brush(set as u32, i as u32, format!("{set}.{i}")));
+        }
+    }
+}
+
+/// The names of the library's sets and of each one's brushes.
+fn library_names(s: &CanvasSession) -> Vec<(String, Vec<String>)> {
+    s.brush_library().iter().map(|l| (l.name.clone(), l.brushes.iter().map(|b| b.name.clone()).collect())).collect()
+}
+
+/// The device test's run (a report: the brush in use jumped to a set's first brush after a move
+/// along a set, a new set and a copy): the brush in use stays the brush it was, and so does each
+/// set's last choice, through all three; a set opened under a dragged brush (as a tap on it) makes
+/// its own choice the brush in use, and a set never chosen in its first brush, as the original's
+/// sets do.
+#[test]
+fn the_brush_in_use_stays_through_a_move_a_new_set_and_a_copy() {
+    use crate::BrushDropOver as Over;
+    let s = CanvasSession::new(64, 64);
+    name_every_brush_apart(&s);
+    let library = s.brush_library();
+    let stock = library.iter().position(|l| l.brushes.len() >= 6).unwrap() as u32;
+    let other = library.iter().enumerate().position(|(i, l)| i as u32 != stock && l.brushes.len() >= 3).unwrap() as u32;
+    let name = |set: u32, index: u32| s.brush_library()[set as usize].brushes[index as usize].name.clone();
+    let set_of = |set_name: &str| s.brush_library().iter().position(|l| l.name == set_name).unwrap() as u32;
+    let current = || s.current_brush().name;
+    let choice = |set_name: &str| s.brush_set_choice(set_of(set_name)).map(|b| b.name);
+    // a brush chosen in the other set, then the brush in use (the "Nori" of the run) in the stock set
+    let (stock_name, other_name) = (format!("set {stock}"), format!("set {other}"));
+    assert!(s.select_brush(other, 1));
+    assert!(s.select_brush(stock, 2));
+    let nori = name(stock, 2);
+    let other_choice = name(other, 1);
+    assert_eq!(current(), nori);
+    // a move along its set: the brush above it put below it, then it to the top
+    assert!(s.drop_brushes_over(stock, vec![1], Over::OnBrush { set: stock, index: 4, lower: true }));
+    assert_eq!(current(), nori);
+    assert!(s.drop_brushes_over(stock, vec![1], Over::OnBrush { set: stock, index: 0, lower: false }));
+    assert_eq!(name(stock, 0), nori);
+    assert_eq!(current(), nori);
+    // a new set, at the top: every set a place down
+    assert_eq!(s.new_brush_set(), 0);
+    assert!(s.rename_brush_set(0, "new".into()));
+    assert_eq!(current(), nori);
+    assert_eq!(choice(&stock_name), Some(nori.clone()));
+    assert_eq!(choice(&other_name), Some(other_choice.clone()));
+    // copies: the brush in use onto the new set's row, another onto the other set's row, the brush
+    // in use onto a brush of the other set
+    let (stock, other) = (set_of(&stock_name), set_of(&other_name));
+    assert!(s.drop_brushes_over(stock, vec![0], Over::OnSet { set: 0 }));
+    assert_eq!(name(0, 0), nori);
+    assert!(s.drop_brushes_over(stock, vec![3], Over::OnSet { set: other }));
+    assert!(s.drop_brushes_over(stock, vec![0], Over::OnBrush { set: other, index: 1, lower: false }));
+    let c = s.current_brush();
+    assert_eq!((c.set, c.index, c.name.as_str()), (stock, 0, nori.as_str()), "on the brush it was, not a copy");
+    assert_eq!(choice(&stock_name), Some(nori.clone()));
+    assert_eq!(choice(&other_name), Some(other_choice.clone()));
+    // the new set, never chosen in, would give its first brush (the copy) if opened
+    assert_eq!(s.brush_set_choice(0).map(|b| (b.index, b.name)), Some((0, nori.clone())));
+    // a set opened under the drag: its choice becomes the brush in use, the set left keeping its own
+    let b = s.brush_set_choice(other).unwrap();
+    assert!(s.select_brush(b.set, b.index));
+    assert_eq!(current(), other_choice);
+    assert_eq!(choice(&stock_name), Some(nori));
+}
+
+/// Drops of every kind (along a set, onto another set's row or among its brushes, several at
+/// once) with new sets between them, 1500 at random: the library ends as the drops say, the brush
+/// in use and each set's choice stay on the brushes they named, and the places a drop reports for
+/// the sample strokes kept give each picture to its own brush (a copy its original's).
+#[test]
+fn drops_and_new_sets_any_way_leave_the_brush_in_use_and_every_choice_on_their_brushes() {
+    use crate::{BrushDropOver as Over, BrushPlace};
+    let s = CanvasSession::new(64, 64);
+    name_every_brush_apart(&s);
+    let mut model = library_names(&s);
+    let sets = model.len() as u32;
+    assert!(sets >= 6);
+    // the brush in use, and each set's choice, by name
+    let mut state = 0x6dau32;
+    let mut next = |n: u32| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 8) % n.max(1)
+    };
+    let mut choices: Vec<(String, String)> = Vec::new();
+    let choose = |s: &CanvasSession, choices: &mut Vec<(String, String)>, set: u32, index: u32| {
+        let before = s.current_brush();
+        let library = s.brush_library();
+        let set_name = |i: u32| library[i as usize].name.clone();
+        let before_set = set_name(before.set);
+        choices.retain(|(set, _)| *set != before_set);
+        choices.push((before_set, before.name));
+        assert!(s.select_brush(set, index));
+        let now = set_name(set);
+        choices.retain(|(set, _)| *set != now);
+        choices.push((now, library[set as usize].brushes[index as usize].name.clone()));
+    };
+    for set in [1, 3, 2] {
+        choose(&s, &mut choices, set, 1);
+    }
+    let mut made = 0;
+    for round in 0..1500 {
+        let sets = model.len() as u32;
+        match next(10) {
+            // a new set, at the top
+            0 => {
+                assert_eq!(s.new_brush_set(), 0);
+                made += 1;
+                let name = format!("new {made}");
+                assert!(s.rename_brush_set(0, name.clone()));
+                model.insert(0, (name, Vec::new()));
+            }
+            // a set opened (tapped, or a dragged brush resting on it): its choice the brush in use
+            1 => {
+                let set = next(sets);
+                if let Some(b) = s.brush_set_choice(set) {
+                    choose(&s, &mut choices, b.set, b.index);
+                }
+            }
+            // one or two brushes of a set dropped somewhere
+            _ => {
+                let from = next(sets);
+                let held = model[from as usize].1.len() as u32;
+                if held == 0 {
+                    continue;
+                }
+                let mut indices = vec![next(held)];
+                if held > 2 && next(3) == 0 {
+                    indices.push(next(held));
+                }
+                let to = next(sets);
+                let count = model[to as usize].1.len() as u32;
+                let over = match next(3) {
+                    0 => Over::OnSet { set: to },
+                    1 if count > 0 => Over::OnBrush { set: to, index: next(count), lower: next(2) == 1 },
+                    _ => Over::InList { set: to, count },
+                };
+                let Some(place) = crate::brush_drop_place(from, indices.clone(), over) else {
+                    assert!(!s.drop_brushes_over(from, indices, over), "round {round}");
+                    continue;
+                };
+                // every place kept, as an app holding every sample stroke
+                let kept: Vec<BrushPlace> = model
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(set, (_, b))| {
+                        (0..b.len()).map(move |index| BrushPlace { set: set as u32, index: index as u32 })
+                    })
+                    .collect();
+                let before = model.clone();
+                let changes = s.drop_brushes_over_keeping(from, indices.clone(), over, kept.clone()).unwrap();
+                let mut going: Vec<usize> = indices.iter().map(|&i| i as usize).collect();
+                going.sort_unstable();
+                going.dedup();
+                let names: Vec<String> = going.iter().map(|&i| model[from as usize].1[i].clone()).collect();
+                if place.copies {
+                    for (k, n) in names.iter().enumerate() {
+                        model[place.set as usize].1.insert(place.index as usize + k, n.clone());
+                    }
+                } else {
+                    for &i in going.iter().rev() {
+                        model[from as usize].1.remove(i);
+                    }
+                    for (k, n) in names.iter().enumerate() {
+                        model[place.set as usize].1.insert(place.index as usize + k, n.clone());
+                    }
+                }
+                assert_eq!(library_names(&s), model, "round {round}: the library as the drop says");
+                // each picture to its brush: every kept place once, and a copy's from its original
+                let named =
+                    |m: &Vec<(String, Vec<String>)>, p: BrushPlace| m[p.set as usize].1[p.index as usize].clone();
+                assert_eq!(changes.len(), kept.len() + if place.copies { going.len() } else { 0 });
+                for c in &changes {
+                    assert_eq!(named(&before, c.was), named(&model, c.now), "round {round}: {c:?}");
+                }
+                // copies named apart, so that names still tell brushes apart
+                if place.copies {
+                    for k in 0..going.len() {
+                        made += 1;
+                        let at = place.index as usize + k;
+                        let name = format!("copy {made}");
+                        assert!(s.rename_brush(place.set, at as u32, name.clone()));
+                        model[place.set as usize].1[at] = name;
+                    }
+                }
+            }
+        }
+        assert_eq!(library_names(&s), model, "round {round}");
+        // the brush in use is the one last chosen (a set opened chooses its own)
+        let now = s.current_brush();
+        assert_eq!(model[now.set as usize].1[now.index as usize], now.name);
+        assert_eq!(
+            Some(&now.name),
+            choices.last().map(|(_, b)| b),
+            "round {round}: the brush in use moved off its brush"
+        );
+        // each set's choice is where it was
+        for (set_name, brush) in &choices {
+            let set = model.iter().position(|(n, _)| n == set_name).unwrap() as u32;
+            assert_eq!(
+                s.brush_set_choice(set).map(|b| b.name).as_ref(),
+                Some(brush),
+                "round {round}: {set_name}'s choice"
+            );
+        }
+    }
+    assert!(made > 50);
+}
+
+/// A drop tells an app where each sample stroke it holds now belongs: along a set, each with its
+/// brush; a copy, its original's too; a place with no brush (a stroke held from before) nowhere,
+/// so it can't land on another brush's row.
+#[test]
+fn a_drop_tells_where_each_sample_stroke_held_now_belongs() {
+    use crate::{BrushDropOver as Over, BrushPlace as At, BrushPlaceChange as Change};
+    let s = CanvasSession::new(64, 64);
+    let library = s.brush_library();
+    let stock = library.iter().position(|l| l.brushes.len() >= 4).unwrap() as u32;
+    let other = library.iter().enumerate().position(|(i, l)| i as u32 != stock && l.brushes.len() >= 2).unwrap() as u32;
+    let at = |set, index| At { set, index };
+    let held = library[stock as usize].brushes.len() as u32;
+    // brush 0 below brush 2 of its set; held: 0 to 3, and one past the set's end
+    let kept = vec![at(stock, 0), at(stock, 1), at(stock, 2), at(stock, 3), at(stock, held)];
+    let moved =
+        s.drop_brushes_over_keeping(stock, vec![0], Over::OnBrush { set: stock, index: 2, lower: true }, kept).unwrap();
+    let change = |was, now| Change { was, now };
+    assert_eq!(
+        moved,
+        [
+            change(at(stock, 0), at(stock, 2)),
+            change(at(stock, 1), at(stock, 0)),
+            change(at(stock, 2), at(stock, 1)),
+            change(at(stock, 3), at(stock, 3)),
+        ]
+    );
+    // brush 1 copied onto the other set's row: its top; the other set's own a place down
+    let kept = vec![at(stock, 1), at(other, 0), at(other, 1)];
+    let copied = s.drop_brushes_over_keeping(stock, vec![1], Over::OnSet { set: other }, kept).unwrap();
+    assert_eq!(
+        copied,
+        [
+            change(at(stock, 1), at(stock, 1)),
+            change(at(other, 0), at(other, 1)),
+            change(at(other, 1), at(other, 2)),
+            change(at(stock, 1), at(other, 0)),
+        ]
+    );
+    // nothing moved: none
+    assert_eq!(s.drop_brushes_over_keeping(stock, vec![0], Over::OnSet { set: stock }, vec![at(stock, 0)]), None);
+}
+
 /// Brush `index` of `set` as a brush file, as Share makes it.
 fn brushfile_of(s: &CanvasSession, set: u32, index: u32) -> Vec<u8> {
     s.brush_as_file(set, index).expect("a brush file")
@@ -11577,6 +11982,52 @@ fn set_current_brush(s: &CanvasSession, key: &str, value: f32) {
     let mut st = s.shared.lock();
     let (set, index) = st.brush_ref(st.tool);
     st.library[set].brushes[index].set_setting(key, value);
+}
+
+/// While the canvas's background is hidden (the surround showing through it, its edge lost), a line
+/// a point wide goes round it (#421): near black round the dark interface's canvas, white round the
+/// light one's; none while the background shows.
+#[test]
+fn the_canvas_has_a_line_round_it_while_its_background_is_hidden() {
+    use procraft_engine::geom::Vec2;
+    let s = CanvasSession::new(64, 64);
+    let border = |s: &CanvasSession| {
+        let st = s.shared.lock();
+        let grid = st.surround_grid(Vec2::ZERO);
+        assert_eq!(grid.border, st.canvas_border());
+        grid.border.map(|b| (b.color, b.width / st.display_scale))
+    };
+    assert_eq!(border(&s), None);
+    assert!(s.set_background_visible(false));
+    assert_eq!(border(&s), Some(([0.1, 0.1, 0.1], 1.0)));
+    s.set_light_interface(true);
+    assert_eq!(border(&s), Some(([1.0, 1.0, 1.0], 1.0)));
+    assert!(s.set_background_visible(true));
+    assert_eq!(border(&s), None);
+}
+
+/// Hovering, the brush cursor and its fill show only once the pen has hovered a moment, fading in;
+/// each time it comes back (lifted from a stroke, or into reach again) from none, so a pen lifted
+/// between strokes leaves nothing over the picture (#424); and fainter high above the glass. It
+/// turns as it did.
+#[test]
+fn the_hovering_cursor_fades_in_after_a_moment_each_time_the_pen_comes_back() {
+    let s = CanvasSession::new(64, 64);
+    let hover = |i: i32, from: f64, height: Option<f32>| {
+        s.cursor_hover_at(100.0 + i as f32, 100.0, None, from + f64::from(i) / 120.0, height)
+    };
+    let shown: Vec<_> = (0..40).map(|i| hover(i, 5.0, None)).collect();
+    assert!(shown[..=12].iter().all(|h| h.outline < 1e-3 && h.fill < 1e-3), "{shown:?}");
+    assert!(shown[39].outline >= 0.999 && shown[39].fill >= 0.999, "{shown:?}");
+    // turned as the hover alone turns it
+    assert_eq!(shown[39].turn, s.cursor_turn());
+    // lifted to paint, or out of reach: none again as it comes back
+    s.cursor_hover_gone();
+    let back = hover(0, 6.0, None);
+    assert_eq!((back.outline, back.fill), (0.0, 0.0));
+    // high up (nine tenths of the reach): fainter
+    let high = (1..40).fold(0.0, |_, i| hover(i, 6.0, Some(0.9)).outline);
+    assert!((high - 0.3).abs() < 1e-3, "{high}");
 }
 
 /// Hovering, the brush cursor's outline turns as a stamp laid there would: a brush that follows the
@@ -11876,6 +12327,102 @@ fn a_held_lasso_stays_as_drawn() {
     let _ = s.touch_up(1, pen(at(40), 2700.0));
     assert_eq!(s.freehand_path(), drawn, "lifted, the path stays open as drawn");
     assert!(!s.has_selection());
+}
+
+/// #310: undo with a freehand selection still being drawn takes back its last step, a stretch
+/// drawn or a point tapped, one at a time, the rest of the path still open and the artwork's own
+/// steps left alone; two fingers tapped undo as the button does. Redo puts the steps back until a
+/// new one lets go of them. Undone past its first step, undo goes on to the stroke before it.
+#[test]
+fn undo_takes_back_an_open_lasso_a_stretch_or_point_at_a_time() {
+    use crate::TouchCommand;
+    let Some(s) = session(300, 300) else { return };
+    // a stroke before the selection, to tell the artwork's own undo by
+    s.set_color(0.0, 0.0, 0.0);
+    s.set_brush_size(0.3);
+    s.stroke_begin(PointerKind::Finger, vec![sample(20.0, 280.0, 0.0)]);
+    s.stroke_add((1..=10).map(|i| sample(20.0 + i as f32 * 4.0, 280.0, i as f64 * 16.0)).collect());
+    s.stroke_end(vec![sample(60.0, 280.0, 176.0)]);
+    let ink = |s: &CanvasSession| pixel(s, 40, 280)[0] < 128;
+    assert!(ink(&s), "the stroke painted");
+    s.set_touch_selecting(Some(crate::touch::SelectTouch {
+        kind: crate::touch::SelectKind::Freehand,
+        join: crate::SelectionJoin::Add,
+        threshold: 0.5,
+    }));
+    let pen = |x: f32, y: f32, ms: f64| vec![sample(x, y, ms)];
+    // a stretch dragged with the pen from (x0, y) to (x1, y), lifted, from `ms`
+    let stretch = |x0: f32, x1: f32, y: f32, ms: f64| {
+        let _ = s.touch_down(1, PointerKind::Stylus, pen(x0, y, ms));
+        for i in 1..=20 {
+            let _ = s.touch_move(1, pen(x0 + (x1 - x0) * i as f32 / 20.0, y, ms + i as f64 * 16.0));
+        }
+        let _ = s.touch_up(1, pen(x1, y, ms + 336.0));
+    };
+    // a point tapped at (x, y)
+    let point = |x: f32, y: f32, ms: f64| {
+        let _ = s.touch_down(1, PointerKind::Stylus, pen(x, y, ms));
+        let _ = s.touch_up(1, pen(x, y, ms + 40.0));
+    };
+    // two fingers tapped where nothing is drawn
+    let two_fingers = |ms: f64| -> Vec<TouchCommand> {
+        let mut out = s.touch_down(7, PointerKind::Finger, vec![sample(150.0, 150.0, ms)]);
+        out.extend(s.touch_down(8, PointerKind::Finger, vec![sample(190.0, 150.0, ms + 15.0)]));
+        out.extend(s.touch_up(7, vec![sample(150.0, 150.0, ms + 90.0)]));
+        out.extend(s.touch_up(8, vec![sample(190.0, 150.0, ms + 91.0)]));
+        out
+    };
+    let points = |s: &CanvasSession| s.freehand_path().len() / 2;
+    stretch(50.0, 250.0, 50.0, 1000.0);
+    let first = points(&s);
+    assert!(first >= 10, "{first}");
+    point(250.0, 250.0, 2000.0);
+    assert_eq!(points(&s), first + 1);
+    stretch(250.0, 50.0, 250.0, 3000.0);
+    let drawn = s.freehand_path();
+    assert!(drawn.len() / 2 > first + 10, "{}", drawn.len() / 2);
+    assert!(!s.has_selection());
+    let info = s.info();
+    assert!(info.can_undo && !info.can_redo);
+    // the last stretch goes, then the point, by two fingers as by the button; the stroke stays
+    let out = two_fingers(4000.0);
+    assert_eq!(out.iter().filter(|o| **o == TouchCommand::Undo).count(), 1, "{out:?}");
+    assert_eq!(s.freehand_path(), drawn, "the tap itself changed the path");
+    assert_eq!(s.undo().as_deref(), Some("draw selection"));
+    assert_eq!(points(&s), first + 1, "the last stretch is taken back whole");
+    assert!(ink(&s) && s.info().can_redo, "the stroke under the selection was undone");
+    assert_eq!(s.undo().as_deref(), Some("draw polygon"));
+    assert_eq!(points(&s), first);
+    // redo puts them back, as they were
+    assert_eq!(s.redo().as_deref(), Some("draw polygon"));
+    assert_eq!(s.redo().as_deref(), Some("draw selection"));
+    assert_eq!(s.freehand_path(), drawn);
+    assert!(!s.info().can_redo);
+    // taken back to the first stretch, and a new one drawn: nothing left to redo
+    s.undo();
+    s.undo();
+    stretch(250.0, 150.0, 200.0, 5000.0);
+    assert!(points(&s) > first);
+    assert!(!s.info().can_redo, "a new stretch lets go of the steps taken back");
+    let path = s.freehand_path();
+    s.redo();
+    assert_eq!(s.freehand_path(), path, "redo put back a step let go of");
+    // past its first step the path is gone, and undo goes on to the stroke before it
+    assert_eq!(s.undo().as_deref(), Some("draw selection"));
+    assert_eq!(s.undo().as_deref(), Some("draw selection"));
+    assert_eq!(points(&s), 0);
+    assert!(ink(&s) && !s.has_selection());
+    s.undo();
+    assert!(!ink(&s), "the stroke before the selection is undone once the path is");
+    // a path closed into a selection keeps no steps of its own
+    stretch(50.0, 250.0, 50.0, 6000.0);
+    point(250.0, 250.0, 7000.0);
+    s.close_freehand();
+    assert!(s.has_selection() && points(&s) == 0);
+    assert!(!s.info().can_redo);
+    assert_eq!(s.undo().as_deref(), Some("draw selection"), "the selection made is undone as one step");
+    assert!(!s.has_selection() && points(&s) == 0);
+    s.set_touch_selecting(None);
 }
 
 #[test]
@@ -21797,7 +22344,9 @@ fn panel_pictures_and_strokes_come_out_alike_where_copies_start_at_multiples_of_
         let above = s.add_layer();
         assert!(s.select_layer(above));
         assert!(s.select_brush(dry.0, dry.1));
-        s.set_brush_size(1.0);
+        // a line some 130 pixels across, leaving most of the layer bare (at full size its stamps
+        // are three times the canvas's width and cover all of it)
+        s.set_brush_size(0.3);
         s.set_color(0.1, 0.7, 0.3);
         swing(1.0);
         assert!(s.select_layer(base));
@@ -21816,6 +22365,7 @@ fn panel_pictures_and_strokes_come_out_alike_where_copies_start_at_multiples_of_
         let painted = s.copy_layer_contents(above).unwrap().rgba;
         let (on, off): (Vec<usize>, Vec<usize>) = (0..n * n).partition(|i| painted[i * 4 + 3] > 200);
         assert!(!on.is_empty(), "the stroke above painted");
+        assert!(!off.is_empty(), "the stroke above left none of its layer bare, for a touch where it hasn't paint");
         let under: Vec<Vec<u64>> = on
             .iter()
             .step_by(on.len().div_ceil(12))
@@ -23726,6 +24276,95 @@ fn the_window_shows_canvas_pixels_as_squares_from_100_percent_and_smoothed_short
     assert_eq!(greys(1.0, 4600.0), 0, "46x: squares");
 }
 
+#[test]
+fn smooth_when_zoomed_shows_the_canvas_smoothed_at_400_percent_and_what_is_exported_and_picked_as_it_was() {
+    // a canvas striped black and white a pixel wide, at 400% on a screen of two pixels a point:
+    // each canvas pixel a square of 8 x 8 window pixels, the window inside the canvas
+    let Some(s) = session(16, 64) else { return };
+    let stripes: Vec<u8> = (0..16 * 16).flat_map(|i| if i % 2 == 0 { [0, 0, 0, 255] } else { [255; 4] }).collect();
+    {
+        let mut st = s.shared.lock();
+        let layer = st.doc.current();
+        st.canvas.as_mut().unwrap().put_layer(layer, stripes);
+    }
+    let side = 64;
+    let (texture, gpu) = frame_target(&s, side);
+    s.set_display_scale(2.0);
+    s.shared.lock().view = View::centred(procraft_engine::geom::Vec2::new(8.0, 8.0), 8.0, 0.0, (side, side));
+    // View tools as the app comes with it, Smooth when zoomed its one feature on
+    let dir = std::env::temp_dir().join(format!("procraft-smooth-zoom-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let plugins = crate::Plugins::with_bundled(dir.to_string_lossy().into_owned());
+    const VIEW_TOOLS: &str = "io.github.artcraftandroid.view-tools";
+    assert!(plugins.set_on(VIEW_TOOLS.to_owned(), true));
+    let smooth = |on: bool| {
+        assert!(plugins.set_switch(format!("{VIEW_TOOLS}.smooth_zoom"), on));
+        s.use_plugins(std::sync::Arc::clone(&plugins));
+    };
+    // what is shown, exported and picked
+    let png = dir.join("exported.png");
+    let seen = |on: bool| {
+        smooth(on);
+        let shown = framed(&s, &texture, &gpu, side);
+        let composite = {
+            let st = s.shared.lock();
+            st.canvas.as_ref().unwrap().read_composite(&gpu).unwrap()
+        };
+        s.export_png(png.to_string_lossy().into_owned()).unwrap();
+        let exported = std::fs::read(&png).unwrap();
+        // the eyedropper on a black pixel, a white one and near the edge between them
+        let picks: Vec<_> =
+            [(36.0, 30.0), (44.0, 30.0), (39.5, 30.0)].into_iter().map(|(x, y)| s.pick(x, y, 16).unwrap()).collect();
+        (shown, composite, exported, picks)
+    };
+    // how many of the canvas pixels' squares aren't one colour, and how many window pixels are a
+    // grey between the stripes
+    let mixed = |shown: &[u8]| mixed_blocks(shown, side, 8);
+    let greys = |shown: &[u8]| shown.as_chunks::<4>().0.iter().filter(|p| !matches!(p[0], 0 | 255)).count();
+    // off, as the app has it: each canvas pixel a square of its own colour
+    let (crisp, composite, exported, picks) = seen(false);
+    assert_eq!((mixed(&crisp), greys(&crisp)), (0, 0), "squares");
+    assert_eq!(crisp[(32 * side as usize + 36) * 4], 0);
+    assert_eq!(crisp[(32 * side as usize + 44) * 4], 255);
+    // on: smoothed, neighbouring window pixels inside one canvas pixel differing
+    let (smoothed, composite_on, exported_on, picks_on) = seen(true);
+    eprintln!(
+        "smooth when zoomed at 400%: {} of 64 squares mixed, {} of 4096 greys",
+        mixed(&smoothed),
+        greys(&smoothed)
+    );
+    assert_eq!(mixed(&smoothed), 64, "every square smoothed");
+    assert!(greys(&smoothed) > 3000, "{}", greys(&smoothed));
+    // across one canvas pixel (a black one, between white ones): lighter toward either side, the
+    // two in its middle alike
+    let row: Vec<u8> = (32..40).map(|x| smoothed[(32 * side as usize + x) * 4]).collect();
+    let mut distinct = row.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    assert!(distinct.len() >= 4, "across one canvas pixel: {row:?}");
+    assert!(row[0] > row[3] && row[7] > row[4], "across one canvas pixel: {row:?}");
+    // the canvas, what is exported and the colours picked as they were; the loupe shows the
+    // window as the screen does, its pixels the frame's there
+    assert_eq!(composite_on, composite);
+    assert_eq!(exported_on, exported);
+    let rgbs = |picks: &[crate::Pick]| picks.iter().map(|p| p.rgb).collect::<Vec<_>>();
+    assert_eq!(rgbs(&picks_on), rgbs(&picks));
+    assert_eq!(rgbs(&picks), [Some(0x000000), Some(0xFFFFFF), Some(0x000000)]);
+    let loupe_of = |shown: &[u8], (x, y): (usize, usize)| -> Vec<u8> {
+        (y - 8..y + 8)
+            .flat_map(|row| shown[(row * side as usize + x - 8) * 4..(row * side as usize + x + 8) * 4].to_vec())
+            .collect()
+    };
+    assert_eq!(most_apart(&picks[0].pixels, &loupe_of(&crisp, (36, 30))), 0, "the loupe off");
+    assert_eq!(most_apart(&picks_on[0].pixels, &loupe_of(&smoothed, (36, 30))), 0, "the loupe on");
+    assert_ne!(picks_on[0].pixels, picks[0].pixels);
+    // off again: squares again
+    smooth(false);
+    assert_eq!(framed(&s, &texture, &gpu, side), crisp);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Whether the canvas shows its plugins' layers drawn sharp now.
 fn shows_sharp(s: &CanvasSession) -> bool {
     s.shared.lock().canvas.as_deref().is_some_and(procraft_gpu::Canvas::shows_sharp)
@@ -24712,7 +25351,7 @@ struct TestScreen {
     presented: std::sync::Arc<std::sync::Mutex<Vec<std::time::Instant>>>,
 }
 
-const READY: u8 = 0;
+pub(crate) const READY: u8 = 0;
 const NO_IMAGE: u8 = 1;
 const OUTDATED: u8 = 2;
 const SUBOPTIMAL: u8 = 3;
@@ -24755,7 +25394,7 @@ impl crate::frame_loop::Screen for TestScreen {
 
 /// The render loop running on a thread of its own for a session, into a [`TestScreen`]; stopped
 /// when dropped.
-struct LoopRunning {
+pub(crate) struct LoopRunning {
     shared: std::sync::Arc<crate::Shared>,
     thread: Option<std::thread::JoinHandle<()>>,
     mode: std::sync::Arc<std::sync::atomic::AtomicU8>,
@@ -24778,7 +25417,7 @@ impl Drop for LoopRunning {
 }
 
 /// `s`'s render loop started, the window giving images as `mode` says.
-fn run_loop(s: &CanvasSession, mode: u8) -> LoopRunning {
+pub(crate) fn run_loop(s: &CanvasSession, mode: u8) -> LoopRunning {
     run_loop_timed(s, mode, None)
 }
 
@@ -24824,7 +25463,7 @@ fn run_loop_timed(s: &CanvasSession, mode: u8, refreshes: Option<crate::pacing::
 /// still being remade (a render at a time). A single render slower than the quiet spell (a busy
 /// machine's GPU) no longer ends the wait with frames still to come. However long that takes, up
 /// to a minute.
-fn settled(s: &CanvasSession) {
+pub(crate) fn settled(s: &CanvasSession) {
     let started = std::time::Instant::now();
     let mut last = s.activity().frames;
     let mut still_since = std::time::Instant::now();
@@ -25766,10 +26405,12 @@ fn a_wet_dual_brushs_stroke_gone_back_to_a_mark_ends_as_with_its_second_put_toge
         {
             let mut st = s.shared.lock();
             let canvas = st.canvas.as_mut()?;
-            // a piece of a stroke's end a frame and paint laid in place all at once: the same
-            // frames each time, whatever the time
+            // a piece of a stroke's end a frame, paint laid in place all at once, and no render cut
+            // for taking long to record: the same frames each time, whatever the time. (A render
+            // cut so, the PC busy, left its paint a level apart on a few pixels, on any backend)
             canvas.set_relay_at_once(std::time::Duration::ZERO);
             canvas.set_in_place_paced(false);
+            canvas.set_record_most(std::time::Duration::MAX);
             canvas.join_synthesis(joined);
         }
         // paint to pick up: four bands of colour across, airbrushed

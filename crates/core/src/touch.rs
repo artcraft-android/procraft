@@ -534,6 +534,9 @@ pub(crate) struct Touches {
     tool_before_eraser: Option<ToolKind>,
     /// The pen's button held down to erase (Erase's Pen button): see [`pen::HeldEraser`].
     held_eraser: Option<pen::HeldEraser>,
+    /// A pen button's quick press, held to erase and set to an action too, let go: its action and
+    /// where, done at the next tick.
+    pen_press_due: Option<(crate::QuickAction, (f32, f32))>,
     assisted: bool,
     down_at: (f32, f32),
     /// When the last finger of a tap landed (the only one, until another does), when the first
@@ -584,6 +587,9 @@ pub(crate) struct Touches {
     shape_editing: bool,
     shape_dragged: bool,
     shape_last: (f32, f32),
+    /// Where the touch landed that ended a shape's editing away from it: a stroke there paints, a
+    /// tap only ends the editing (its dot taken back). None once it has gone past a tap's slop.
+    shape_tap: Option<(f32, f32)>,
     /// Continue filling is on: each touch fills; the fill's threshold as slid, and the touch's
     /// last place and time.
     filling: Option<Fill>,
@@ -614,6 +620,14 @@ pub(crate) struct Touches {
     puck_dragging: bool,
     select_threshold: f32,
     freehand: Vec<(f32, f32)>,
+    /// The freehand path's steps while it is open, each a touch that added to it (a stretch drawn,
+    /// or a point tapped): how long the path was before it, and whether it was tapped. Undo takes
+    /// the last back, a step at a time, before anything else; those taken back (the newest last)
+    /// redo puts back, until a new step lets go of them. Whether the selection's touch began its
+    /// step yet.
+    freehand_steps: Vec<(usize, bool)>,
+    freehand_undone: Vec<(Vec<(f32, f32)>, bool)>,
+    freehand_stepped: bool,
     /// A transform is open; what its touch took, and whether it has started dragging it.
     transforming: Option<TransformTouch>,
     transform_handle: crate::TransformHandle,
@@ -700,6 +714,7 @@ impl Default for Touches {
             tool_before: None,
             tool_before_eraser: None,
             held_eraser: None,
+            pen_press_due: None,
             assisted: false,
             down_at: (0.0, 0.0),
             tap_start: 0.0,
@@ -733,6 +748,7 @@ impl Default for Touches {
             shape_editing: false,
             shape_dragged: false,
             shape_last: (0.0, 0.0),
+            shape_tap: None,
             filling: None,
             selecting: None,
             select_moved: false,
@@ -751,6 +767,9 @@ impl Default for Touches {
             puck_dragging: false,
             select_threshold: 0.5,
             freehand: Vec::new(),
+            freehand_steps: Vec::new(),
+            freehand_undone: Vec::new(),
+            freehand_stepped: false,
             transforming: None,
             transform_handle: crate::TransformHandle::Move,
             transform_grabbed: false,
@@ -807,6 +826,24 @@ struct Travel {
 }
 
 impl Touches {
+    /// The selection's touch adds to the freehand path (`tapped`: a point tapped): its step begins,
+    /// once a touch, and the steps taken back are let go.
+    fn freehand_step(&mut self, tapped: bool) {
+        if !self.freehand_stepped {
+            self.freehand_stepped = true;
+            self.freehand_steps.push((self.freehand.len(), tapped));
+            self.freehand_undone.clear();
+        }
+    }
+
+    /// The freehand path let go of (closed into a selection, or the tool closed), its steps with
+    /// it; the path it was.
+    fn take_freehand(&mut self) -> Vec<(f32, f32)> {
+        self.freehand_steps.clear();
+        self.freehand_undone.clear();
+        std::mem::take(&mut self.freehand)
+    }
+
     /// The touch waited on to be held still came down at `at`: nothing gone yet, and draw and hold
     /// waits until it has gone far enough.
     fn travel_from(&mut self, at: (f32, f32)) {
@@ -920,6 +957,37 @@ impl CanvasSession {
     /// Whether the selection tool is open (its touches select).
     pub(crate) fn selection_tool_open(&self) -> bool {
         self.touches().selecting.is_some()
+    }
+
+    /// Undo (`undo`) or redo with the selection tool's freehand path open: its last step (a
+    /// stretch drawn or a point tapped) taken back, the rest of the path still open, or the last
+    /// taken back put back. The step's name; none with no step to take back (or put back), when
+    /// undo and redo go on to the artwork's own steps.
+    pub(crate) fn step_freehand(&self, undo: bool) -> Option<String> {
+        let mut t = self.touches();
+        // (only with the selection tool open)
+        t.selecting?;
+        let tapped = if undo {
+            let (len, tapped) = t.freehand_steps.pop()?;
+            let len = len.min(t.freehand.len());
+            let taken = t.freehand.split_off(len);
+            t.freehand_undone.push((taken, tapped));
+            tapped
+        } else {
+            let (points, tapped) = t.freehand_undone.pop()?;
+            let len = t.freehand.len();
+            t.freehand_steps.push((len, tapped));
+            t.freehand.extend(points);
+            tapped
+        };
+        Some(if tapped { "draw polygon" } else { "draw selection" }.to_owned())
+    }
+
+    /// Whether undo, and redo, have a step of the open freehand path to take back or put back.
+    pub(crate) fn freehand_steps_left(&self) -> (bool, bool) {
+        let t = self.touches();
+        let open = t.selecting.is_some();
+        (open && !t.freehand_steps.is_empty(), open && !t.freehand_undone.is_empty())
     }
 
     /// Whether the pen is near enough that a hand's touches are taken for its: on the canvas, held
@@ -1217,7 +1285,7 @@ impl CanvasSession {
     pub fn close_freehand(&self) {
         let (path, join) = {
             let mut t = self.touches();
-            (std::mem::take(&mut t.freehand), t.selecting.map_or(crate::SelectionJoin::Add, |s| s.join))
+            (t.take_freehand(), t.selecting.map_or(crate::SelectionJoin::Add, |s| s.join))
         };
         if path.len() < 3 {
             return;
@@ -1327,7 +1395,9 @@ impl CanvasSession {
             if let Some(seen) = seen {
                 t.airbrush_next = seen;
             }
-            let due = [t.hold_due, t.quickshape_due, t.rapid_due, t.liquify_due, t.pen_wait_due]
+            // (a pen button's press let go: at once)
+            let press = t.pen_press_due.map(|_| 0.0);
+            let due = [t.hold_due, t.quickshape_due, t.rapid_due, t.liquify_due, t.pen_wait_due, press]
                 .into_iter()
                 .flatten()
                 .reduce(f64::min);
@@ -1488,7 +1558,7 @@ impl CanvasSession {
         let closing = t.selecting.is_some() && how.is_none();
         t.selecting = how;
         if how.is_none() {
-            t.freehand.clear();
+            t.take_freehand();
         }
         drop(t);
         // the tool closed: the shapes' paths go (a selection it opens with has none)
@@ -1506,6 +1576,10 @@ impl CanvasSession {
     pub(crate) fn take_down(&self, id: u64, kind: PointerKind, mut samples: Vec<PenSample>) -> Vec<TouchCommand> {
         let Some(first) = last_of(&samples).copied() else { return Vec::new() };
         let mut t = self.touches();
+        // a pen button held to erase is held, not pressed, once a touch comes meanwhile
+        if let Some(held) = t.held_eraser.as_mut() {
+            held.touched();
+        }
         if is_pen(kind) {
             Self::pen_input(&mut t, &mut samples);
             t.pen_unpressed = None;
@@ -1612,6 +1686,9 @@ impl CanvasSession {
         let slop = TAP_SLOP * t.scale;
         match t.mode {
             Mode::Pen | Mode::Finger if id == t.stroke_pointer => {
+                if t.shape_tap.is_some_and(|from| dist(at, from) > slop) {
+                    t.shape_tap = None;
+                }
                 // moving on restarts the waits for a hold and for draw and hold (none while a shape
                 // it snapped to is being held)
                 let shapes = t.settings.draw_and_hold;
@@ -1937,6 +2014,7 @@ impl CanvasSession {
     pub(crate) fn take_tick(&self, now_ms: f64) -> Vec<TouchCommand> {
         self.airbrush_tick(now_ms);
         let mut out = Vec::new();
+        self.pen_press_done(&mut out);
         // a pen not known to give a pressure, held still at none past its wait: one that gives none
         let waited = {
             let mut t = self.touches();
@@ -2113,6 +2191,7 @@ impl CanvasSession {
         t.tap_pointers = 1;
         t.tap_moved = 0.0;
         t.tap_done = false;
+        t.shape_tap = None;
         let id = t.down.first().map_or(0, |d| d.id);
         // the guide editor: the touch takes the handle it lands on, and nothing else (a tap adds a
         // perspective guide's point when it lifts)
@@ -2158,11 +2237,13 @@ impl CanvasSession {
             return;
         }
         // a snapped shape's handle is dragged; while it is edited, a drag on its outline turns and
-        // resizes it, one elsewhere moves it (a tap ends the editing); anything else keeps the
-        // shape and draws on
+        // resizes it, one on it (inside a closed one, or along a line) moves it (a tap ends the
+        // editing); anything else, a stroke elsewhere among them, keeps the shape and draws on
         let grab = QUICKSHAPE_GRAB * t.handle_scale;
         if t.shape_editing
             && let Some(info) = self.quickshape_info()
+            && (self.quickshape_over(at.0, at.1, grab)
+                || info.handles.as_chunks::<2>().0.iter().any(|&[x, y]| dist((x, y), at) <= grab))
         {
             let handle = info
                 .handles
@@ -2190,6 +2271,9 @@ impl CanvasSession {
                 t.mode = Mode::ShapeMove;
             }
             return;
+        }
+        if t.shape_editing && self.shared.lock().shape.is_some() {
+            t.shape_tap = Some(at);
         }
         self.end_shape_with(t, out);
         let adjusting = self.shared.lock().adjust.open();
@@ -2251,6 +2335,7 @@ impl CanvasSession {
         if t.selecting.is_some() && !self.finger_turns_model(kind, t) {
             t.stroke_pointer = id;
             t.select_moved = false;
+            t.freehand_stepped = false;
             t.pour_last = (at.0, now);
             t.select_threshold = t.selecting.map_or(0.5, |s| s.threshold);
             t.mode = Mode::Select;
@@ -2663,8 +2748,10 @@ impl CanvasSession {
                 // into the history
                 let before = t.tool_before.take();
                 self.end_stroke_tools(&mut t);
+                // (a tap that ended a shape's editing away from it only ended it)
+                let ended_editing = t.shape_tap.take().is_some() && now - t.tap_start <= TAP_MS;
                 drop(t);
-                if cancelled {
+                if cancelled || ended_editing {
                     self.stroke_cancel();
                 } else {
                     self.stroke_end(samples);
@@ -2965,6 +3052,7 @@ impl CanvasSession {
                         self.close_freehand();
                         out.push(TouchCommand::SelectionChanged);
                     } else if let Some(p) = to_canvas {
+                        t.freehand_step(true);
                         t.freehand.push(p);
                     }
                     out.push(TouchCommand::FreehandChanged);
@@ -2973,9 +3061,11 @@ impl CanvasSession {
                     if t.freehand.is_empty()
                         && let Some(first) = first_canvas
                     {
+                        t.freehand_step(false);
                         t.freehand.push(first);
                     }
                     if let Some(p) = to_canvas {
+                        t.freehand_step(false);
                         t.freehand.push(p);
                     }
                     out.push(TouchCommand::FreehandChanged);
@@ -4259,8 +4349,9 @@ mod tests {
         assert_eq!(s.info().tool, ToolKind::Erase);
         assert_eq!(s.touch_pen_button(true, 10.0, 10.0), vec![TouchCommand::Undo]);
         assert_eq!(s.info().tool, ToolKind::Erase);
-        // set in Pen buttons, the button does that whatever Gesture controls say: redo, no action,
-        // or another of the QuickMenu's actions for the app, where the pen is
+        // set in Pen buttons, the button does that whatever else Gesture controls say: redo, no
+        // action, or another of the QuickMenu's actions for the app, where the pen is; held to
+        // erase there too, it erases while held and does its action when pressed (#432)
         s.set_touch_settings(TouchSettings {
             pen_button: Some(GestureAction::Erase),
             pen_button_does: Some(crate::QuickAction::Redo),
@@ -4268,8 +4359,9 @@ mod tests {
             pen_second_button_does: Some(crate::QuickAction::None),
             ..TouchSettings::default()
         });
-        assert_eq!(s.touch_pen_button(false, 10.0, 10.0), vec![TouchCommand::Redo]);
-        assert!(!s.touch_pen_button_up(false), "not held to erase");
+        assert!(s.touch_pen_button(false, 10.0, 10.0).is_empty());
+        assert!(s.touch_pen_button_up(false));
+        assert_eq!(s.touch_tick(0.0), vec![TouchCommand::Redo]);
         assert_eq!(s.info().tool, ToolKind::Erase);
         assert!(s.touch_pen_button(true, 10.0, 10.0).is_empty());
         s.set_touch_settings(TouchSettings {
@@ -4306,8 +4398,10 @@ mod tests {
         );
         assert!(!s.touch_pen_button_up(true), "not held to erase");
         assert_eq!(s.info().tool, ToolKind::Paint);
-        // the other button as Pen buttons set it
-        assert_eq!(s.touch_pen_button(false, 30.0, 40.0), vec![TouchCommand::Undo]);
+        // the other button as Pen buttons set it (held to erase too: a press does it as it is let go)
+        assert!(s.touch_pen_button(false, 30.0, 40.0).is_empty());
+        assert!(s.touch_pen_button_up(false));
+        assert_eq!(s.touch_tick(0.0), vec![TouchCommand::Undo]);
         // the first set to it, a pen's double-tap runs it too
         s.set_touch_settings(TouchSettings {
             pen_button_does: Some(crate::QuickAction::Undo),
