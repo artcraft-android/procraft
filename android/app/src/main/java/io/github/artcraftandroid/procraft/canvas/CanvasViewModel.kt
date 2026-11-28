@@ -3017,6 +3017,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         picked: List<Pair<android.net.Uri, String>> = emptyList(),
         bytes: ByteArray? = null,
         title: String? = null,
+        textureSize: UInt = 0u,
     ) {
         val resolver = getApplication<Application>().contentResolver
         var why: String? = null
@@ -3027,7 +3028,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                     runCatching { resolver.openInputStream(u)?.use { ModelFile(n, it.readBytes()) } }.getOrNull()
                 }
                 val artwork = (title ?: name.substringBeforeLast('.')).ifBlank { "Untitled Artwork" }
-                CanvasSession.openModel(file, name, files, artwork, 0u)
+                CanvasSession.openModel(file, name, files, artwork, textureSize)
                     .also(::loadModelTextures).also(::loadBrushes)
             }.onFailure {
                 AppLog.e("ProCraft", "opening a model", it)
@@ -3198,6 +3199,20 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                 if (session != null) return@launch closeArtwork { importFiles(uris) }
                 newFromModel(uris[i], names[i] ?: continue, picked)
             }
+        }
+    }
+
+    /** Artwork 3D baru dari manekin anatomi bawaan aplikasi. */
+    fun newMannequin() {
+        viewModelScope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching { getApplication<Application>().assets.open("models/manekin.obj").use { it.readBytes() } }.getOrNull()
+            }
+            if (bytes == null) {
+                message = "This model can't be opened."
+                return@launch
+            }
+            newFromModel(android.net.Uri.EMPTY, "manekin.obj", bytes = bytes, title = "Manekin Anatomi", textureSize = 1024u)
         }
     }
 

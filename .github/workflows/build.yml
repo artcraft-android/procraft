@@ -22,8 +22,8 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug -Pprocraft.abis=arm64-v8a
+          ./gradlew assembleRelease -Pprocraft.abis=arm64-v8a
       - uses: actions/upload-artifact@v7
         with:
-          name: apk-debug
+          name: apk-release
           path: android/**/build/outputs/apk/**/*.apk
