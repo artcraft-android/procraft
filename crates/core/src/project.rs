@@ -214,6 +214,19 @@ struct ArtworkFile {
         skip_serializing_if = "std::collections::BTreeMap::is_empty"
     )]
     plugin_values: std::collections::BTreeMap<String, f32>,
+    /// How many saves have changed what it holds (its layers and their settings, its name),
+    /// counted on from what it opened with: a save that changed nothing of it (the time spent on
+    /// it, the turn it was left at) counts none. Plugins' folders tell by it whether it changed
+    /// since it was last written there or brought in from there (interface 22).
+    #[serde(default, deserialize_with = "procraft_engine::document::or_default")]
+    pub(crate) changes: u64,
+}
+
+/// The count of saves that changed the artwork in `dir` ([`ArtworkFile::changes`]), as its file
+/// says; none without a file, or one from before it was counted.
+pub(crate) fn changes_in(dir: &Path) -> Option<u64> {
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("artwork.json")).ok()?).ok()?;
+    json.get("changes")?.as_u64()
 }
 
 /// A plugin's artwork's data in its folder.
@@ -405,9 +418,29 @@ pub(crate) struct Saved {
     more_pictures: Vec<Option<u64>>,
     /// A hash of each plugin's layer's data as its file in the folder has it.
     pub(crate) layer_data: std::collections::HashMap<LayerId, u64>,
+    /// The folder it was opened from or last saved into, the count of saves that changed it there
+    /// ([`ArtworkFile::changes`]) and the session's edits as of then.
+    changed: Option<(PathBuf, u64, u64)>,
 }
 
 impl Saved {
+    /// The count of saves that changed it ([`ArtworkFile::changes`]) for a save into `dir` with the
+    /// session's edits at `edits`: as it was if nothing changed since it was opened from there or
+    /// last saved there, one more if anything did. A session saving into a folder it didn't open
+    /// or save into (a new artwork, one brought in) counts on from what is there, if anything.
+    fn changes_for(&self, dir: &Path, edits: u64) -> u64 {
+        match &self.changed {
+            Some((at, count, then)) if at == dir => {
+                if *then == edits {
+                    *count
+                } else {
+                    count.saturating_add(1)
+                }
+            }
+            _ => changes_in(dir).map_or(0, |n| n.saturating_add(1)),
+        }
+    }
+
     /// The hashes of the layers the last saves wrote to `dir`; none for another folder.
     pub(crate) fn known(&self, dir: &Path) -> std::collections::HashMap<LayerId, u64> {
         if self.dir == dir { self.layers.clone() } else { Default::default() }
@@ -554,6 +587,8 @@ impl crate::State {
                 .map(|a| a.layer.0)
                 .or_else(|| self.plugin_opened.as_ref().and_then(|o| o.layer)),
             plugin_values: self.plugin_values.clone(),
+            // (counted as it is written: see `write_or_keep_changed`)
+            changes: 0,
         };
         let mut layers = Vec::new();
         let mut reading = Vec::new();
@@ -783,15 +818,22 @@ impl crate::State {
     }
 }
 
-/// Writes a save; if it fails, the layers it had as changed count as changed again.
+/// Writes a save of the session at its edits `edits`; if it fails, the layers it had as changed
+/// count as changed again.
 fn write_or_keep_changed(
     session: &CanvasSession,
     saved: &mut Saved,
     dir: &Path,
-    snapshot: SaveSnapshot,
+    mut snapshot: SaveSnapshot,
+    edits: u64,
 ) -> Result<(), MobileError> {
     let changed = snapshot.changed.clone();
+    let count = saved.changes_for(dir, edits);
+    snapshot.file.changes = count;
     let result = write_artwork(saved, dir, snapshot);
+    if result.is_ok() {
+        saved.changed = Some((dir.to_path_buf(), count, edits));
+    }
     if result.is_err()
         && let Some(canvas) = session.shared.lock().canvas.as_mut()
     {
@@ -1012,7 +1054,7 @@ impl CanvasSession {
                         Some(snapshot) => {
                             let edits = st.edits();
                             drop(guard);
-                            write_or_keep_changed(self, saved, dir, snapshot)?;
+                            write_or_keep_changed(self, saved, dir, snapshot, edits)?;
                             self.shared.edits_saved.store(edits, std::sync::atomic::Ordering::Relaxed);
                             return Ok(true);
                         }
@@ -1210,7 +1252,7 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
         // layer's PNG made in memory before it is written
         let each = w as usize * h as usize * 4;
         let results = procraft_engine::par::side_by_side_within(&layers, each, |(id, _, rgba)| {
-            stage_beside(&layer_path(dir, *id), |p| write_png(p, w, h, rgba, &[]))
+            stage_beside(&layer_path(dir, *id), |p| write_layer_file(p, w, h, rgba))
         });
         // every one written kept track of, so a failure among them leaves none of them beside
         let mut failed = None;
@@ -1543,6 +1585,7 @@ impl CanvasSession {
             }
         }
         let scene = file.model.as_ref().map(|m| crate::scene3d::open_saved_model(&dir, m)).transpose()?;
+        let changes = file.changes;
         let session = CanvasSession::with_document(doc, file.name, Vec::new());
         // its files are as the last save left them: one unchanged since isn't written again
         let reference_picture = fs::read(dir.join(crate::reference_window::REFERENCE_PICTURE)).ok();
@@ -1557,9 +1600,11 @@ impl CanvasSession {
             })
             .collect();
         {
+            let edits = session.edits();
             let mut saving = session.shared.saving.lock().unwrap_or_else(|e| e.into_inner());
             saving.opened(&dir);
             saving.tiles = file.tiles;
+            saving.changed = Some((dir.clone(), changes, edits));
             saving.reference_picture = reference_picture.as_deref().map(pixels_hash);
             saving.more_pictures =
                 more_references.iter().map(|m| m.picture.as_deref().map(|png| pixels_hash(png))).collect();
@@ -1621,7 +1666,7 @@ impl CanvasSession {
             }
             round += 1;
         };
-        write_or_keep_changed(self, &mut saved, dir, snapshot)?;
+        write_or_keep_changed(self, &mut saved, dir, snapshot, edits)?;
         self.shared.edits_saved.store(edits, std::sync::atomic::Ordering::Relaxed);
         // saves work again: the autosave's next failure is told
         self.shared.save_failure.lock().unwrap_or_else(|e| e.into_inner()).1 = false;
@@ -1653,6 +1698,17 @@ impl CanvasSession {
     /// with another start, when the session is let go, or with the GPU's device: what that held
     /// can't be read, the last save stands, and [`CanvasSession::take_failure`] tells it.
     pub fn start_autosave(self: Arc<Self>, dir: String) {
+        // what the app does to an artwork as it opens it, before it is shown (its settings, its
+        // plugins), is no change of what it holds: counted from here, unless it was saved since
+        let edits = self.edits();
+        if self.edits_saved().is_none() {
+            let mut saved = self.shared.saving.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((at, _, then)) = saved.changed.as_mut()
+                && at.as_path() == Path::new(&dir)
+            {
+                *then = edits;
+            }
+        }
         self.keep_saved(dir, AUTOSAVE_EVERY, AUTOSAVE_AGAIN);
     }
 
@@ -1955,7 +2011,7 @@ impl CanvasSession {
         if let Some(table) = proof_table(&doc) {
             table.apply_rgba(&mut thumb, false);
         }
-        let preview = png_bytes(tw, th, &thumb, &doc.picture_icc())?;
+        let preview = preview_png(tw, th, &thumb, &doc.picture_icc())?;
         // every layer and mask read as it is written, a layer at a time
         let count = doc.layers().iter().filter(|l| l.kind != LayerKind::Group).count();
         let mut pixels = ExportLayers::new(self, run, edits, count, (0.1, 0.9));
@@ -2155,7 +2211,13 @@ impl CanvasSession {
         if name.is_empty() {
             return false;
         }
-        self.shared.lock().name = name.chars().take(256).collect();
+        let mut st = self.shared.lock();
+        let name: String = name.chars().take(256).collect();
+        if st.name != name {
+            st.name = name;
+            // a change of it: saved, and counted as one (see `ArtworkFile::changes`)
+            st.revision += 1;
+        }
         true
     }
 }
@@ -2772,6 +2834,41 @@ pub(crate) fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8], icc: 
     crate::storage::write(path, bytes).map_err(|e| file_error("saving", e))
 }
 
+/// A layer's pixels (`width` × `height`, premultiplied RGBA8) as its PNG in its artwork's folder:
+/// from its top left corner only as far down and across as anything is painted (a clear layer as
+/// one clear pixel), as opening takes a smaller file with the rest clear (see [`Opened::pixels`],
+/// which every release since 0.0.6 does). A layer painted in part keeps no room for the clear rows
+/// under its paint and the clear columns right of it, and an empty one next to none: a whole clear
+/// layer of a 2732 × 2048 canvas took 114 KB, as the fast PNG packing spends bits on every run of
+/// 258 clear bytes. Lossless: what is left out is all zeros, which is what opening fills in.
+pub(crate) fn write_layer_file(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<(), MobileError> {
+    let (w, h) = painted_extent(rgba, width, height);
+    if (w, h) == (width, height) {
+        return write_png(path, width, height, rgba, &[]);
+    }
+    let (row, kept) = (width as usize * 4, w as usize * 4);
+    let mut part = Vec::with_capacity(kept * h as usize);
+    for line in rgba.chunks_exact(row).take(h as usize) {
+        part.extend_from_slice(line.get(..kept).unwrap_or(line));
+    }
+    // (a clear layer: one clear pixel)
+    part.resize(kept * h as usize, 0);
+    write_png(path, w, h, &part, &[])
+}
+
+/// How far from its top left corner `rgba` (`width` × `height`, 4 bytes a pixel) holds anything
+/// but zeros: the width and height that take in every such pixel, at least 1 × 1.
+pub(crate) fn painted_extent(rgba: &[u8], width: u32, height: u32) -> (u32, u32) {
+    let row = (width as usize * 4).max(1);
+    let rows = || rgba.chunks_exact(row).take(height as usize);
+    let Some(bottom) = rows().rposition(|line| line.iter().any(|&v| v != 0)) else { return (1, 1) };
+    // the rightmost byte with anything, in any row down to there, and the pixel it is in
+    let right = rows().take(bottom + 1).filter_map(|line| line.iter().rposition(|&v| v != 0)).max().unwrap_or(0);
+    let w = u32::try_from(right / 4 + 1).unwrap_or(width).clamp(1, width.max(1));
+    let h = u32::try_from(bottom + 1).unwrap_or(height).clamp(1, height.max(1));
+    (w, h)
+}
+
 /// A PNG of premultiplied RGBA8 pixels (as the GPU gives them), none on failure but empty.
 pub(crate) fn rgba_png(width: u32, height: u32, premultiplied: &[u8]) -> Vec<u8> {
     png_bytes(width, height, &straight_alpha(premultiplied), &[]).unwrap_or_default()
@@ -2801,6 +2898,37 @@ fn png_bytes(width: u32, height: u32, rgba: &[u8], icc: &[u8]) -> Result<Vec<u8>
         encoder.set_compression(png::Compression::Fast);
         let mut writer = encoder.write_header().map_err(|e| file_error("saving", e))?;
         writer.write_image_data(rgba).map_err(|e| file_error("saving", e))?;
+        writer.finish().map_err(|e| file_error("saving", e))?;
+    }
+    Ok(out)
+}
+
+/// A package's preview (straight RGBA8, at most [`PACKAGE_PREVIEW_SIDE`] a side) as a PNG carrying
+/// `icc`: without its alpha when every pixel is opaque (as a canvas with its background shown is),
+/// and packed harder than a layer's save, as it is made once a share and is small: a picture of
+/// grainy paint keeps a third or more less room than as a save writes a picture.
+fn preview_png(width: u32, height: u32, rgba: &[u8], icc: &[u8]) -> Result<Vec<u8>, MobileError> {
+    let pixels = rgba.as_chunks::<4>().0;
+    let opaque = pixels.iter().all(|&[_, _, _, a]| a == 255);
+    let rgb: Vec<u8>;
+    let (colour, data) = if opaque {
+        rgb = pixels.iter().flat_map(|&[r, g, b, _]| [r, g, b]).collect();
+        (png::ColorType::Rgb, rgb.as_slice())
+    } else {
+        (png::ColorType::Rgba, rgba)
+    };
+    let mut out = Vec::new();
+    let mut info = png::Info::with_size(width, height);
+    info.color_type = colour;
+    info.bit_depth = png::BitDepth::Eight;
+    if !icc.is_empty() {
+        info.icc_profile = Some(std::borrow::Cow::Borrowed(icc));
+    }
+    {
+        let mut encoder = png::Encoder::with_info(&mut out, info).map_err(|e| file_error("saving", e))?;
+        encoder.set_compression(png::Compression::Balanced);
+        let mut writer = encoder.write_header().map_err(|e| file_error("saving", e))?;
+        writer.write_image_data(data).map_err(|e| file_error("saving", e))?;
         writer.finish().map_err(|e| file_error("saving", e))?;
     }
     Ok(out)
@@ -3025,7 +3153,9 @@ fn decode_png_into(
     if (!sized && !fit) || color != png::ColorType::Rgba || depth != png::BitDepth::Eight {
         return Err(file_error("opening a layer", format!("{w}×{h} {color:?}")));
     }
-    if !sized {
+    // (a smaller one is how a save leaves out the clear rows and columns at a layer's bottom and
+    // right, see `write_layer_file`; a larger one is a crop's save cut short)
+    if w > width || h > height {
         log::warn!("a layer of {w}×{h} opened into {width}×{height}, from its top left");
     }
     let line = width as usize * 4;
@@ -3388,7 +3518,7 @@ fn write_psd_artwork<S: procraft_engine::psd::Source + ?Sized>(
     let each = w as usize * h as usize * 4 * 3;
     let written = procraft_engine::par::side_by_side_within(&ids, each, |&id| -> Result<bool, MobileError> {
         let Some(rgba) = art.pixels(id) else { return Ok(false) };
-        write_atomically(&layer_path(dir, id), |p| write_png(p, w, h, &rgba, &[]))?;
+        write_atomically(&layer_path(dir, id), |p| write_layer_file(p, w, h, &rgba))?;
         Ok(true)
     });
     let mut files = Vec::with_capacity(ids.len());

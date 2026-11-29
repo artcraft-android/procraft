@@ -65,9 +65,41 @@ pub enum CompanionMode {
 const RAPID_REPEAT_MS: f64 = 120.0;
 /// A pen held over the canvas and not heard from for this long (seconds) has gone.
 const PEN_HOVER_STALE_S: f32 = 0.5;
+/// A finger landing this soon (seconds) after the system said the pen was no longer held over the
+/// canvas is still taken by Hover's touch: a system may end the pen's hover as a finger lands,
+/// just before it (one device's input at a time), and Galaxy tablets are said to let no finger
+/// through at all while the S Pen is held over the glass, only as it leaves.
+const HOVER_TOUCH_GRACE_S: f32 = 0.2;
 /// After the pen leaves (lifts, or stops being held over the canvas), a finger landing alone is
 /// still taken for the hand that held it for this long (seconds).
 const PEN_GONE_S: f32 = 0.5;
+
+/// Says in the log, once a run each, how a finger landed with Hover's touch on: while the pen was
+/// held over the canvas (`hovering`), or not (`taken` all the same, its hover having ended just
+/// now), the pen last heard of then at `heard`. Whether a tablet lets a finger through while its
+/// pen is held over the glass then shows in a report's log.
+fn tell_hover_touch(hovering: bool, taken: bool, heard: Option<std::time::Instant>) {
+    static WHILE_HOVERING: AtomicBool = AtomicBool::new(false);
+    static NOT_HOVERING: AtomicBool = AtomicBool::new(false);
+    if hovering {
+        if !WHILE_HOVERING.swap(true, Ordering::Relaxed) {
+            log::info!("Hover's touch: a finger landed while the pen was held over the canvas");
+        }
+        return;
+    }
+    if NOT_HOVERING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let taken = if taken { "taken" } else { "not taken" };
+    match heard {
+        Some(at) => log::info!(
+            "Hover's touch: a finger landed with the pen not held over the canvas, last heard of {} ms before ({taken})",
+            at.elapsed().as_millis()
+        ),
+        None => log::info!("Hover's touch: a finger landed with no pen held over the canvas yet ({taken})"),
+    }
+}
+
 /// A pen has given a pressure over nothing since the app started: each artwork's touches begin
 /// knowing it.
 static PEN_PRESSURE: AtomicBool = AtomicBool::new(false);
@@ -77,8 +109,9 @@ static PEN_PRESSURE: AtomicBool = AtomicBool::new(false);
 /// for a pen that gives none, which paints at full pressure from where it touched.
 const PEN_PRESSURE_WAIT_MS: f64 = 150.0;
 /// While the pen is near, fingers landing within this long (milliseconds) of each other make a
-/// gesture; one landing alone is a hand resting on the screen.
-const TOGETHER_MS: f64 = 100.0;
+/// gesture, as long as a gesture takes fingers joining it; one landing alone is a hand resting on
+/// the screen. Hands tap two fingers up to 200 apart, so a shorter wait lost taps after the pen.
+const TOGETHER_MS: f64 = 250.0;
 /// Two fingers parting while they close faster than this (their spread, as a part of where it
 /// started, a second) fit the canvas if it is pinched smaller than it fits; the speed is taken
 /// over this long (milliseconds) before they part.
@@ -98,6 +131,13 @@ const HOLD_REACH: f32 = 15.0;
 /// A stroke waits to be held still (draw and hold) only once it has gone this far (points, all
 /// told): a dot or a small scribble held never snaps to a shape.
 const QUICKSHAPE_FROM: f32 = 15.0;
+/// Draw and hold measures how far a stroke goes by its steadied point: where the samples of the
+/// last this long (ms) are on average, followed only once it is more than [`STEADY_REACH`] points
+/// away (and then by that much less), a delivery of samples at a time. A pen held still whose
+/// samples wobble a pixel or two (a digitizer's noise, several samples a frame) keeps still so; a
+/// stroke drawn on, however slowly or in however small circles, still goes as far.
+const STEADY_MS: f64 = 30.0;
+const STEADY_REACH: f32 = 0.6;
 /// A snapped shape being edited: a handle within this takes a drag, and its outline within this.
 const QUICKSHAPE_GRAB: f32 = 22.0;
 /// A shape's node stays where it is until the finger has gone this far (points), and then goes as
@@ -661,6 +701,9 @@ pub(crate) struct Touches {
     /// When the pen was last told held over the canvas (none: it has left), and Hover's touch:
     /// where its finger last was (window x) and how far apart two fingers last were.
     pen_hovering: Option<std::time::Instant>,
+    /// When the system last said the pen was no longer held over the canvas (see
+    /// [`HOVER_TOUCH_GRACE_S`]).
+    hover_ended: Option<std::time::Instant>,
     /// The pen on the canvas, when it last lifted (its input's time, milliseconds), and when it was
     /// last no longer held over it.
     pen_pointer: Option<u64>,
@@ -787,6 +830,7 @@ impl Default for Touches {
             pan_last: None,
             panned: false,
             pen_hovering: None,
+            hover_ended: None,
             pen_pointer: None,
             pen_lifted_ms: None,
             pen_left: None,
@@ -813,16 +857,48 @@ impl Default for Touches {
 }
 
 /// How far a touch waited on to be held still has gone (window pixels): all told, since a hold's
-/// wait last began and since draw and hold's did; and the points used to measure that travel.
-#[derive(Clone, Copy, Debug, Default)]
+/// wait last began and since draw and hold's did; and where it was last. For draw and hold, its
+/// samples of the last [`STEADY_MS`] and its steadied point.
+#[derive(Clone, Debug, Default)]
 struct Travel {
     last: (f32, f32),
     all: f32,
     hold: f32,
     shape: f32,
-    shape_at: (f32, f32),
-    shape_filtered: (f32, f32),
-    shape_ms: Option<f64>,
+    recent: std::collections::VecDeque<(f64, f32, f32)>,
+    steady: Option<(f32, f32)>,
+}
+
+impl Travel {
+    /// The steadied point moved on by a delivery of `samples` (see [`STEADY_MS`]), `reach` window
+    /// pixels being [`STEADY_REACH`]: how far it went.
+    fn steady_step(&mut self, samples: &[PenSample], reach: f32) -> f32 {
+        let Some(newest) = samples.last() else { return 0.0 };
+        self.recent.extend(samples.iter().map(|s| (s.time_ms, s.x, s.y)));
+        // (a time that isn't a number keeps this delivery alone)
+        let from = newest.time_ms - STEADY_MS;
+        while self.recent.len() > samples.len()
+            && self.recent.front().is_none_or(|(t, ..)| from.is_nan() || t.is_nan() || *t <= from)
+        {
+            self.recent.pop_front();
+        }
+        let n = self.recent.len().max(1) as f32;
+        let (sx, sy) = self.recent.iter().fold((0.0f32, 0.0f32), |(x, y), s| (x + s.1, y + s.2));
+        let mean = (sx / n, sy / n);
+        let steady = self.steady.unwrap_or(mean);
+        if !(mean.0.is_finite() && mean.1.is_finite() && steady.0.is_finite() && steady.1.is_finite()) {
+            return 0.0;
+        }
+        let off = dist(mean, steady);
+        let moved = if off > reach {
+            let k = (off - reach) / off;
+            (steady.0 + (mean.0 - steady.0) * k, steady.1 + (mean.1 - steady.1) * k)
+        } else {
+            steady
+        };
+        self.steady = Some(moved);
+        dist(moved, steady)
+    }
 }
 
 impl Touches {
@@ -847,18 +923,20 @@ impl Touches {
     /// The touch waited on to be held still came down at `at`: nothing gone yet, and draw and hold
     /// waits until it has gone far enough.
     fn travel_from(&mut self, at: (f32, f32)) {
-        self.travel = Travel { last: at, shape_at: at, shape_filtered: at, ..Travel::default() };
+        self.travel = Travel { last: at, steady: Some(at), ..Travel::default() };
         self.quickshape_due = None;
     }
 
-    /// The touch waited on went on through `samples`. A hold's wait starts again each time it has
-    /// gone [`STILL`] since it began, and is given up once it has gone [`HOLD_REACH`] all told; with
-    /// `shapes` (a stroke that may snap to a shape), draw and hold waits only once it has gone
-    /// [`QUICKSHAPE_FROM`] all told, starting again likewise. True if draw and hold's wait began
-    /// again.
+    /// The touch waited on went on through `samples` (one delivery of them). A hold's wait starts
+    /// again each time it has gone [`STILL`] since it began, and is given up once it has gone
+    /// [`HOLD_REACH`] all told; with `shapes` (a stroke that may snap to a shape), draw and hold
+    /// waits only once it has gone [`QUICKSHAPE_FROM`] all told, starting again each time its
+    /// steadied point has gone [`STILL`] since, as of the delivery (see [`STEADY_MS`]). True if
+    /// draw and hold's wait began again. (It summed every sample's step: a pen's samples, several
+    /// a frame, each a little off, went 3 points in a fraction of a second held still, so a stroke
+    /// snapped only at the shortest delays, and then as it was drawn.)
     fn travelled(&mut self, samples: &[PenSample], shapes: bool) -> bool {
         let (still, reach, from) = (STILL * self.scale, HOLD_REACH * self.scale, QUICKSHAPE_FROM * self.scale);
-        let mut again = false;
         for s in samples {
             let at = (s.x, s.y);
             let step = dist(at, std::mem::replace(&mut self.travel.last, at));
@@ -873,27 +951,19 @@ impl Touches {
                     self.hold_due = Some(s.time_ms + self.settings.hold_ms);
                 }
             }
-            if shapes {
-                // Keep high-rate pen jitter from using up the hold distance.
-                let dt = travel.shape_ms.replace(s.time_ms).map_or(16.0, |last| (s.time_ms - last).max(0.0));
-                let by = (dt / (dt + 8.0)) as f32;
-                travel.shape_filtered.0 += (at.0 - travel.shape_filtered.0) * by;
-                travel.shape_filtered.1 += (at.1 - travel.shape_filtered.1) * by;
-                let moved = dist(travel.shape_filtered, travel.shape_at);
-                if moved > self.scale * 0.25 {
-                    travel.shape_at = travel.shape_filtered;
-                    if travel.all > from {
-                        travel.shape += moved;
-                    }
-                }
-                if travel.all > from && travel.shape > still {
-                    travel.shape = 0.0;
-                    self.quickshape_due = Some(s.time_ms + self.settings.quickshape_ms);
-                    again = true;
-                }
-            }
         }
-        again
+        if !shapes {
+            return false;
+        }
+        let step = self.travel.steady_step(samples, STEADY_REACH * self.scale);
+        let Some(newest) = samples.last().filter(|_| self.travel.all > from) else { return false };
+        self.travel.shape += step;
+        if self.travel.shape <= still {
+            return false;
+        }
+        self.travel.shape = 0.0;
+        self.quickshape_due = Some(newest.time_ms + self.settings.quickshape_ms);
+        true
     }
 }
 
@@ -1095,7 +1165,7 @@ impl CanvasSession {
             return self.pen_hover_ends();
         }
         let rest = held.split_off(1);
-        let mut out = self.take_down(id, kind, held.clone());
+        let mut out = self.take_new_down(id, kind, held.clone());
         if lifts {
             // a tap: a dot where it touched
             out.extend(self.take_up(id, if rest.is_empty() { held } else { rest }));
@@ -1171,7 +1241,7 @@ impl CanvasSession {
         drop(t);
         let rest = samples.split_off(from + 1);
         let pressed = samples.split_off(from);
-        let mut out = self.take_down(id, kind, pressed.clone());
+        let mut out = self.take_new_down(id, kind, pressed.clone());
         if lifts {
             // a tap whose pressure came only as it lifted: a dot where it pressed
             out.extend(self.lifted(id, if rest.is_empty() { pressed } else { rest }, false));
@@ -1346,8 +1416,10 @@ impl CanvasSession {
         let now = std::time::Instant::now();
         if hovering {
             t.pen_hovering = Some(now);
+            t.hover_ended = None;
         } else if t.pen_hovering.take().is_some() {
             t.pen_left = Some(now);
+            t.hover_ended = Some(now);
         }
         let lone = matches!(t.mode, Mode::Finger | Mode::Idle | Mode::Pick | Mode::Held);
         if hovering && !was_near && Self::pen_near(&t, None) && !t.down.is_empty() && t.modify_pointer.is_none() && lone
@@ -1544,6 +1616,13 @@ impl CanvasSession {
         self.take_input(mail::Input::Cancel)
     }
 
+    /// The pointers the platform has down on the canvas now, as an event of its lists them (told
+    /// as one lands): any other the touches still hold lost its lift on the way, and is let go as
+    /// one the platform took back. A lift lost so left two fingers held, undoing on and on.
+    pub fn touch_pointers(&self, ids: Vec<u64>) -> Vec<TouchCommand> {
+        self.take_input(mail::Input::Pointers(ids))
+    }
+
     /// Runs the waits (a hold, a repeat, an airbrush's next dab) that have run out by `now_ms`.
     pub fn touch_tick(&self, now_ms: f64) -> Vec<TouchCommand> {
         self.take_input(mail::Input::Tick(now_ms))
@@ -1572,8 +1651,73 @@ impl CanvasSession {
         }
     }
 
-    /// [`CanvasSession::touch_down`], as the touches take it (see [`mail`]).
-    pub(crate) fn take_down(&self, id: u64, kind: PointerKind, mut samples: Vec<PenSample>) -> Vec<TouchCommand> {
+    /// [`CanvasSession::touch_down`], as the touches take it (see [`mail`]). A pointer going down
+    /// that the touches still hold (platforms number pointers afresh, so a new touch takes an old
+    /// one's number) lost its last lift on the way: what that held is let go first, so the lift of
+    /// this touch lifts it, not a hand's touch long gone.
+    pub(crate) fn take_down(&self, id: u64, kind: PointerKind, samples: Vec<PenSample>) -> Vec<TouchCommand> {
+        if samples.is_empty() {
+            return Vec::new();
+        }
+        let lost = Self::holds(&self.touches(), id);
+        let mut out = if lost { self.let_go_lost(id) } else { Vec::new() };
+        out.extend(self.take_new_down(id, kind, samples));
+        out
+    }
+
+    /// [`CanvasSession::touch_pointers`], as the touches take it (see [`mail`]).
+    pub(crate) fn take_pointers(&self, ids: &[u64]) -> Vec<TouchCommand> {
+        let lost: Vec<u64> = {
+            let t = self.touches();
+            let mut held: Vec<u64> = t
+                .down
+                .iter()
+                .map(|d| d.id)
+                .chain(t.palms.iter().copied())
+                .chain(t.palm_wait.as_ref().map(|(waiting, _, _)| *waiting))
+                .chain(t.pen_pointer)
+                .chain(t.pen_unpressed.map(|(pen, _)| pen))
+                .filter(|id| !ids.contains(id))
+                .collect();
+            held.sort_unstable();
+            held.dedup();
+            held
+        };
+        lost.into_iter().flat_map(|id| self.let_go_lost(id)).collect()
+    }
+
+    /// Whether the touches hold anything under pointer `id`: a touch down, a hand's touch, the
+    /// pen on the canvas or touching at no pressure.
+    fn holds(t: &Touches, id: u64) -> bool {
+        t.down.iter().any(|d| d.id == id)
+            || t.palms.contains(&id)
+            || t.palm_wait.as_ref().is_some_and(|(waiting, _, _)| *waiting == id)
+            || t.pen_pointer == Some(id)
+            || t.pen_unpressed.is_some_and(|(pen, _)| pen == id)
+    }
+
+    /// Pointer `id`'s lift never came: whatever the touches hold under it is let go, as one the
+    /// platform took back. The pen's is not taken for one just lifted (when it went is not known).
+    fn let_go_lost(&self, id: u64) -> Vec<TouchCommand> {
+        static TOLD: AtomicBool = AtomicBool::new(false);
+        if !TOLD.swap(true, Ordering::Relaxed) {
+            log::info!("a touch's lift never came: let go as the next input showed it gone");
+        }
+        {
+            let mut t = self.touches();
+            t.palms.retain(|palm| *palm != id);
+            if t.palm_wait.as_ref().is_some_and(|(waiting, _, _)| *waiting == id) {
+                t.palm_wait = None;
+            }
+            if t.pen_pointer == Some(id) {
+                t.pen_pointer = None;
+            }
+        }
+        self.lifted(id, Vec::new(), true)
+    }
+
+    /// A pointer goes down that the touches hold nothing of (see [`Self::take_down`]).
+    fn take_new_down(&self, id: u64, kind: PointerKind, mut samples: Vec<PenSample>) -> Vec<TouchCommand> {
         let Some(first) = last_of(&samples).copied() else { return Vec::new() };
         let mut t = self.touches();
         // a pen button held to erase is held, not pressed, once a touch comes meanwhile
@@ -2211,9 +2355,19 @@ impl CanvasSession {
             out.push(TouchCommand::Pick { x: at.0, y: at.1 });
             return;
         }
-        // Hover: with the pen held over the canvas, a finger drags the opacity and a pinch the size
+        // Hover: with the pen held over the canvas (or its hover ended by the system just now, see
+        // `HOVER_TOUCH_GRACE_S`), a finger drags the opacity and a pinch the size
         let hovering = t.pen_hovering.is_some_and(|at| at.elapsed().as_secs_f32() < PEN_HOVER_STALE_S);
-        if kind == PointerKind::Finger && hovering && t.settings.hover_touch && self.shared.lock().shape.is_none() {
+        let just_ended =
+            t.pen_pointer.is_none() && t.hover_ended.is_some_and(|at| at.elapsed().as_secs_f32() < HOVER_TOUCH_GRACE_S);
+        if kind == PointerKind::Finger && t.settings.hover_touch {
+            tell_hover_touch(hovering, just_ended, t.pen_hovering.or(t.hover_ended));
+        }
+        if kind == PointerKind::Finger
+            && (hovering || just_ended)
+            && t.settings.hover_touch
+            && self.shared.lock().shape.is_none()
+        {
             t.stroke_pointer = id;
             t.hover_x = at.0;
             t.hover_spread = 0.0;
@@ -3892,10 +4046,205 @@ mod tests {
         s.touch_down(5, PointerKind::Stylus, at(300.0, 100.0, 0.0));
         s.touch_up(5, at(360.0, 130.0, 50.0));
         assert!(s.touch_down(1, PointerKind::Finger, at(100.0, 300.0, gone - 40.0)).is_empty());
-        s.touch_down(2, PointerKind::Finger, at(10.0, 10.0, gone + 200.0));
-        s.touch_move(2, at(60.0, 10.0, gone + 220.0));
-        assert!(s.touch_up(2, at(60.0, 10.0, gone + 240.0)).contains(&TouchCommand::StrokeEnded));
-        assert!(s.touch_up(1, at(100.0, 300.0, gone + 260.0)).is_empty());
+        s.touch_down(2, PointerKind::Finger, at(10.0, 10.0, gone + 300.0));
+        s.touch_move(2, at(60.0, 10.0, gone + 320.0));
+        assert!(s.touch_up(2, at(60.0, 10.0, gone + 340.0)).contains(&TouchCommand::StrokeEnded));
+        assert!(s.touch_up(1, at(100.0, 300.0, gone + 360.0)).is_empty());
+    }
+
+    /// Runs the touches' waits as they come due, up to `until` (ms), as the apps run them: what
+    /// they asked for.
+    fn wait_until(s: &CanvasSession, until: f64) -> Vec<TouchCommand> {
+        let mut out = Vec::new();
+        while let Some(due) = s.touch_deadline().filter(|due| *due <= until) {
+            out.extend(s.touch_tick(due));
+        }
+        out
+    }
+
+    fn undos(out: &[TouchCommand]) -> usize {
+        out.iter().filter(|c| **c == TouchCommand::Undo).count()
+    }
+
+    /// Two fingers tapped just after the pen lifts, or with it held over the canvas, landing as
+    /// far apart as hands land them: each tap undoes once (fingers landing up to 100 ms apart
+    /// did, and a tap 120 ms or more apart was taken for a hand: nothing).
+    #[test]
+    fn two_fingers_tapped_by_the_pen_undo_however_far_apart_hands_land_them() {
+        for gap in [0.0, 40.0, 90.0, 120.0, 160.0, 200.0, 240.0] {
+            for hovering in [false, true] {
+                let s = session();
+                s.touch_down(5, PointerKind::Stylus, at(300.0, 100.0, 0.0));
+                s.touch_move(5, at(340.0, 120.0, 20.0));
+                s.touch_up(5, at(360.0, 130.0, 50.0));
+                if hovering {
+                    s.set_touch_pen_hovering(true);
+                }
+                // a tenth of a second after the pen lifts
+                let from = 150.0;
+                let mut out = s.touch_down(1, PointerKind::Finger, at(100.0, 300.0, from));
+                out.extend(s.touch_down(2, PointerKind::Finger, at(220.0, 300.0, from + gap)));
+                out.extend(wait_until(&s, from + gap + 90.0));
+                out.extend(s.touch_up(2, at(220.0, 300.0, from + gap + 90.0)));
+                out.extend(s.touch_up(1, at(100.0, 300.0, from + gap + 100.0)));
+                assert_eq!(undos(&out), 1, "{gap} ms apart, hovering {hovering}: {out:?}");
+                assert!(!out.contains(&TouchCommand::StrokeEnded), "{gap} ms apart: {out:?}");
+            }
+        }
+        // three fingers, the last landing 240 ms after the first: redo
+        let s = session();
+        s.set_touch_pen_hovering(true);
+        let mut out = s.touch_down(1, PointerKind::Finger, at(100.0, 300.0, 0.0));
+        out.extend(s.touch_down(2, PointerKind::Finger, at(220.0, 300.0, 200.0)));
+        out.extend(s.touch_down(3, PointerKind::Finger, at(340.0, 300.0, 240.0)));
+        for (id, x) in [(3, 340.0), (2, 220.0), (1, 100.0)] {
+            out.extend(s.touch_up(id, at(x, 300.0, 330.0)));
+        }
+        assert!(redid_once(&out), "{out:?}");
+        // fingers landing further apart than a gesture takes them are still the hand's
+        let s = session();
+        s.set_touch_pen_hovering(true);
+        let mut out = s.touch_down(1, PointerKind::Finger, at(100.0, 300.0, 0.0));
+        out.extend(s.touch_down(2, PointerKind::Finger, at(220.0, 300.0, 300.0)));
+        out.extend(s.touch_up(2, at(220.0, 300.0, 380.0)));
+        out.extend(s.touch_up(1, at(100.0, 300.0, 390.0)));
+        assert!(out.is_empty(), "{out:?}");
+    }
+
+    /// A hand resting by the pen whose lifts never came (a platform dropped them), then two fingers
+    /// down on the same pointers' numbers, held still and lifted: they undo while held and not once
+    /// after (the hand's touches took their lifts, and they undid on and on, untouched).
+    #[test]
+    fn two_fingers_held_and_lifted_stop_undoing_though_a_hand_s_lifts_were_lost() {
+        let s = session();
+        s.set_touch_pen_hovering(true);
+        assert!(s.touch_down(1, PointerKind::Finger, at(100.0, 300.0, 0.0)).is_empty());
+        assert!(s.touch_down(2, PointerKind::Finger, at(200.0, 300.0, 400.0)).is_empty());
+        s.set_touch_pen_hovering(false);
+        pen_long_gone(&s);
+        let mut out = s.touch_down(1, PointerKind::Finger, at(100.0, 100.0, 2000.0));
+        out.extend(s.touch_down(2, PointerKind::Finger, at(220.0, 100.0, 2010.0)));
+        out.extend(wait_until(&s, 3000.0));
+        // held: from 650 ms on, every 120
+        assert_eq!(undos(&out), 3, "{out:?}");
+        let mut after = s.touch_up(2, at(220.0, 100.0, 3000.0));
+        after.extend(s.touch_up(1, at(100.0, 100.0, 3010.0)));
+        after.extend(wait_until(&s, 10_000.0));
+        assert_eq!(undos(&after), 0, "{after:?}");
+        let t = s.touches();
+        assert!(t.down.is_empty() && t.palms.is_empty() && t.palm_wait.is_none(), "touches left held");
+        drop(t);
+        assert_eq!(s.touch_deadline(), None);
+    }
+
+    /// A lone finger by the pen (a hand) whose lift never came, then a stroke on its number and a
+    /// finger tapped: the stroke ends and the tap does nothing (the hand's touch took the stroke's
+    /// lift, so the next finger made a two-finger gesture with a stroke long gone, and a one-finger
+    /// tap undid).
+    #[test]
+    fn a_hand_s_lost_lift_leaves_the_next_touches_their_own() {
+        let s = session();
+        s.set_touch_pen_hovering(true);
+        assert!(s.touch_down(1, PointerKind::Finger, at(100.0, 300.0, 0.0)).is_empty());
+        s.set_touch_pen_hovering(false);
+        pen_long_gone(&s);
+        s.touch_down(1, PointerKind::Finger, at(10.0, 10.0, 2000.0));
+        s.touch_move(1, at(60.0, 10.0, 2020.0));
+        assert!(s.touch_up(1, at(60.0, 10.0, 2040.0)).contains(&TouchCommand::StrokeEnded));
+        let mut out = s.touch_down(0, PointerKind::Finger, at(300.0, 300.0, 3000.0));
+        out.extend(s.touch_up(0, at(300.0, 300.0, 3050.0)));
+        out.extend(wait_until(&s, 5000.0));
+        assert_eq!(undos(&out), 0, "{out:?}");
+        assert!(s.touches().down.is_empty());
+    }
+
+    /// Two fingers tapped, one's lift lost on the way, then a finger landing alone (the platform
+    /// saying so as it lands) and held still: it picks a colour and undoes nothing (the lost finger
+    /// still counted, so the lone one undid on and on as two held). Then two fingers tapped undo.
+    #[test]
+    fn a_finger_whose_lift_was_lost_is_let_go_as_the_next_touch_lands() {
+        let s = session();
+        let mut out = s.touch_down(1, PointerKind::Finger, at(100.0, 100.0, 0.0));
+        out.extend(s.touch_down(2, PointerKind::Finger, at(220.0, 100.0, 10.0)));
+        out.extend(s.touch_up(1, at(100.0, 100.0, 100.0)));
+        assert_eq!(undos(&out), 1, "{out:?}");
+        // pointer 2's lift never comes; the platform's next touch has only pointer 1 down
+        let mut out = s.touch_pointers(vec![1]);
+        out.extend(s.touch_down(1, PointerKind::Finger, at(300.0, 300.0, 1000.0)));
+        out.extend(wait_until(&s, 3000.0));
+        assert_eq!(undos(&out), 0, "{out:?}");
+        assert!(out.iter().any(|c| matches!(c, TouchCommand::Pick { .. })), "held still, it picks: {out:?}");
+        out.extend(s.touch_up(1, at(300.0, 300.0, 3000.0)));
+        assert!(s.touches().down.is_empty());
+        let mut out = s.touch_pointers(vec![0]);
+        out.extend(s.touch_down(0, PointerKind::Finger, at(100.0, 100.0, 4000.0)));
+        out.extend(s.touch_pointers(vec![0, 1]));
+        out.extend(s.touch_down(1, PointerKind::Finger, at(220.0, 100.0, 4020.0)));
+        out.extend(s.touch_up(1, at(220.0, 100.0, 4100.0)));
+        out.extend(s.touch_up(0, at(100.0, 100.0, 4110.0)));
+        assert_eq!(undos(&out), 1, "{out:?}");
+        // the platform listing what the touches hold already changes nothing
+        let s = session();
+        s.set_touch_pen_hovering(true);
+        assert!(s.touch_pointers(vec![1]).is_empty());
+        assert!(s.touch_down(1, PointerKind::Finger, at(100.0, 300.0, 0.0)).is_empty());
+        assert!(s.touch_pointers(vec![1, 2]).is_empty());
+        s.touch_down(2, PointerKind::Finger, at(220.0, 300.0, 30.0));
+        assert!(s.touch_pointers(vec![1, 2]).is_empty());
+        let mut out = s.touch_up(2, at(220.0, 300.0, 100.0));
+        out.extend(s.touch_up(1, at(100.0, 300.0, 110.0)));
+        assert_eq!(undos(&out), 1, "{out:?}");
+    }
+
+    /// The pen's lift lost on the way, then two fingers tapped a second later, the first on the
+    /// pen's number (as Android numbers them) or not: they undo once, the pen's stroke taken back
+    /// (the pen counted as down for good, so every finger after it was a hand's, and no tap undid).
+    #[test]
+    fn fingers_after_a_pen_whose_lift_was_lost_undo() {
+        for pen in [0, 5] {
+            let s = session();
+            s.touch_down(pen, PointerKind::Stylus, at(300.0, 100.0, 0.0));
+            s.touch_move(pen, at(340.0, 120.0, 20.0));
+            let mut out = s.touch_pointers(vec![0]);
+            out.extend(s.touch_down(0, PointerKind::Finger, at(100.0, 300.0, 1000.0)));
+            out.extend(s.touch_pointers(vec![0, 1]));
+            out.extend(s.touch_down(1, PointerKind::Finger, at(220.0, 300.0, 1010.0)));
+            out.extend(s.touch_up(1, at(220.0, 300.0, 1100.0)));
+            out.extend(s.touch_up(0, at(100.0, 300.0, 1110.0)));
+            assert_eq!(undos(&out), 1, "pen {pen}: {out:?}");
+            assert!(!out.contains(&TouchCommand::StrokeEnded), "pen {pen}: {out:?}");
+            assert!(s.touches().pen_pointer.is_none() && s.touches().down.is_empty(), "pen {pen}");
+        }
+    }
+
+    /// Two fingers held still, undoing, then called off by the platform (all at once, as the
+    /// system taking the touch, or the app leaving the screen, does; or one by one): no undo comes
+    /// after, nothing is left held and nothing waits.
+    #[test]
+    fn two_fingers_held_and_called_off_stop_undoing() {
+        for one_by_one in [false, true] {
+            let s = session();
+            s.touch_down(1, PointerKind::Finger, at(100.0, 100.0, 0.0));
+            s.touch_down(2, PointerKind::Finger, at(220.0, 100.0, 10.0));
+            assert_eq!(undos(&wait_until(&s, 1000.0)), 3, "one by one {one_by_one}");
+            let mut after = if one_by_one {
+                let mut out = s.touch_cancel_one(2);
+                out.extend(s.touch_cancel_one(1));
+                out
+            } else {
+                s.touch_cancel()
+            };
+            after.extend(wait_until(&s, 10_000.0));
+            assert_eq!(undos(&after), 0, "one by one {one_by_one}: {after:?}");
+            assert!(s.touches().down.is_empty(), "one by one {one_by_one}");
+            assert_eq!(s.touch_deadline(), None, "one by one {one_by_one}");
+            // the next two fingers tapped undo once
+            let mut out = s.touch_down(1, PointerKind::Finger, at(100.0, 100.0, 11_000.0));
+            out.extend(s.touch_down(2, PointerKind::Finger, at(220.0, 100.0, 11_010.0)));
+            out.extend(s.touch_up(2, at(220.0, 100.0, 11_100.0)));
+            out.extend(s.touch_up(1, at(100.0, 100.0, 11_110.0)));
+            assert_eq!(undos(&out), 1, "one by one {one_by_one}: {out:?}");
+        }
     }
 
     #[test]
@@ -4956,6 +5305,114 @@ mod tests {
         assert!((5400.0 - 16.0..=5400.0).contains(&(d - 650.0)), "{d}");
     }
 
+    /// A pen's samples as a tablet delivers them: `per` to a frame at `rate` a second, from
+    /// `from_ms` for `ms`, each where `path` has it at its time (points from (100, 100)) with
+    /// `wobble` window pixels of noise either way, its pressure wavering; at `scale` window pixels
+    /// a point. The frames, each its samples.
+    #[allow(clippy::too_many_arguments)]
+    fn wobbly(
+        rate: f64,
+        per: usize,
+        from_ms: f64,
+        ms: f64,
+        scale: f32,
+        wobble: f32,
+        seed: u64,
+        path: impl Fn(f64) -> (f32, f32),
+    ) -> Vec<Vec<PenSample>> {
+        let mut r = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut noise = move || {
+            r ^= r << 13;
+            r ^= r >> 7;
+            r ^= r << 17;
+            (r >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0
+        };
+        let count = (ms * rate / 1000.0) as usize;
+        let samples: Vec<PenSample> = (1..=count)
+            .map(|k| {
+                let t = from_ms + k as f64 * 1000.0 / rate;
+                let (x, y) = path(t - from_ms);
+                PenSample {
+                    x: (100.0 + x) * scale + wobble * noise(),
+                    y: (100.0 + y) * scale + wobble * noise(),
+                    pressure: 0.5 + 0.1 * noise(),
+                    tilt: 0.0,
+                    orientation: 0.0,
+                    time_ms: t,
+                    roll: 0.0,
+                }
+            })
+            .collect();
+        samples.chunks(per).map(<[PenSample]>::to_vec).collect()
+    }
+
+    /// Discord (QuickShape snapping only at the shortest delay, and then as a stroke is drawn): a
+    /// line drawn and then held as a hand holds a pen, its samples a pixel or two off either way
+    /// and drifting half a point a second, its pressure wavering, on a tablet of two pixels a point
+    /// (a pen's four samples a frame at 240 a second, two at 120 frames a second, and a finger's
+    /// one a frame at 120), snaps at the default delay (with two pixels of noise, at the latest
+    /// once the wait has started again); strokes drawn on with that noise, at 8 points a second or
+    /// in circles 2 points across, never do. Summing every sample's step, a pen held so never
+    /// snapped (half a pixel of noise was enough, at any delay but the shortest).
+    #[test]
+    fn a_stroke_held_by_a_hand_snaps_at_the_default_delay_and_one_drawn_on_never() {
+        let due = |s: &CanvasSession| s.touches().quickshape_due;
+        // when the wait runs out (none: it never does) while `frames` go on
+        let snapped = |s: &CanvasSession, frames: &[Vec<PenSample>]| -> Option<f64> {
+            for f in frames {
+                let now = f.first().map_or(0.0, |p| p.time_ms);
+                if let Some(d) = due(s).filter(|d| *d <= now) {
+                    return Some(d);
+                }
+                s.touch_move(1, f.clone());
+            }
+            None
+        };
+        let scale = 2.0f32;
+        let line = |t: f64| ((t / 400.0 * 100.0).min(100.0) as f32, 0.0);
+        for (rate, per) in [(240.0, 4), (240.0, 2), (120.0, 1)] {
+            for wobble in [0.0f32, 1.0, 2.0] {
+                for seed in 1..=4u64 {
+                    let what = format!("{rate}/s, {per} a frame, {wobble} px of noise, seed {seed}");
+                    // 100 points in 400 ms, then held 1.5 s
+                    let s = session();
+                    s.set_display_scale(scale);
+                    s.touch_down(1, PointerKind::Stylus, at(100.0 * scale, 100.0 * scale, 0.0));
+                    let held = |t: f64| {
+                        let (x, y) = line(t);
+                        let still = ((t - 400.0).max(0.0) / 1000.0) as f32;
+                        (x + 0.5 * still, y + 0.15 * still)
+                    };
+                    let at_ms = snapped(&s, &wobbly(rate, per, 0.0, 1900.0, scale, wobble, seed, held));
+                    let after = at_ms.map(|d| d - 400.0);
+                    // (two pixels of noise can start the wait once more, a little after)
+                    let most = if wobble > 1.0 { 1300.0 } else { 800.0 };
+                    assert!(after.is_some_and(|a| (630.0..=most).contains(&a)), "{what}: snapped {after:?} ms after");
+
+                    // drawn on at 8 points a second after the line, and in circles 2 points across
+                    let slow = |t: f64| {
+                        let (x, y) = line(t);
+                        (x + ((t - 400.0).max(0.0) / 1000.0 * 8.0) as f32, y)
+                    };
+                    let circles = |t: f64| {
+                        let (x, y) = line(t);
+                        let a = ((t - 400.0).max(0.0) / 200.0 * std::f64::consts::TAU) as f32;
+                        (x + a.cos() - 1.0, y + a.sin())
+                    };
+                    let drawn_on = |way: &str, path: &dyn Fn(f64) -> (f32, f32)| {
+                        let s = session();
+                        s.set_display_scale(scale);
+                        s.touch_down(1, PointerKind::Stylus, at(100.0 * scale, 100.0 * scale, 0.0));
+                        let at_ms = snapped(&s, &wobbly(rate, per, 0.0, 2400.0, scale, wobble, seed, path));
+                        assert_eq!(at_ms, None, "{what}: drawn on {way}, snapped");
+                    };
+                    drawn_on("slowly", &slow);
+                    drawn_on("in circles", &circles);
+                }
+            }
+        }
+    }
+
     #[test]
     fn pen_jitter_does_not_restart_the_quickshape_hold() {
         let s = session();
@@ -5300,6 +5757,63 @@ mod tests {
         assert_eq!(s.touch_layer_opacity(), None);
     }
 
+    /// A Galaxy Tab S10 Ultra's S Pen (Discord): Hover's touch did nothing there. The system may
+    /// end the pen's hover as a finger lands, just before the finger comes, and Galaxy tablets let
+    /// no finger through while the S Pen is held over the glass, only as it leaves it: a finger
+    /// landing within [`HOVER_TOUCH_GRACE_S`] of the hover's end is still Hover's, dragging the
+    /// opacity and pinching the size to its lift. Later, or with the pen on the glass, it is not:
+    /// it paints, or is the hand's.
+    #[test]
+    fn a_finger_landing_as_the_system_ends_the_pen_s_hover_is_still_hover_s() {
+        let s = session();
+        s.shared.lock().window_size = (1000, 800);
+        s.set_brush_size(0.5);
+        s.set_brush_opacity(0.5);
+        s.set_touch_settings(TouchSettings { hover_touch: true, ..TouchSettings::default() });
+        // the hover ended as the finger came: a fifth of the window across adds a fifth
+        s.set_touch_pen_hovering(true);
+        s.set_touch_pen_hovering(false);
+        s.touch_down(1, PointerKind::Finger, at(100.0, 100.0, 0.0));
+        assert_eq!(s.touch_move(1, at(300.0, 100.0, 16.0)), vec![TouchCommand::BrushChanged]);
+        assert!((s.info().opacity - 0.7).abs() < 1e-4, "{}", s.info().opacity);
+        // a second finger, the pen still away: twice as far apart, twice the size
+        s.touch_down(2, PointerKind::Finger, at(400.0, 100.0, 20.0));
+        s.touch_move(2, at(500.0, 100.0, 30.0));
+        assert!((s.info().size - 1.0).abs() < 1e-4, "{}", s.info().size);
+        s.touch_up(2, at(500.0, 100.0, 40.0));
+        let out = s.touch_up(1, at(300.0, 100.0, 50.0));
+        assert!(!out.contains(&TouchCommand::StrokeEnded), "{out:?}");
+        // just within the grace: still Hover's
+        let within = std::time::Duration::from_secs_f32(HOVER_TOUCH_GRACE_S * 0.75);
+        s.set_touch_pen_hovering(true);
+        s.set_touch_pen_hovering(false);
+        s.touches().hover_ended = std::time::Instant::now().checked_sub(within);
+        s.touch_down(1, PointerKind::Finger, at(300.0, 100.0, 100.0));
+        assert_eq!(s.touch_move(1, at(200.0, 100.0, 116.0)), vec![TouchCommand::BrushChanged]);
+        assert!((s.info().opacity - 0.6).abs() < 1e-4, "{}", s.info().opacity);
+        s.touch_up(1, at(200.0, 100.0, 130.0));
+        // past it: the finger paints
+        let past = std::time::Duration::from_secs_f32(HOVER_TOUCH_GRACE_S + 0.05);
+        s.set_touch_pen_hovering(true);
+        s.set_touch_pen_hovering(false);
+        s.touches().hover_ended = std::time::Instant::now().checked_sub(past);
+        s.touches().pen_left = None;
+        s.touch_down(1, PointerKind::Finger, at(10.0, 10.0, 200.0));
+        s.touch_move(1, at(60.0, 10.0, 220.0));
+        assert!(s.touch_up(1, at(60.0, 10.0, 240.0)).contains(&TouchCommand::StrokeEnded));
+        assert!((s.info().opacity - 0.6).abs() < 1e-4, "the opacity left as it was");
+        // the hover ended as the pen came down to draw: a finger landing is the hand's, not Hover's
+        s.set_touch_pen_hovering(true);
+        s.set_touch_pen_hovering(false);
+        s.touch_down(5, PointerKind::Stylus, at(300.0, 300.0, 300.0));
+        assert!(s.touch_down(1, PointerKind::Finger, at(100.0, 500.0, 310.0)).is_empty());
+        s.touch_move(1, at(300.0, 500.0, 320.0));
+        s.touch_move(5, at(340.0, 320.0, 330.0));
+        assert!(s.touch_up(5, at(360.0, 330.0, 340.0)).contains(&TouchCommand::StrokeEnded));
+        s.touch_up(1, at(300.0, 500.0, 350.0));
+        assert!((s.info().opacity - 0.6).abs() < 1e-4, "the opacity left as it was");
+    }
+
     #[test]
     fn hover_s_finger_drags_the_opacity_and_two_pinch_the_size() {
         let s = session();
@@ -5324,8 +5838,9 @@ mod tests {
         assert!((s.info().opacity - 0.75).abs() < 1e-4, "{}", s.info().opacity);
         let out = s.touch_up(1, at(250.0, 100.0, 50.0));
         assert!(!out.contains(&TouchCommand::StrokeEnded), "{out:?}");
-        // the pen gone, a finger paints again
+        // the pen gone (a while ago), a finger paints again
         s.set_touch_pen_hovering(false);
+        s.touches().hover_ended = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(1));
         s.touch_down(1, PointerKind::Finger, at(10.0, 10.0, 100.0));
         s.touch_move(1, at(60.0, 10.0, 120.0));
         assert!(s.touch_up(1, at(60.0, 10.0, 140.0)).contains(&TouchCommand::StrokeEnded));

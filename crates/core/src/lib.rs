@@ -18,6 +18,8 @@ mod adjust_menu;
 mod adjusting;
 mod animation;
 mod app_log;
+#[cfg(test)]
+mod artwork_size_tests;
 mod bars;
 mod big_pictures;
 mod blend_wheel;
@@ -27,6 +29,8 @@ mod brush_files;
 mod brush_hold;
 mod brush_libraries;
 mod brush_library;
+#[cfg(test)]
+mod brush_panel_tests;
 mod brush_pictures;
 #[cfg(test)]
 mod brush_quality_tests;
@@ -192,8 +196,8 @@ pub use adjust_menu::{
 };
 pub use adjusting::{AdjustShown, CLONE_PUCK_RADIUS};
 pub use animation::{
-    AnimationPlayback, AnimationSettings, FrameRate, PlayStep, animation_next_step, export_fps_at, export_fps_fraction,
-    export_fps_label, frame_rate,
+    AnimationPlayback, AnimationSettings, FramePicture, FrameRate, PlayStep, animation_next_due, animation_next_step,
+    export_fps_at, export_fps_fraction, export_fps_label, frame_rate,
 };
 pub use app_log::process_line;
 pub use bars::{BarHang, BarLayout, BarPlace, BarSides, EdgeCollapse, HangSide, LayoutBar, WindowEdge, bar_layout_key};
@@ -1872,6 +1876,9 @@ pub(crate) struct Shared {
     /// How many times the brush studio has asked for its brush's sample stroke: the newest ask
     /// is the one drawn (see [`CanvasSession::studio_preview`]).
     pub(crate) studio_previews: std::sync::atomic::AtomicU64,
+    /// The same for a dual brush's first part and its second (see
+    /// [`CanvasSession::studio_part_preview`]).
+    pub(crate) studio_part_previews: (std::sync::atomic::AtomicU64, std::sync::atomic::AtomicU64),
     /// The brushes' sample strokes ended or kept so far, when the last ended (milliseconds into
     /// the run), how many are waiting for their turn or being drawn, and whether a thread waits to
     /// let go of the canvas they are drawn on once none has been asked for a while (see
@@ -2203,6 +2210,16 @@ impl Shared {
             if std::time::Instant::now() >= until {
                 return false;
             }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+    }
+
+    /// Waits as [`Shared::await_frames_laid`] does, but for as long as the frames are drawn and
+    /// still lay work (none drawn for [`FRAMES_GONE`], the window gone or the app away, it waits no
+    /// longer): for a thread of the session's own, never the app's, that would otherwise lay that
+    /// work at once under the canvas's lock or keep the frames from laying it.
+    pub(crate) fn await_frames_laid_while_drawn(&self) {
+        while self.lock().frames_laying() {
             std::thread::sleep(std::time::Duration::from_millis(4));
         }
     }
@@ -2778,6 +2795,7 @@ impl CanvasSession {
                 touches: Mutex::new(touch::Touches::default()),
                 pad_sync: Mutex::new(studio::PadSync::default()),
                 studio_previews: std::sync::atomic::AtomicU64::new(0),
+                studio_part_previews: Default::default(),
                 previews_drawn: std::sync::atomic::AtomicU64::new(0),
                 preview_drawn_at: std::sync::atomic::AtomicU64::new(0),
                 previews_pending: std::sync::atomic::AtomicU64::new(0),
@@ -2921,6 +2939,12 @@ impl CanvasSession {
         }
         if let Some(kept) = st.pad_strokes.as_mut() {
             kept.push((pointer, samples.clone()));
+            // nobody undoes on the pad: its canvas keeps its newest step alone (its strokes drawn
+            // again at each change of the brush were a step each, a hundred deep, their pixels on
+            // the GPU)
+            if let Some(canvas) = st.canvas.as_mut() {
+                canvas.keep_steps(1);
+            }
         }
         // a layer being transformed or adjusted takes no paint, unless the adjustment is painted on
         if st.transform.is_some() || (st.adjusting && !st.pencil) {

@@ -22,7 +22,10 @@ import io.github.artcraftandroid.procraft.canvas.PenKeyAction
 import io.github.artcraftandroid.procraft.canvas.PenDoubleTaps
 import io.github.artcraftandroid.procraft.canvas.keyPress
 import io.github.artcraftandroid.procraft.canvas.KeysTold
-import io.github.artcraftandroid.procraft.canvas.maybePenKeys
+import io.github.artcraftandroid.procraft.canvas.PEN_NEAR_MS
+import io.github.artcraftandroid.procraft.canvas.deviceFacts
+import io.github.artcraftandroid.procraft.canvas.keyFacts
+import io.github.artcraftandroid.procraft.canvas.keyToTell
 import io.github.artcraftandroid.procraft.canvas.penKeyButton
 import io.github.artcraftandroid.procraft.canvas.pointerKindOf
 import kotlinx.coroutines.launch
@@ -144,6 +147,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        MainThreadWatch.start()
         vm.readAppSettings()
         vm.resumeTracking()
         vm.appInFront(true)
@@ -153,6 +157,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        MainThreadWatch.stop()
         vm.appInFront(false)
         vm.saveNow()
         displays.unregisterDisplayListener(displayListener)
@@ -169,6 +174,12 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        // told while in front, it goes in the log: a log shared after the system closed the app says why
+        if (level < android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            val memory = android.app.ActivityManager.MemoryInfo()
+            getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(memory)
+            AppLog.w("ProCraft", "the system is short of memory (level $level): %.2f GB available".format(java.util.Locale.ROOT, memory.availMem / 1e9))
+        }
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             vm.session?.trimMemory()
             // the library's sample strokes too: the rows showing draw theirs again from the core's copy
@@ -225,10 +236,25 @@ class MainActivity : ComponentActivity() {
     private val keysTold = KeysTold()
 
     /**
+     * A key no view took: one a pen's button may have sent goes in the log, once for each key from
+     * each device ([keyToTell]), for a pen whose button does nothing here.
+     */
+    private fun tellKey(event: android.view.KeyEvent) {
+        if (event.repeatCount > 0) return
+        val device = event.device ?: return
+        val sources = device.sources or event.source
+        val near = vm.penHeardAt > 0L && event.eventTime - vm.penHeardAt in 0L..PEN_NEAR_MS
+        if (!keyToTell(sources, device.name, device.keyboardType, device.isVirtual, near) || !keysTold.isNew(device.id, event.keyCode)) return
+        val name = android.view.KeyEvent.keyCodeToString(event.keyCode)
+        AppLog.i("keys", keyFacts(name, event.scanCode, event.metaState, deviceFacts(device), sources, near))
+    }
+
+    /**
      * A hardware keyboard's shortcuts on the canvas, a tablet's express keys' too (keys no text
      * field took). Ctrl and Meta are both the command key.
      */
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        tellKey(event)
         // a pen's double-tap that comes as a key of its own: as its first button, once for each
         if (keyCode == PEN_DOUBLE_TAP_KEY) {
             if (event.repeatCount == 0 && penDoubleTaps.isNew(event.eventTime)) vm.penKey(false, PenKeyAction.DOUBLE_TAPPED)
@@ -237,10 +263,6 @@ class MainActivity : ComponentActivity() {
         // a pen's side button that comes as a key
         val penButton = event.device?.let { penKeyButton(keyCode, it.sources or event.source, it.keyboardType, it.name) }
         if (penButton != null && (event.repeatCount > 0 || vm.penKey(penButton))) return true
-        // any other key a pen sends, told once: what a pen's button gives that isn't taken
-        event.device?.takeIf { penButton == null && maybePenKeys(it.sources or event.source, it.name) && keysTold.isNew(it.id, keyCode) }?.let {
-            AppLog.i("keys", "a key from a pen: ${android.view.KeyEvent.keyCodeToString(keyCode)}, meta 0x%x, from %s (source 0x%x)".format(java.util.Locale.ROOT, event.metaState, it.name, event.source))
-        }
         // typing in a text field (a name, the text tool's words): what the field leaves (Ctrl+J,
         // Alt) is still typing, not the canvas's
         if (typing()) return super.onKeyDown(keyCode, event)

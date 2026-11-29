@@ -3658,6 +3658,104 @@ fn an_old_gpu_paints_smudges_and_liquifies_as_others_do() {
     );
 }
 
+/// #444: on a GPU held to a PowerVR Rogue GE8320's limits (as a Galaxy A04e's log gave them:
+/// textures of 8192 pixels, buffers of 2047 MB, storage bindings of 128 MB, 8 storage buffers a
+/// stage, workgroups of 512 with 16 KB shared), its texture copies drawn as on its OpenGL ES and its
+/// 32-bit float textures reading back as nothing as they did there (see the GPU crate's
+/// `float_reads.rs`), Liquify opens on a painted layer, and a finger's stroke in each of its ways
+/// (crystals' pieces thrown off as it lifts) changes the picture, as on a full GPU (within a few
+/// steps of 8 bits where an edge is pushed); kept, it stays so. No GPU error anywhere.
+#[test]
+fn liquify_moves_paint_on_a_powervr_s_limits_where_full_floats_read_as_nothing() {
+    use crate::adjust::{LiquifyBrush, LiquifyKind};
+    let limits = procraft_gpu::wgpu::Limits {
+        max_texture_dimension_1d: 8192,
+        max_texture_dimension_2d: 8192,
+        max_buffer_size: 2047 << 20,
+        max_storage_buffer_binding_size: 128 << 20,
+        max_storage_buffers_per_shader_stage: 8,
+        max_compute_invocations_per_workgroup: 512,
+        max_compute_workgroup_storage_size: 16 << 10,
+        ..procraft_gpu::wgpu::Limits::downlevel_defaults()
+    };
+    let (Ok(full), Ok(weak)) = (Gpu::headless(), Gpu::headless_limited(limits)) else {
+        return eprintln!("skipped: no GPU");
+    };
+    let (full_floats, half_floats) =
+        (procraft_gpu::wgpu::TextureFormat::Rg32Float, procraft_gpu::wgpu::TextureFormat::Rg16Float);
+    if !full.liquifies_in_floats() {
+        return eprintln!("skipped: no GPU liquifying in floats to hold it to");
+    }
+    weak.settle_float_reads(full_floats, false);
+    weak.settle_float_reads(half_floats, false);
+    weak.draw_copies(true);
+    let kinds = [
+        LiquifyKind::Push,
+        LiquifyKind::TwirlRight,
+        LiquifyKind::TwirlLeft,
+        LiquifyKind::Pinch,
+        LiquifyKind::Expand,
+        LiquifyKind::Crystals,
+        LiquifyKind::Edge,
+        LiquifyKind::Reconstruct,
+    ];
+    let pictures = [full, weak].map(|gpu| {
+        let s = session_on(gpu, 120, 120);
+        assert!(s.info().error.is_none());
+        s.set_color(0.1, 0.2, 0.9);
+        s.set_brush_size(0.3);
+        for y in [30.0, 60.0, 90.0] {
+            s.stroke_begin(PointerKind::Finger, vec![sample(15.0, y, 0.0)]);
+            s.stroke_add((1..20).map(|i| sample(15.0 + i as f32 * 5.0, y, i as f64 * 8.0)).collect());
+            s.stroke_end(vec![]);
+        }
+        let mut shown = vec![picture(&s)];
+        assert!(s.liquify_begin(), "Liquify opens");
+        for (k, kind) in kinds.into_iter().enumerate() {
+            // (crystals' pieces are a sixteenth of the brush at most: a big one throws some that move
+            // whole pixels)
+            let crystals = kind == LiquifyKind::Crystals;
+            let (size, distortion) = if crystals { (0.45, 1.0) } else { (0.15, 0.5) };
+            let brush = LiquifyBrush { kind, size, pressure: 1.0, distortion };
+            let y = 25.0 + 10.0 * k as f32;
+            s.liquify_stroke((0..=20).flat_map(|i| [30.0 + i as f32 * 2.0, y, 1.0, 8.0]).collect(), true, false, brush);
+            // lifted, what it threw off (crystals' pieces) goes on by the touch timer until it stops
+            let mut going = s.liquify_lift(0.0, brush);
+            for _ in 0..60 {
+                if !going {
+                    break;
+                }
+                going = s.liquify_tick(1.0 / 60.0, brush);
+            }
+            shown.push(picture(&s));
+        }
+        s.adjust_end(true);
+        assert_eq!(s.take_failure(), None);
+        shown.push(picture(&s));
+        shown
+    });
+    let [on_full, on_weak] = pictures;
+    let names = ["push", "twirl right", "twirl left", "pinch", "expand", "crystals", "edge", "reconstruct", "kept"];
+    for (k, name) in names.into_iter().enumerate() {
+        let (shown, full_shown) = (&on_weak[k + 1], &on_full[k + 1]);
+        let (moved_most, moved) = differ(&on_weak[k], shown);
+        let (most, n) = differ(full_shown, shown);
+        let mean =
+            full_shown.iter().zip(shown).map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / shown.len() as f64;
+        eprintln!(
+            "{name}: {moved} channels changed (by {moved_most} at most); against a full GPU {most} at most, {n} \
+             differ, {mean:.3} on average"
+        );
+        if k < kinds.len() {
+            assert!(moved > 0, "{name} moved nothing");
+        }
+        // (the many small pushes crystals' pieces make add up the half floats' rounding of the sums
+        // a little apart, here and there a pushed edge a fraction of a pixel; a step that moved
+        // nothing would be its whole change apart)
+        assert!(most <= 16 && mean < 0.1, "{name}: {most} {n} {mean}");
+    }
+}
+
 #[test]
 fn prediction_is_drawn_but_never_kept() {
     let Some(s) = session(100, 100) else { return };
@@ -10574,6 +10672,137 @@ fn a_group_frame_shows_the_layers_showing_in_it() {
     // and nothing showing is no picture
     s.set_layer_visible(first, false);
     assert!(s.frame_thumbnail(group, 40).is_none());
+    assert_eq!(s.frame_picture(group, 40), crate::FramePicture::Blank, "told apart from none yet");
+}
+
+#[test]
+fn an_animation_opened_says_its_frames_pictures_are_not_ready_until_its_canvas_is_then_gives_them() {
+    // #445: the timeline asked for its frames' pictures as the artwork opened, before its canvas
+    // was made, took the answer for none and stayed blank until the layers next changed
+    let Some(s) = four_frames(false, false) else { return };
+    let dir = std::env::temp_dir().join(format!("procraft-frames-open-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    s.save(dir.to_string_lossy().into_owned()).unwrap();
+    let opened = CanvasSession::open(dir.to_string_lossy().into_owned()).unwrap();
+    let frames = opened.animation_frames();
+    assert_eq!(frames.len(), 4);
+    for &f in &frames {
+        assert_eq!(opened.frame_picture(f, 40), crate::FramePicture::NotYet, "no canvas yet: not yet, not blank");
+    }
+    // the canvas made (as the screen shows it): each frame's picture, its dot in it
+    {
+        let gpu = s.shared.lock().gpu.clone().unwrap();
+        let mut st = opened.shared.lock();
+        st.window_size = (120, 120);
+        st.view = Some(View::fit((120, 120), (120, 120)));
+        st.gpu = Some(gpu);
+        st.ensure_canvas();
+    }
+    for (k, &f) in frames.iter().enumerate() {
+        let crate::FramePicture::Shown { picture } = opened.frame_picture(f, 40) else {
+            panic!("frame {k} has a picture once the canvas is made");
+        };
+        assert_eq!((picture.width, picture.height), (40, 40));
+        assert!(picture.rgba.chunks(4).any(|p| p[3] > 100), "frame {k}'s dot");
+    }
+    drop(opened);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn playing_keeps_the_beat_however_late_a_frame_came() {
+    // #445: each frame was shown a frame's time after the one before had shown, so every late one
+    // put the rest off: at 24 a second, a frame 10 ms late made the next 52 ms after its due time
+    let frame = 1000.0 / 24.0;
+    assert!((crate::animation_next_due(0.0, 0.0, 24) - frame).abs() < 1e-9, "on time: a frame on");
+    assert!((crate::animation_next_due(0.0, 10.0, 24) - frame).abs() < 1e-9, "10 ms late: still on the beat");
+    assert!((crate::animation_next_due(0.0, 40.0, 24) - frame).abs() < 1e-9, "nearly a frame late: on the beat");
+    // a whole frame behind: from now, skipping rather than rushing frames to catch up
+    assert!((crate::animation_next_due(0.0, 50.0, 24) - (50.0 + frame)).abs() < 1e-9);
+    assert!((crate::animation_next_due(0.0, 0.0, 0) - 1000.0).abs() < 1e-9, "a rate of none plays one a second");
+    // a hundred frames each shown up to 30 ms late, at 24 a second: on the beat to the end
+    let (mut due, mut drift) = (0.0, 0.0_f64);
+    for k in 0..100_u32 {
+        let late = f64::from((k * 7919) % 31);
+        let shown = due + late;
+        due = crate::animation_next_due(due, shown, 24);
+        drift = drift.max((due - f64::from(k + 1) * frame).abs());
+    }
+    assert!(drift < 1e-6, "off the beat by {drift} ms after 100 frames");
+}
+
+#[test]
+fn playing_an_animation_draws_each_frame_within_its_time() {
+    // #445: how long the canvas takes to show each frame as an animation plays (its frame changed,
+    // then drawn to the window as the apps draw it), against a frame's time at 24 a second
+    use std::time::{Duration, Instant};
+    let Some(s) = session(2048, 1600) else { return };
+    s.set_brush_size(0.6);
+    const FRAMES: u32 = 12;
+    for k in 0..FRAMES {
+        if k > 0 {
+            s.add_layer();
+        }
+        s.set_color(k as f32 / FRAMES as f32, 0.3, 1.0 - k as f32 / FRAMES as f32);
+        let x = 200.0 + 100.0 * k as f32;
+        s.stroke_begin(PointerKind::Finger, vec![sample(x, 200.0, 0.0)]);
+        s.stroke_add(
+            (1..40).map(|i| sample(x + (i % 5) as f32 * 40.0, 200.0 + i as f32 * 30.0, f64::from(i) * 8.0)).collect(),
+        );
+        s.stroke_end(vec![]);
+    }
+    assert!(s.set_animation_assist(true));
+    let gpu = s.shared.lock().gpu.clone().unwrap();
+    let view = window_view(&s, 1600);
+    let draw = || {
+        let started = Instant::now();
+        s.draw(
+            &view,
+            procraft_gpu::wgpu::TextureFormat::Rgba8Unorm,
+            (1600, 1600),
+            procraft_engine::profile::Profile::Srgb,
+            started,
+        );
+        let (done, drawn) = std::sync::mpsc::channel();
+        gpu.queue.on_submitted_work_done(move || {
+            let _ = done.send(());
+        });
+        while drawn.try_recv().is_err() {
+            let _ = gpu.device.poll(procraft_gpu::wgpu::PollType::Poll);
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        started.elapsed()
+    };
+    // (the first frames make what the canvas keeps)
+    for _ in 0..3 {
+        draw();
+    }
+    let still = (0..10).map(|_| draw()).max().unwrap_or_default();
+    let sequence = s.animation_sequence();
+    let mut times = Vec::new();
+    for round in 0..3 {
+        for slot in s.animation_played_places() {
+            let started = Instant::now();
+            s.set_play_frame(Some(sequence[slot as usize]));
+            draw();
+            if round > 0 {
+                times.push(started.elapsed());
+            }
+        }
+    }
+    s.set_play_frame(None);
+    times.sort();
+    let (median, longest) = (times[times.len() / 2], times[times.len() - 1]);
+    let budget = Duration::from_secs_f64(1.0 / 24.0);
+    println!(
+        "playing {FRAMES} frames of a 2048 canvas on this GPU: median {:.2} ms, longest {:.2} ms a frame \
+         (a still frame {:.2} ms; a frame's time at 24 a second {:.1} ms)",
+        median.as_secs_f64() * 1000.0,
+        longest.as_secs_f64() * 1000.0,
+        still.as_secs_f64() * 1000.0,
+        budget.as_secs_f64() * 1000.0
+    );
+    assert!(longest < budget, "a frame took {longest:?}, over a frame's time {budget:?}");
 }
 
 #[test]
@@ -13259,7 +13488,8 @@ fn a_save_made_while_painting_goes_on_is_one_moment_and_opens_whole() {
             .iter()
             .map(|&id| {
                 let file = dir.join("layers").join(format!("{id}.png"));
-                let rgba = crate::project::read_png(&file, 256, 256).unwrap();
+                // (opened as the app opens it: a layer's file leaves its clear bottom out)
+                let rgba = crate::project::layer_png(&std::fs::read(&file).unwrap(), 256, 256).unwrap();
                 (0..ROWS).take_while(|&r| rgba[((row(r) * 256 + 128) * 4 + 3) as usize] > 0).count()
             })
             .collect();
@@ -19968,6 +20198,45 @@ fn liquify_closed_is_one_step_that_undone_opens_it_again() {
     assert!(open(&s) && line_row(&s) == two);
 }
 
+/// Where Liquify has moved nothing, the layer shows exactly as it is, every pixel of it: as it
+/// opens, with Adjust at none, with its stroke undone, after Reset, and kept so. (On an Adreno 750,
+/// Vulkan and OpenGL ES alike, the copy read filtered at each pixel's middle came out a level off
+/// along the line's soft edges, 91 pixels of this canvas: the layer showed changed as Liquify
+/// opened, and its undo past every stroke and its closing disagreed.)
+#[test]
+fn liquify_shows_the_layer_exactly_where_it_moved_nothing() {
+    use crate::Adjustment;
+    let Some(s) = session(100, 100) else { return };
+    s.set_brush_size(0.2);
+    s.set_color(0.0, 0.0, 0.0);
+    s.stroke_begin(PointerKind::Finger, vec![sample(5.0, 50.0, 0.0)]);
+    s.stroke_add((1..10).map(|i| sample(5.0 + i as f32 * 10.0, 50.0, f64::from(i) * 8.0)).collect());
+    s.stroke_end(vec![]);
+    let layer = whole(&s);
+    // (the line's edges are soft: pixels between clear and black, where a filtered read shows)
+    assert!(layer.chunks(4).any(|p| p[3] > 0 && p[0] > 0 && p[0] < 255));
+    let differ = |a: &[u8], b: &[u8]| a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| p != q).count();
+    assert!(s.adjustment_start(Adjustment::Liquify));
+    s.adjustment_liquify_value(0, 0.12);
+    s.adjustment_liquify_value(3, 0.0);
+    assert_eq!(differ(&whole(&s), &layer), 0, "opened");
+    push_down(&s, 25.0);
+    let pushed = whole(&s);
+    assert!(differ(&pushed, &layer) > 0, "the push did nothing");
+    s.adjustment_liquify_amount(0.0);
+    s.adjustment_liquify_amount_end();
+    assert_eq!(differ(&whole(&s), &layer), 0, "with Adjust at none");
+    assert_eq!(s.undo().as_deref(), Some("Adjust"));
+    assert!(whole(&s) == pushed);
+    assert_eq!(s.undo().as_deref(), Some("Push"));
+    assert_eq!(differ(&whole(&s), &layer), 0, "its stroke undone");
+    assert_eq!(s.redo().as_deref(), Some("Push"));
+    s.adjustment_liquify_reset();
+    assert_eq!(differ(&whole(&s), &layer), 0, "after Reset");
+    assert!(s.adjustment_end(true));
+    assert_eq!(differ(&whole(&s), &layer), 0, "kept");
+}
+
 /// Each drag of the Adjust slider is an undo step of its own, two in a row undone one at a time.
 #[test]
 fn liquify_each_adjust_drag_is_its_own_step() {
@@ -23334,6 +23603,146 @@ fn a_stroke_laid_a_frames_share_at_a_time_shows_each_piece_as_it_is_laid() {
     assert!(checked > 0, "no brush checked");
 }
 
+/// #465: the solid stock brushes lay solid. The Hard Airbrush, and Monoline, Hard Brush and Studio
+/// Pen beside it, drawn across a clear layer on a slant (so its edge crosses the pixels at every
+/// share of one) as the app's frames lay a stroke (two pen samples a frame, its pictures made
+/// aside), at sizes from 10 to 200 pixels across, at full and half opacity and with the pen
+/// pressing fully and half as hard:
+/// - inside the stroke, across the middle two fifths of its width, no pixel falls under nine
+///   tenths of the stroke's strongest (a hole);
+/// - at full opacity and pressure the stroke is full (250 of 255 at least);
+/// - its edge is crisp: from a tenth to nine tenths of the strongest within 4 pixels (1 to 3
+///   measured);
+/// - and anti-aliased, not stepped: in a fifth of the columns at least, the edge's pixel is
+///   partly covered, between a tenth and nine tenths of the strongest (81% to all of them
+///   measured).
+///
+/// The same strokes came out solid on v0.0.7 and v0.0.8 too (the hard tip drawn by the shader,
+/// then as a picture), on Vulkan, Direct3D 12 (WARP too) and OpenGL alike.
+#[test]
+fn the_solid_stock_brushes_lay_solid_with_smooth_edges() {
+    use procraft_gpu::wgpu;
+    let side = 1024u32;
+    let Some(s) = session(side, side) else { return };
+    crate::big_pictures::ASIDE.with(|a| a.set(true));
+    let gpu = s.shared.lock().gpu.clone().unwrap();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let window = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("window"),
+        size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = window.create_view(&Default::default());
+    let started = std::time::Instant::now();
+    // a frame that shows the canvas; whether another is wanted
+    let frame = || {
+        let mut st = s.shared.lock();
+        st.draw_frame(&view, format, (side, side), procraft_engine::profile::Profile::Srgb, started);
+        let more = st.needs_frame || st.canvas.as_ref().is_some_and(|c| c.lays_over_frames());
+        drop(st);
+        gpu.flush();
+        more
+    };
+    // the stroke: from (100, 400) to (924, 624), 240 samples 8 ms apart
+    let slope = 224.0 / 824.0;
+    let (mut checked, mut wrong) = (0, Vec::new());
+    for name in ["Hard Airbrush", "Monoline", "Hard Brush", "Studio Pen"] {
+        let Some((set, index)) = library_brush(&s, |b| b.name == name) else { panic!("{name} isn't in the library") };
+        assert!(s.select_brush(set, index));
+        let brush = s.shared.lock().brush(ToolKind::Paint).clone();
+        let sizes: Vec<f32> = [0.15, 0.3, 0.45, 0.6, 0.8, 1.0]
+            .into_iter()
+            .filter(|&size| (10.0..=200.0).contains(&brush.diameter(size)))
+            .collect();
+        assert!(!sizes.is_empty(), "{name}: no size drawn");
+        for size in sizes {
+            for (opacity, pressure) in [(1.0, 1.0), (0.5, 1.0), (1.0, 0.5)] {
+                let layer = s.add_layer();
+                assert!(s.select_brush(set, index));
+                s.set_color(0.0, 0.0, 0.0);
+                s.set_brush_size(size);
+                s.set_brush_opacity(opacity);
+                let at = |i: usize| {
+                    let along = i as f32 * 824.0 / 240.0;
+                    PenSample { pressure, ..sample(100.0 + along, 400.0 + along * slope, i as f64 * 8.0) }
+                };
+                s.stroke_begin(PointerKind::Stylus, vec![at(0)]);
+                for i in (1..240).step_by(2) {
+                    s.stroke_add(vec![at(i), at(i + 1)]);
+                    frame();
+                }
+                s.stroke_end(vec![at(241)]);
+                for _ in 0..600 {
+                    if !frame() {
+                        break;
+                    }
+                }
+                let rgba = s.shared.lock().layer_pixels(procraft_engine::document::LayerId(layer)).unwrap();
+                let alpha = |x: u32, y: u32| f32::from(rgba[((y * side + x) * 4 + 3) as usize]);
+                // columns away from the stroke's ends, each read 130 pixels either side of its line
+                let columns = 300..724u32;
+                let rows = |x: u32| {
+                    let y = 400.0 + (x as f32 - 100.0) * slope;
+                    (y as u32 - 130)..(y as u32 + 130)
+                };
+                let peak = columns.clone().flat_map(|x| rows(x).map(move |y| (x, y))).map(|(x, y)| alpha(x, y));
+                let peak = peak.fold(0.0f32, f32::max);
+                let (mut holes, mut core, mut counted, mut partly, mut widest) = (0, 0, 0, 0, 0);
+                for x in columns {
+                    let over: Vec<u32> = rows(x).filter(|&y| alpha(x, y) * 2.0 > peak).collect();
+                    let (Some(&first), Some(&last)) = (over.first(), over.last()) else { continue };
+                    counted += 1;
+                    let (mid, half) = ((first + last) as f32 / 2.0, (last - first + 1) as f32 / 2.0);
+                    for y in rows(x) {
+                        if (y as f32 - mid).abs() <= 0.4 * half {
+                            core += 1;
+                            holes += usize::from(alpha(x, y) < 0.9 * peak);
+                        }
+                    }
+                    // the top edge: the pixels from a tenth to nine tenths of the strongest
+                    let edge: Vec<u32> = rows(x)
+                        .take_while(|&y| y <= first)
+                        .filter(|&y| alpha(x, y) > 0.1 * peak && alpha(x, y) < 0.9 * peak)
+                        .collect();
+                    partly += usize::from(!edge.is_empty());
+                    widest = widest.max(edge.len());
+                }
+                let partly = partly as f32 / counted.max(1) as f32;
+                println!(
+                    "{name} at {size} ({:.0} px), opacity {opacity}, pressure {pressure}: strongest {peak}, {holes} of {core} inside under 0.9 of it, edge {widest} px at most, partly covered in {:.0}% of the columns",
+                    brush.diameter(size),
+                    partly * 100.0
+                );
+                let case = format!("{name} at {size}, opacity {opacity}, pressure {pressure}");
+                if counted <= 400 {
+                    wrong.push(format!("{case}: the stroke doesn't cross the middle ({counted} columns)"));
+                }
+                if holes > 0 {
+                    wrong.push(format!("{case}: {holes} holes inside the stroke"));
+                }
+                if opacity == 1.0 && pressure == 1.0 && peak < 250.0 {
+                    wrong.push(format!("{case}: not full ({peak})"));
+                }
+                if widest > 4 {
+                    wrong.push(format!("{case}: an edge {widest} px wide"));
+                }
+                if partly < 0.2 {
+                    wrong.push(format!("{case}: a stepped edge ({partly})"));
+                }
+                assert!(s.delete_layer(layer));
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 12, "only {checked} strokes checked");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// On a GPU taken to be slow, a fast stroke of a big dual brush stays under the pen: each frame
 /// lays what came since the last (see `PACED_MOST_MS`), so nothing waits for a later frame, and no
 /// frame lays more than the GPU gets through in 150 ms at that rate. The GPU here is taken to lay
@@ -23878,6 +24287,201 @@ fn vector_strokes_moved_as_strokes_are_laid_again_exactly_in_one_step() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The leftmost and rightmost columns with ink in row `y` of `rgba` (a canvas `side` wide).
+fn ink_ends(rgba: &[u8], side: u32, y: u32) -> Option<(u32, u32)> {
+    let inked: Vec<u32> = (0..side).filter(|x| alpha_in(rgba, side, *x, y) > 64).collect();
+    Some((*inked.first()?, *inked.last()?))
+}
+
+#[test]
+fn a_transform_on_a_vector_layer_shows_and_moves_only_the_strokes_its_selection_takes() {
+    // #451: a selection round an arm, the body's line running through it and on out of it
+    let Some((s, _plugins, dir)) = vector_session(160, "taken-move") else { return };
+    let vector = s.add_plugin_layer(VECTOR_KIND.to_owned());
+    s.set_brush_size(0.1);
+    stroke_across(&s, 40.0, 20.0, 60.0);
+    stroke_down(&s, 100.0, 20.0, 150.0);
+    s.select_shape(false, 5.0, 20.0, 115.0, 70.0, crate::SelectionJoin::Add);
+    let before = layer_rgba(&s, vector);
+    let selected = s.shared.lock().selection.clone().unwrap();
+    let (body_left, _) = ink_ends(&before, 160, 110).unwrap();
+    // the box goes round the arm alone: the body's line isn't taken (only part of it is selected)
+    let b = s.transform_begin().unwrap();
+    assert!(b.corners[2] < body_left as f32, "the box reaches {} past the body at {body_left}", b.corners[2]);
+    // moved down 50: as it shows meanwhile, the arm goes and the body's line stays whole
+    s.transform_grab(crate::TransformHandle::Move, 40.0, 40.0);
+    s.transform_drag(40.0, 90.0);
+    s.transform_release();
+    let shown = layer_rgba(&s, vector);
+    assert!(alpha_in(&shown, 160, 100, 45) > 64, "the body's line inside the selection stays as it showed");
+    assert!(alpha_in(&shown, 160, 40, 90) > 64 && alpha_in(&shown, 160, 40, 40) == 0, "the arm moved");
+    s.transform_end(true);
+    let laid = layer_rgba(&s, vector);
+    // what showed is what was laid: the body's line as it was, the arm 50 down
+    assert!((0..160).all(|y| alpha_in(&laid, 160, 100, y) == alpha_in(&before, 160, 100, y)), "the body's line");
+    let apart = shown.chunks(4).zip(laid.chunks(4)).filter(|(a, b)| a[3].abs_diff(b[3]) > 64).count();
+    let ink = laid.chunks(4).filter(|p| p[3] > 64).count();
+    assert!(apart * 20 < ink, "{apart} of {ink} inked pixels apart from the preview");
+    // the canvas's selection is the one selected again (the transform went by the arm's pixels)
+    let st = s.shared.lock();
+    assert_eq!(st.selection.as_ref(), Some(&selected));
+    assert_eq!(st.canvas.as_ref().and_then(|c| c.selection()), Some(selected.data.as_slice()));
+    drop(st);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn with_touching_strokes_taken_a_transform_shows_and_moves_each_whole() {
+    // #451 as the reporter met it: Selections take touching strokes on, a selection round an arm
+    // touches the body's line, which is taken whole and moves whole: as it shows while the
+    // transform is open (its box round all of it), not only where the selection lies over it
+    let Some((s, plugins, dir)) = vector_session(160, "taken-touching") else { return };
+    assert!(plugins.set_switch(format!("{VECTOR_ID}.touching"), true));
+    let vector = s.add_plugin_layer(VECTOR_KIND.to_owned());
+    s.set_brush_size(0.1);
+    stroke_across(&s, 40.0, 20.0, 60.0);
+    stroke_down(&s, 100.0, 20.0, 150.0);
+    s.select_shape(false, 5.0, 20.0, 115.0, 70.0, crate::SelectionJoin::Add);
+    assert_eq!(s.taken_plugin_items().len(), 2, "the arm, and the body's line it touches");
+    let before = layer_rgba(&s, vector);
+    let b = s.transform_begin().unwrap();
+    assert!(b.corners[5] > 145.0, "the box goes down the whole line: {:?}", b.corners);
+    // moved 20 right: the line moves whole, out of the selection too
+    s.transform_grab(crate::TransformHandle::Move, 40.0, 40.0);
+    s.transform_drag(60.0, 40.0);
+    s.transform_release();
+    let shown = layer_rgba(&s, vector);
+    assert!(alpha_in(&shown, 160, 120, 130) > 64 && alpha_in(&shown, 160, 100, 130) == 0, "moved where unselected too");
+    s.transform_end(true);
+    let laid = layer_rgba(&s, vector);
+    let apart = shown.chunks(4).zip(laid.chunks(4)).filter(|(a, b)| a[3].abs_diff(b[3]) > 64).count();
+    let ink = laid.chunks(4).filter(|p| p[3] > 64).count();
+    assert!(apart * 20 < ink, "{apart} of {ink} inked pixels apart from the preview");
+    let moved = shifted(&before, 160, 20);
+    let off = laid.chunks(4).zip(moved.chunks(4)).filter(|(a, b)| a[3].abs_diff(b[3]) > 64).count();
+    assert!(off * 20 < ink, "both laid again 20 across: {off} of {ink} inked pixels off");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_transform_on_a_vector_layer_cancelled_leaves_it_and_its_selection_as_they_were() {
+    let Some((s, _plugins, dir)) = vector_session(160, "taken-cancel") else { return };
+    let vector = s.add_plugin_layer(VECTOR_KIND.to_owned());
+    s.set_brush_size(0.1);
+    stroke_across(&s, 40.0, 20.0, 60.0);
+    stroke_down(&s, 100.0, 20.0, 150.0);
+    s.select_shape(false, 5.0, 20.0, 115.0, 70.0, crate::SelectionJoin::Add);
+    let selected = s.shared.lock().selection.clone().unwrap();
+    let before = layer_rgba(&s, vector);
+    assert!(s.transform_begin().is_some());
+    s.transform_grab(crate::TransformHandle::Move, 40.0, 40.0);
+    s.transform_drag(40.0, 100.0);
+    s.transform_release();
+    s.transform_end(false);
+    assert_eq!(layer_rgba(&s, vector), before);
+    let st = s.shared.lock();
+    assert_eq!(st.selection.as_ref(), Some(&selected));
+    assert_eq!(st.canvas.as_ref().and_then(|c| c.selection()), Some(selected.data.as_slice()));
+    drop(st);
+    // and painting keeps to the selection as it was, not to the arm's pixels
+    stroke_across(&s, 60.0, 10.0, 30.0);
+    let painted = layer_rgba(&s, vector);
+    assert!((18..23).any(|x| alpha_in(&painted, 160, x, 60) > 64), "painted inside the selection");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Where the ink in column `x` of `rgba` (a canvas `side` wide) is between rows `rows`, on
+/// average; none where there is none.
+fn ink_middle(rgba: &[u8], side: u32, x: u32, rows: std::ops::Range<u32>) -> Option<f32> {
+    let (sum, weight) = rows.fold((0.0, 0.0), |(sum, weight), y| {
+        let a = f32::from(alpha_in(rgba, side, x, y));
+        (sum + a * y as f32, weight + a)
+    });
+    (weight > 0.0).then(|| sum / weight)
+}
+
+#[test]
+fn vector_strokes_distorted_or_warped_go_where_the_transform_showed_them() {
+    // #451: a distortion or a warp kept only where the box's corners went (the fourth left out)
+    let Some((s, _plugins, dir)) = vector_session(160, "bend") else { return };
+    let vector = s.add_plugin_layer(VECTOR_KIND.to_owned());
+    s.set_brush_size(0.2);
+    stroke_across(&s, 40.0, 20.0, 140.0);
+    stroke_across(&s, 120.0, 20.0, 140.0);
+    let before = layer_rgba(&s, vector);
+    for (kind, name) in
+        [(crate::TransformKind::Distort, "distort transform"), (crate::TransformKind::Warp, "warp transform")]
+    {
+        let b = s.transform_begin().unwrap();
+        let b = s.transform_set_kind(kind).unwrap_or(b);
+        if kind == crate::TransformKind::Distort {
+            // the bottom right corner up and in
+            let (x, y) = (b.corners[4], b.corners[5]);
+            s.transform_grab(crate::TransformHandle::Corner { index: 2 }, x, y);
+            s.transform_drag(x - 20.0, y - 30.0);
+        } else {
+            // the surface under the lower stroke's middle pulled up
+            s.transform_grab(crate::TransformHandle::Move, 80.0, 120.0);
+            s.transform_drag(80.0, 95.0);
+        }
+        s.transform_release();
+        let shown = layer_rgba(&s, vector);
+        s.transform_end(true);
+        let laid = layer_rgba(&s, vector);
+        let mut worst: f32 = 0.0;
+        let mut bent: f32 = 0.0;
+        for x in 30..130 {
+            let (Some(a), Some(b), Some(was)) = (
+                ink_middle(&shown, 160, x, 70..160),
+                ink_middle(&laid, 160, x, 70..160),
+                ink_middle(&before, 160, x, 70..160),
+            ) else {
+                continue;
+            };
+            worst = worst.max((a - b).abs());
+            bent = bent.max((was - b).abs());
+        }
+        assert!(bent > 8.0, "{kind:?}: the lower stroke bent {bent} pixels");
+        assert!(worst < 1.5, "{kind:?}: laid up to {worst} pixels from where it showed");
+        assert!(
+            vector_items(&s, vector).iter().all(|i| i.transform.is_none()),
+            "its points carried, not its transform"
+        );
+        assert_eq!(s.undo().as_deref(), Some(name));
+        assert_eq!(layer_rgba(&s, vector), before);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_stroke_drawn_in_a_selection_keeps_to_it_carried_through_a_distortion() {
+    // the selection a stroke was drawn within goes with its points
+    let Some((s, _plugins, dir)) = vector_session(160, "bend-clip") else { return };
+    let vector = s.add_plugin_layer(VECTOR_KIND.to_owned());
+    s.set_brush_size(0.4);
+    s.select_shape(false, 0.0, 0.0, 80.0, 160.0, crate::SelectionJoin::Add);
+    stroke_across(&s, 80.0, 20.0, 140.0);
+    s.select_none();
+    let before = layer_rgba(&s, vector);
+    let (_, right) = ink_ends(&before, 160, 80).unwrap();
+    assert!(right <= 80, "drawn within the selection: it stops at {right}");
+    let b = s.transform_begin().unwrap();
+    let b = s.transform_set_kind(crate::TransformKind::Distort).unwrap_or(b);
+    // the right side's corners pulled further right: the cut edge goes with the stroke
+    let (x, y) = (b.corners[2], b.corners[3]);
+    s.transform_grab(crate::TransformHandle::Corner { index: 1 }, x, y);
+    s.transform_drag(x + 30.0, y);
+    s.transform_release();
+    let shown = layer_rgba(&s, vector);
+    s.transform_end(true);
+    let laid = layer_rgba(&s, vector);
+    let row = |p: &[u8]| ink_ends(p, 160, 80).map(|(_, r)| r);
+    let (shown_end, laid_end) = (row(&shown).unwrap(), row(&laid).unwrap());
+    assert!(laid_end > right + 4, "the cut edge moved with it: {right} to {laid_end}");
+    assert!(shown_end.abs_diff(laid_end) <= 2, "laid ending at {laid_end}, shown ending at {shown_end}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_strokes_a_selection_takes_show_their_box_and_arrows_nudge_them_with_the_selection() {
     let Some((s, _plugins, dir)) = vector_session(160, "nudge") else { return };
@@ -24211,6 +24815,63 @@ fn an_edit_lays_again_only_where_it_changes_a_vector_layer_and_matches_it_laid_w
     assert_eq!(lays(&s)[0], w1 + 1, "laid whole");
     let after = layer_rgba(&s, vector);
     assert_eq!(most_apart(&after, &whole_relay(&s).0), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The pieces of the GPU's memory its driver has mapped into the process, where it can be told:
+/// an Adreno's (`kgsl`) on Android; none elsewhere.
+fn gpu_mappings() -> Option<usize> {
+    if !cfg!(target_os = "android") {
+        return None;
+    }
+    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+    Some(maps.lines().filter(|line| line.contains("kgsl")).count())
+}
+
+/// A vector layer of many strokes laid again whole goes to the GPU a few strokes a piece (see
+/// `STROKES_AT_ONCE`). Laid as one piece, each relay of these 384 strokes left some 16,000
+/// mappings of the GPU's memory behind on an Adreno's Vulkan (with a command pool wgpu keeps), and
+/// the fourth crashed its driver past the 65,530 a process may have. Laid again six times, no piece
+/// lays more than the most, and (where it can be told) the mappings grow by less than 10,000 in
+/// all (some 4,000 to 5,000 there; sixteen strokes a piece came to 11,400). Printed: the most
+/// strokes in a piece, the mappings before and after, and the slowest relay.
+#[test]
+fn a_vector_layer_laid_again_goes_a_few_strokes_a_piece_and_leaves_the_driver_s_memory_bounded() {
+    let side = 1536;
+    let Some((s, _plugins, dir)) = vector_session(side, "pieces") else { return };
+    let vector = s.add_plugin_layer(VECTOR_KIND.to_owned());
+    s.set_brush_size(0.15);
+    // a grid of short strokes, 24 rows of 16
+    for row in 0..24 {
+        for col in 0..16 {
+            let (x, y) = (20.0 + col as f32 * 92.0, 30.0 + row as f32 * 62.0);
+            stroke_line(&s, (x, y), (x + 64.0, y + 28.0));
+        }
+    }
+    let most_in_a_piece =
+        |s: &CanvasSession| s.shared.lock().canvas.as_mut().map_or(0, |c| c.take_strokes_in_a_piece());
+    let before = gpu_mappings();
+    let _ = most_in_a_piece(&s);
+    let (mut most, mut slowest) = (0, std::time::Duration::ZERO);
+    for _ in 0..6 {
+        let t = std::time::Instant::now();
+        assert!(s.draw_plugin_layer_again(vector));
+        // (read back: the GPU through with it)
+        let _ = layer_rgba(&s, vector);
+        slowest = slowest.max(t.elapsed());
+        most = most.max(most_in_a_piece(&s));
+    }
+    let after = gpu_mappings();
+    println!(
+        "384 strokes laid again six times: at most {most} a piece (at most {}), the slowest relay {:.0} ms; the GPU's \
+         mappings {before:?} before, {after:?} after",
+        procraft_gpu::STROKES_AT_ONCE,
+        slowest.as_secs_f64() * 1000.0
+    );
+    assert!(most > 1 && most <= procraft_gpu::STROKES_AT_ONCE, "a piece laid {most} strokes");
+    if let (Some(before), Some(after)) = (before, after) {
+        assert!(after.saturating_sub(before) < 10_000, "the GPU's mappings went from {before} to {after}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -27414,13 +28075,19 @@ fn time_lapse_hold_back_to_back() {
 /// what its smoothing has settled. And whether the canvas shows such a stroke's tip (not one
 /// painting in place where the GPU runs no compute passes).
 fn tip_drawn(name: &str, tips: bool) -> Option<(f32, Vec<u8>, bool)> {
+    tip_drawn_with(name, tips, 0.3)
+}
+
+/// As [`tip_drawn`], with the app's motion filtering at `motion_filtering` (0: the brush's own
+/// smoothing alone).
+fn tip_drawn_with(name: &str, tips: bool, motion_filtering: f32) -> Option<(f32, Vec<u8>, bool)> {
     let side = 900u32;
     let (speed, rate, samples) = (2000.0f32, 240.0f64, 90usize);
     let s = session(side, side)?;
     let (set, index) = library_brush(&s, |b| b.name == name)?;
     assert!(s.select_brush(set, index));
     s.set_brush_size(0.15);
-    s.set_input_settings(0.0, 0.3, 0.0, 0.0, true, Vec::new());
+    s.set_input_settings(0.0, motion_filtering, 0.0, 0.0, true, Vec::new());
     let zoom = s.shared.lock().view.map_or(1.0, |v| v.zoom());
     let frame = |s: &CanvasSession| {
         let mut guard = s.shared.lock();
@@ -27497,6 +28164,39 @@ fn tips_reach_the_pen(names: &[&str]) {
 #[test]
 fn a_dual_brushs_stroke_shows_its_tip_and_comes_out_as_without_it() {
     tips_reach_the_pen(&["Hamilton", "Pierrot", "Wavecrest", "Griffin", "Garnet Rose"]);
+}
+
+/// Every Lettering brush's stroke, drawn with the brush's own smoothing alone (a pen at 2000 px/s,
+/// pressing 0.6), reaches the pen as it is drawn and comes out pixel for pixel as drawn without its
+/// tip (0 to 1 px behind). Their StreamLine (0.31 to 0.89) holds the input back: the dual brushes
+/// (seven of the ten) showed only what it had settled, 170 to 430 px behind the pen at that speed
+/// (a tenth to a fifth of a second), the stroke crawling after it (#459). (Cockatiel combines its
+/// two parts by Linear Burn: pressing 0.6 it shows next to nothing anywhere, so how far its ink
+/// reaches says nothing of how far behind it is.)
+#[test]
+fn every_lettering_brush_reaches_the_pen_and_comes_out_as_without_its_tip() {
+    let singles = ["Bedford", "Serendipity", "Bright Eyed"];
+    let duals = ["Bluebird", "Pierrot", "Griffin", "Cockatiel", "Cowslip", "Wavecrest", "Garnet Rose"];
+    for name in singles.iter().chain(&duals) {
+        let (Some((with, a, shows)), Some((without, b, _))) =
+            (tip_drawn_with(name, true, 0.0), tip_drawn_with(name, false, 0.0))
+        else {
+            return;
+        };
+        println!("{name}: {with:.0} px behind the pen with its tip, {without:.0} without");
+        let differ = a.iter().zip(&b).filter(|(x, y)| x != y).count();
+        assert_eq!(differ, 0, "{name}: {differ} bytes of the stroke differ with its tip shown as it was drawn");
+        if *name == "Cockatiel" {
+            continue;
+        }
+        let dual = duals.contains(name);
+        if dual {
+            assert!(without > 150.0, "{name}: {without} px behind without its tip");
+        }
+        if shows || !dual {
+            assert!(with < 40.0, "{name}: {with} px behind with its tip, {without} without");
+        }
+    }
 }
 
 /// A stroke painting its layer as it goes shows its tip laid in place, and taken off again before

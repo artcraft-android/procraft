@@ -480,8 +480,8 @@ struct BrushLibrary: View {
         .onPreferenceChange(BrushListFrame.self) { ui.brushListFrame = $0 }
         .overlay(alignment: .topLeading) { LibraryMenus(model: model, ui: ui, origin: origin, screen: screen) }
         .overlay(alignment: .topLeading) { DragGhost(model: model, ui: ui) }
-        .fileImporter(isPresented: $ui.importing, allowedContentTypes: [.item]) { result in
-            if case let .success(url) = result {
+        .filePicker(isPresented: $ui.importing, types: [.item]) { urls in
+            if let url = urls.first {
                 model.importBrushes(from: url)
             }
         }
@@ -1260,6 +1260,11 @@ private struct SwipeRow<Content: View>: View {
                             a.perform()
                         }
                     }
+                }
+                // only the part the brush has slid off shows, the rest under it hidden (they showed
+                // whole through its clear row, but the brush in use's)
+                .mask(alignment: .trailing) {
+                    Rectangle().frame(width: max(0, -offset))
                 }
             }
             content()

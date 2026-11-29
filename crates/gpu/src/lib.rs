@@ -8,6 +8,7 @@ mod canvas;
 mod choice;
 #[cfg(windows)]
 mod compiler;
+mod float_reads;
 // (naga's GLSL writer comes with the OpenGL backend, which Apple's systems go without)
 #[cfg(all(test, not(target_vendor = "apple")))]
 mod gles_shaders;
@@ -34,7 +35,7 @@ pub use canvas::{
     StrokeTool, SurroundGrid, Target, Thumbnail, TipKind, VEIL_GRID, VeilCell, VeilCells, grey_levels, most_resident,
     read_texture, start_reading, textures_bytes,
 };
-pub use canvas::{CanvasPaper, CarryFault, GREY_LOOK, PYRAMID_LEVELS, ViewLook, pyramid_levels};
+pub use canvas::{CanvasPaper, CarryFault, GREY_LOOK, PYRAMID_LEVELS, STROKES_AT_ONCE, ViewLook, pyramid_levels};
 pub use choice::{
     GpuMemory, best_gpu, choose_gpu, gpu_memory, gpus_to_choose, know_gpu_memory, passed_over, prefer_gpu,
     preferred_gpu,
@@ -77,21 +78,51 @@ pub fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
 /// Whether a wait on the GPU that failed has been told in the log: only the first is.
 static WAIT_FAILED_TOLD: AtomicBool = AtomicBool::new(false);
 
+std::thread_local! {
+    /// Whether this thread is in a call into wgpu whose panic is caught and taken for an error
+    /// (see [`caught`]).
+    // (already const: clippy 1.99 asks for it again when built for Android)
+    #[allow(clippy::missing_const_for_thread_local)]
+    static CATCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this thread is in a call into wgpu whose panic is caught and taken for an error: a poll
+/// of a device its driver lost (wgpu's poll panics there, having no error to give). A panic hook
+/// tells such a panic in the log as what it is, not as a crash.
+pub fn panic_caught_here() -> bool {
+    CATCHING.with(std::cell::Cell::get)
+}
+
+/// Runs `call`, a call into wgpu, its panic caught (and told by [`panic_caught_here`] while it
+/// runs).
+fn caught<T>(call: impl FnOnce() -> T) -> std::thread::Result<T> {
+    let was = CATCHING.with(|c| c.replace(true));
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(call));
+    CATCHING.with(|c| c.set(was));
+    done
+}
+
 /// Polls `device` as `how` says (waiting for what was sent to it, or not), failing soft: wgpu's own
 /// poll panics where the device is lost or out of memory (errors it can't return), which here is
 /// [`GpuError::Lost`], and any other failure [`GpuError::Failed`], the first of them logged. A wait
-/// that runs out of time fails too, as nothing wrong: not logged. A wait without end goes in slices
-/// (see [`WAIT_SLICE`]), and gives up after [`WAIT_MOST`]: a GPU that hasn't finished by then never
-/// will (a hung driver), and what waits on it (an export, a save) fails, saying so, rather than
-/// wait for good.
+/// that runs out of time fails too, as nothing wrong: not logged. Every wait goes in slices (see
+/// [`WAIT_SLICE`]); one without end gives up after [`WAIT_MOST`]: a GPU that hasn't finished by then
+/// never will (a hung driver), and what waits on it (an export, a save) fails, saying so, rather
+/// than wait for good.
 pub fn poll(device: &wgpu::Device, how: wgpu::PollType) -> Result<wgpu::PollStatus, GpuError> {
     let submission_index = match how {
         wgpu::PollType::Wait { submission_index, timeout: None } => submission_index,
+        wgpu::PollType::Wait { submission_index, timeout: Some(limit) } => {
+            return polled_within(limit, |slice| {
+                let slice = wgpu::PollType::Wait { submission_index: submission_index.clone(), timeout: Some(slice) };
+                caught(|| device.poll(slice))
+            });
+        }
         how => return polled(|| device.poll(how)),
     };
     waited_in_slices(WAIT_MOST, || {
         let slice = wgpu::PollType::Wait { submission_index: submission_index.clone(), timeout: Some(WAIT_SLICE) };
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| device.poll(slice)))
+        caught(|| device.poll(slice))
     })
 }
 
@@ -119,10 +150,32 @@ fn waited_in_slices(
     }
 }
 
-/// The longest a wait on the GPU holds it at once: on OpenGL a wait holds the one context the whole
-/// time, and wgpu panics in any other thread kept from it for a second (the window's frame, as an
-/// export waited for a big canvas to be read back). Between slices the context is let go.
-const WAIT_SLICE: std::time::Duration = std::time::Duration::from_millis(250);
+/// A wait on the GPU with a limit of its own (`limit`), in slices of no more than [`WAIT_SLICE`]
+/// (`slice` polls for the time it is given), as [`poll`] gives it: run out of time once `limit` has
+/// gone by. One poll for the whole of it held the device: a sample stroke's piece waited for up to
+/// five seconds on a weak GPU, and the window's frames, which take the device to themselves to be
+/// shown, waited behind it (on OpenGL another thread kept from the context a second panics).
+fn polled_within(
+    limit: std::time::Duration,
+    mut slice: impl FnMut(std::time::Duration) -> std::thread::Result<Result<wgpu::PollStatus, wgpu::PollError>>,
+) -> Result<wgpu::PollStatus, GpuError> {
+    let until = std::time::Instant::now() + limit;
+    loop {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        let polled_now = slice(left.min(WAIT_SLICE));
+        if left <= WAIT_SLICE || !matches!(polled_now, Ok(Err(wgpu::PollError::Timeout))) {
+            return told(polled_now);
+        }
+        // the device let go a moment, for a thread waiting on it to take it
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// The longest a wait on the GPU holds it at once. A wait holds the device: on OpenGL its one
+/// context, and wgpu panics in any other thread kept from it for a second (the window's frame, as
+/// an export waited for a big canvas to be read back); on Vulkan the window's frames, which take
+/// the device to themselves to be shown, wait for it. Between slices it is let go.
+const WAIT_SLICE: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// The longest a wait on the GPU goes on (see [`poll`]): far past any work a frame, an export or
 /// a save gives it (the slowest tablets read a 16k layer back in a second or two).
@@ -133,7 +186,7 @@ static WAIT_GAVE_UP_TOLD: AtomicBool = AtomicBool::new(false);
 
 /// [`poll`] with the poll given, as wgpu's might go.
 fn polled(poll: impl FnOnce() -> Result<wgpu::PollStatus, wgpu::PollError>) -> Result<wgpu::PollStatus, GpuError> {
-    told(std::panic::catch_unwind(std::panic::AssertUnwindSafe(poll)))
+    told(caught(poll))
 }
 
 /// What a poll came to, as [`poll`] gives it, the first failure logged.
@@ -383,6 +436,9 @@ pub struct Gpu {
     /// Whether a dual brush's parts laid by their rule are carried from lot to lot here: checked
     /// before the first stroke that would carry one (see `canvas/carry_check.rs`).
     carry: Arc<canvas::CarryCheck>,
+    /// Whether what is drawn into its float textures reads back as drawn, by format: checked before
+    /// the canvases' pipelines are made, on OpenGL (ES) (see `float_reads.rs`).
+    float_reads: Arc<float_reads::FloatReads>,
     /// Whether it refuses the canvases made on it, as a test asks (see [`Gpu::refuse_canvases`]).
     refuses: Arc<AtomicBool>,
 }
@@ -740,8 +796,8 @@ impl Gpu {
         let gpu = Gpu {
             instance,
             adapter,
+            queue: Queue::new(queue, device.clone()),
             device,
-            queue: Queue::new(queue),
             errors,
             lost,
             lost_at,
@@ -753,6 +809,7 @@ impl Gpu {
             placed: Arc::default(),
             stale: Arc::new(stale::Stale::new(stale, drawn)),
             carry: Arc::default(),
+            float_reads: Arc::default(),
             refuses: Arc::default(),
         };
         // what an old GPU can't do, and what the canvas does without it (in the shared log)
@@ -923,6 +980,16 @@ impl Gpu {
     pub fn keep_pipelines(&self) {
         if let Some(Some(kept)) = self.kept.get() {
             kept.save();
+        }
+    }
+
+    /// The device was lost: if its pipelines were made from what an earlier run kept, that is
+    /// refused for the rest of this build of the app (see `kept.rs`), and true. False where they
+    /// were compiled afresh, or nothing is kept.
+    pub fn refuse_kept_pipelines(&self) -> bool {
+        match self.kept.get() {
+            Some(Some(kept)) if kept.loaded() => kept.refuse(),
+            _ => false,
         }
     }
 
@@ -1337,12 +1404,28 @@ mod tests {
     }
 
     /// A poll panicking, as wgpu's does on a device lost or out of memory, is the device lost; one
-    /// that fails or runs out of time is an error; neither goes on as a panic.
+    /// that fails or runs out of time is an error; neither goes on as a panic. While the poll runs
+    /// (as a panic hook runs, before the unwinding) the thread says its panic is caught, so the
+    /// app's log tells it as no crash; after, and on other threads, it doesn't.
     #[test]
     fn a_poll_that_panics_or_fails_is_an_error() {
-        use super::{GpuError, polled};
+        use super::{GpuError, panic_caught_here, polled};
         assert!(matches!(polled(|| Ok(wgpu::PollStatus::QueueEmpty)), Ok(wgpu::PollStatus::QueueEmpty)));
-        assert!(matches!(polled(|| panic!("Error in Device::poll: Parent device is lost")), Err(GpuError::Lost)));
+        let said = std::cell::Cell::new(false);
+        let lost = polled(|| {
+            said.set(panic_caught_here());
+            panic!("Error in Device::poll: Parent device is lost")
+        });
+        assert!(matches!(lost, Err(GpuError::Lost)));
+        assert!(said.get(), "caught, said so as it panicked");
+        assert!(!panic_caught_here(), "said no more after");
+        let nested = super::caught(|| {
+            let _ = super::caught(|| ());
+            panic_caught_here()
+        });
+        assert!(matches!(nested, Ok(true)), "still caught after an inner call");
+        let other = super::caught(|| std::thread::spawn(panic_caught_here).join().unwrap_or(true));
+        assert!(matches!(other, Ok(false)), "another thread's calls aren't caught by this one's");
         assert!(matches!(polled(|| Err(wgpu::PollError::Timeout)), Err(GpuError::Failed(_))));
         assert!(matches!(polled(|| Err(wgpu::PollError::WrongSubmissionIndex(2, 1))), Err(GpuError::Failed(_))));
         // a device destroyed: waited on, it is lost, then refused at once
@@ -1498,6 +1581,109 @@ mod tests {
         // nothing left: the wait didn't end with a slice
         let left = gpu.device.poll(wgpu::PollType::Poll).unwrap();
         assert!(left.is_queue_empty(), "{left:?} after the wait");
+        assert_eq!(gpu.errors(), 0);
+    }
+
+    /// A wait with a limit of its own goes in slices too (none longer than [`WAIT_SLICE`]), and
+    /// runs out of time at its limit as one wait did: within a slice of it.
+    #[test]
+    fn a_wait_with_a_limit_goes_in_slices_and_ends_at_its_limit() {
+        use std::time::{Duration, Instant};
+        let limit = Duration::from_millis(180);
+        let mut slices = Vec::new();
+        let started = Instant::now();
+        let ran_out = super::polled_within(limit, |slice| {
+            slices.push(slice);
+            std::thread::sleep(slice);
+            Ok(Err(wgpu::PollError::Timeout))
+        });
+        let waited = started.elapsed();
+        assert!(matches!(ran_out, Err(GpuError::Failed(ref why)) if why.contains("too long")), "{ran_out:?}");
+        assert!(slices.len() >= 4 && slices.iter().all(|s| *s <= WAIT_SLICE), "{slices:?}");
+        assert!(waited >= limit && waited < limit + WAIT_SLICE + Duration::from_millis(100), "{waited:?}");
+        // one that ends on its second slice
+        let mut n = 0;
+        let ended = super::polled_within(limit, |_| {
+            n += 1;
+            if n < 2 { Ok(Err(wgpu::PollError::Timeout)) } else { Ok(Ok(wgpu::PollStatus::QueueEmpty)) }
+        });
+        assert!(matches!(ended, Ok(wgpu::PollStatus::QueueEmpty)) && n == 2, "{ended:?} after {n}");
+    }
+
+    /// #448: while one thread waits on long work with a limit of its own (as a brush's sample
+    /// stroke waits for each of its pieces, up to five seconds), another that takes the device to
+    /// itself (the window's frame as it is shown; here a buffer destroyed, which takes it the same
+    /// way) gets in between the wait's slices: within two slices, where waited for as one poll (as
+    /// it was) it waited for the work to be done. Printed: the work's time and the call's longest,
+    /// both ways. `LONG_WAIT_COPIES` (600) says how much work the GPU is given.
+    #[test]
+    fn a_limited_wait_on_the_gpu_lets_the_window_s_frames_in() {
+        use std::time::{Duration, Instant};
+        let Ok(gpu) = Gpu::headless() else { return };
+        let copies: usize = std::env::var("LONG_WAIT_COPIES").ok().and_then(|v| v.parse().ok()).unwrap_or(600);
+        let size = wgpu::Extent3d { width: 4096, height: 4096, depth_or_array_layers: 1 };
+        let texture = |label| {
+            gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            })
+        };
+        let (a, b) = (texture("a"), texture("b"));
+        // the work, waited for on a thread of its own (`one_poll`: as one poll, as before), and
+        // the longest a call taking the device meanwhile took, and the work's time
+        let run = |one_poll: bool| {
+            let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            for _ in 0..copies {
+                encoder.copy_texture_to_texture(a.as_image_copy(), b.as_image_copy(), size);
+                encoder.copy_texture_to_texture(b.as_image_copy(), a.as_image_copy(), size);
+            }
+            let index = gpu.queue.submit([encoder.finish()]);
+            let sent = Instant::now();
+            let waiting = {
+                let device = gpu.device.clone();
+                std::thread::spawn(move || {
+                    let wait =
+                        wgpu::PollType::Wait { submission_index: Some(index), timeout: Some(Duration::from_secs(5)) };
+                    if one_poll { device.poll(wait).is_ok() } else { poll(&device, wait).is_ok() }
+                })
+            };
+            std::thread::sleep(Duration::from_millis(5));
+            let mut taking = Duration::ZERO;
+            while !waiting.is_finished() {
+                let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("meanwhile"),
+                    size: 256,
+                    usage: wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let started = Instant::now();
+                buffer.destroy();
+                taking = taking.max(started.elapsed());
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let worked = sent.elapsed();
+            assert!(waiting.join().unwrap(), "the wait ended with the work done");
+            (taking, worked)
+        };
+        let (before, before_worked) = run(true);
+        let (taking, worked) = run(false);
+        println!(
+            "{}: waited for as one poll, a call taking the device waited {} ms at most (the work took {} ms); in \
+             slices, {} ms (the work {} ms)",
+            gpu.adapter.get_info().name,
+            before.as_millis(),
+            before_worked.as_millis(),
+            taking.as_millis(),
+            worked.as_millis()
+        );
+        let most = WAIT_SLICE * 2 + Duration::from_millis(20);
+        assert!(taking <= most, "a call taking the device waited {taking:?} (the work took {worked:?})");
         assert_eq!(gpu.errors(), 0);
     }
 
