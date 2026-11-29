@@ -4900,6 +4900,8 @@ fn wet_paint_region_grows_on_a_large_canvas_and_can_return_to_windows() {
         let mut doc = Document::new(4704, 1264);
         let layer = doc.current();
         let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+        // A larger budget can keep all three phases resident.
+        canvas.set_resident_budget(1 << 30);
         canvas.set_wet_textures(resident);
         canvas.set_smudge_tiles(Some(256));
         canvas.fill_layer(layer, [126, 91, 56]);
