@@ -231,7 +231,7 @@ fn recorded_wet_pixels() {
         }
         if detail {
             let all = read(full);
-            let covered = all.as_chunks::<4>().0.iter().zip(background).filter(|(p, bg)| ink(p, bg)).count();
+            let covered = all.as_chunks::<4>().0.iter().zip(background).filter(|&(p, bg)| ink(p, bg)).count();
             let mut st = s.shared.lock();
             let tip = st.stroke.as_mut().and_then(|b| b.filtered_tip_position());
             let at = procraft_engine::geom::Vec2::new(pen.x, pen.y);
@@ -257,7 +257,7 @@ fn recorded_wet_pixels() {
             break;
         }
         let pixels = read(full);
-        let covered = pixels.as_chunks::<4>().0.iter().zip(background).filter(|(p, bg)| ink(p, bg)).count();
+        let covered = pixels.as_chunks::<4>().0.iter().zip(background).filter(|&(p, bg)| ink(p, bg)).count();
         lifting.push((covered, pixels == before));
     }
     assert!(!s.shared.lock().canvas.as_ref().unwrap().lays_over_frames());
