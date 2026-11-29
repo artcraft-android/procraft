@@ -449,15 +449,12 @@ impl Overlays {
             return None;
         }
         let ppp = ctx.pixels_per_point();
-        let mut avoid: Vec<LayoutRect> = backdrops
-            .chunks_exact(6)
-            .filter_map(|r| match r {
-                [left, top, right, bottom, _, shown] if *shown > 0.0 => {
-                    Some(layout_rect(Rect::from_min_max(pos2(*left, *top) / ppp, pos2(*right, *bottom) / ppp)))
-                }
-                _ => None,
-            })
-            .collect();
+        let mut avoid = Vec::new();
+        for &[left, top, right, bottom, _, shown] in backdrops.as_chunks::<6>().0 {
+            if shown > 0.0 {
+                avoid.push(layout_rect(Rect::from_min_max(pos2(left, top) / ppp, pos2(right, bottom) / ppp)));
+            }
+        }
         let areas = ctx.memory(|m| {
             m.areas()
                 .visible_layer_ids()
