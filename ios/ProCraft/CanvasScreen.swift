@@ -10,6 +10,7 @@ struct CanvasScreen: View {
     let model: CanvasModel
 
     @State private var photo: PhotosPickerItem?
+    @State private var shapeObstacles: [CGRect] = []
 
     private func asked(_ ask: InsertAsk) -> Binding<Bool> {
         Binding(get: { model.insertAsk == ask }, set: { if !$0 { model.insertAsk = nil } })
@@ -61,6 +62,7 @@ struct CanvasScreen: View {
                 if model.barMoved(.topLeft) == nil, model.barMoved(.topRight) == nil,
                    model.barCollapsed(.topLeft) == nil, model.barCollapsed(.topRight) == nil {
                     TopBar(model: model)
+                        .quickShapeObstacle(!hidden)
                         .offset(y: hidden ? -Pc.barHeight : 0)
                         .opacity(hidden ? 0 : 1)
                 } else {
@@ -72,6 +74,7 @@ struct CanvasScreen: View {
                                 model: model, left: bar == .topLeft, upright: at.vertical, screenWidth: screen.size.width,
                                 edges: model.barTouching(bar)
                             )
+                                .quickShapeObstacle(!hidden)
                                 .offset(x: CGFloat(at.x), y: CGFloat(at.y))
                                 // collapsed: slid into its side
                                 .offset(into)
@@ -91,6 +94,7 @@ struct CanvasScreen: View {
                     // (standing against a side: mirrored to that side)
                     let standsRight = moved.vertical ? (model.barTouching(.sideBar)?.right ?? right) : right
                     SideBar(model: model, right: standsRight, windowHeight: screen.size.height, edges: edges)
+                        .quickShapeObstacle(!hidden && model.sideBarShown)
                         .rotationEffect(.degrees(moved.vertical ? 0 : -90), anchor: .topLeading)
                         .offset(x: CGFloat(moved.x), y: CGFloat(moved.y) + (moved.vertical ? 0 : Pc.sideBarShown))
                         // collapsed: slid into its side
@@ -101,6 +105,7 @@ struct CanvasScreen: View {
                 } else {
                     let into = collapseOffset(model.barCollapsePlace(.sideBar), model.barCollapsed(.sideBar) != nil)
                     SideBar(model: model, right: right, windowHeight: screen.size.height, stretch: sideStretch)
+                        .quickShapeObstacle(!hidden && model.sideBarShown)
                         .offset(into)
                         .animation(collapseSlide, value: into)
                         .frame(maxWidth: .infinity, alignment: right ? .trailing : .leading)
@@ -155,10 +160,7 @@ struct CanvasScreen: View {
                         initial: true
                     ) { _, room in model.layoutRoom(room) }
                 QuickShapeHandles(model: model)
-                if !hidden {
-                    QuickShapeBar(model: model)
-                        .offset(y: Pc.barShown)
-                }
+                QuickShapeControls(model: model, screen: screen.size, obstacles: shapeObstacles)
                 if model.recoloring {
                     RecolorReticle(model: model)
                 }
@@ -435,6 +437,8 @@ struct CanvasScreen: View {
                     onAction: { model.rasterizeCurrent() }
                 )
             }
+            .coordinateSpace(name: QuickShapeObstacles.space)
+            .onPreferenceChange(QuickShapeObstacles.self) { shapeObstacles = $0 }
             // while a plugin lays the panels out, a panel may lie over a window, or a window over
             // another or a bar: they hide what is under them whole (only the canvas blurs behind
             // the frost)
@@ -664,6 +668,7 @@ private struct PanelHost: View {
             case .left: .right
             }
             let arrowed = panel.environment(\.hang, Hang(side: side, arrow: CGFloat(hang.arrow) / k))
+                .quickShapeObstacle(!model.panelFading)
             if hang.side == .above {
                 arrowed
                     .scaleEffect(k, anchor: .bottomLeading)
@@ -676,6 +681,7 @@ private struct PanelHost: View {
             }
         } else {
             panel
+                .quickShapeObstacle(!model.panelFading)
                 .scaleEffect(k, anchor: .topLeading)
                 .offset(x: place.left, y: Pc.barShown)
         }

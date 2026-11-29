@@ -5,7 +5,10 @@
 use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, TextureHandle, TextureOptions, Ui, pos2, vec2};
-use procraft_core::{CanvasSession, LOUPE_LIFT, Pick, QuickShapeAnchor, QuickShapeInfo, QuickShapeKind};
+use procraft_core::{
+    CanvasSession, LOUPE_LIFT, LayoutRect, Pick, QuickShapeAnchor, QuickShapeControlAnchor, QuickShapeCorner,
+    QuickShapeInfo, QuickShapeKind, quickshape_control_placement,
+};
 
 use crate::icons;
 use crate::look::{Look, Themed, Weight, argb, pc, text};
@@ -24,6 +27,8 @@ const LOUPE_EDGE: u32 = 0xFF808080;
 const MODE_BAR: Themed = Themed(0xD63B3B3B, 0xD6EEEEEE);
 const MODE_TEXT: u32 = 0xFFC5C5C5;
 const MODES_FILL: Themed = Themed(0xFF7B7B7B, 0xFFFFFFFF);
+const MODES_TEXT: Themed = Themed(0xFFFFFFFF, 0xFF4E4E4E);
+const SHAPE_CHOICE_TIME: f64 = 0.25;
 /// The hover fill's stamp is made at most this many pixels across (larger, it is drawn bigger).
 const CURSOR_FILL_MOST: usize = 256;
 /// A hover fill whose stamp is nowhere stronger than this (of 255) is too faint to see.
@@ -36,6 +41,42 @@ struct Notice {
     text: String,
     since: Instant,
     warning: bool,
+}
+
+#[derive(Default)]
+struct ShapePicker {
+    last: Option<(ShapePickerKey, Pos2, f32)>,
+    moving: Option<ShapePickerMove>,
+}
+
+type ShapePickerKey = (QuickShapeKind, QuickShapeControlAnchor);
+
+struct ShapePickerMove {
+    since: f64,
+    offset: egui::Vec2,
+    from_choice: f32,
+}
+
+impl ShapePicker {
+    fn at(&mut self, time: f64, key: ShapePickerKey, target: Pos2, choice: f32) -> (Pos2, f32) {
+        if let Some((was, from, from_choice)) = self.last
+            && was != key
+        {
+            self.moving = Some(ShapePickerMove { since: time, offset: from - target, from_choice });
+        }
+        let (at, shown) = match self.moving.as_ref() {
+            Some(moving) if time < moving.since + SHAPE_CHOICE_TIME => {
+                let t = ease(((time - moving.since) / SHAPE_CHOICE_TIME) as f32);
+                (target + moving.offset * (1.0 - t), egui::lerp(moving.from_choice..=choice, t))
+            }
+            _ => {
+                self.moving = None;
+                (target, choice)
+            }
+        };
+        self.last = Some((key, at, shown));
+        (at, shown)
+    }
 }
 
 /// The eyedropper: where it is (window pixels), what it shows there, and the colour under it.
@@ -55,6 +96,10 @@ pub struct Overlays {
     /// (asked again when it changes).
     hide_done: bool,
     notices_for: Option<u64>,
+    shape_helper_for: Option<(u64, bool)>,
+    pub shape_corner: Option<QuickShapeCorner>,
+    shape_right_aligned: bool,
+    shape_picker: ShapePicker,
     /// Where the notice band shows this frame, to frost the canvas under it (as measured).
     pub frost: Option<Rect>,
     pub picking: Option<Picking>,
@@ -89,6 +134,10 @@ impl Default for Overlays {
             notice: None,
             hide_done: false,
             notices_for: None,
+            shape_helper_for: None,
+            shape_corner: None,
+            shape_right_aligned: true,
+            shape_picker: ShapePicker::default(),
             frost: None,
             picking: None,
             spent: None,
@@ -128,11 +177,20 @@ impl Overlays {
     }
 
     /// Which notices show, as `plugins` say now (asked again only when they change).
-    pub fn follow_plugins(&mut self, plugins: &procraft_core::Plugins) {
+    pub fn follow_plugins(&mut self, plugins: &procraft_core::Plugins, right_drawing: bool) {
         let now = plugins.generation();
         if self.notices_for != Some(now) {
             self.notices_for = Some(now);
             self.hide_done = !plugins.shows_notice(procraft_core::NoticeKind::Done);
+        }
+        let key = (now, right_drawing);
+        if self.shape_helper_for != Some(key) {
+            self.shape_helper_for = Some(key);
+            self.shape_corner = plugins.quickshape_edit_corner(right_drawing);
+            self.shape_right_aligned = right_drawing;
+            if self.shape_corner.is_none() {
+                self.shape_picker = ShapePicker::default();
+            }
         }
     }
 
@@ -359,7 +417,9 @@ impl Overlays {
                     shape_handles(ui, &points, info);
                 }
             });
-        if let (Some(info), true, true) = (self.shape.clone(), bar_shown, self.picking.is_none()) {
+        if self.shape_corner.is_none()
+            && let (Some(info), true, true) = (self.shape.clone(), bar_shown, self.picking.is_none())
+        {
             chosen = self.shape_bar(&ctx, look, info, under_bar, window);
         }
         if self.notice.is_some() || self.picking.is_some() {
@@ -370,6 +430,108 @@ impl Overlays {
             ctx.move_to_top(shown.response.layer_id);
         }
         chosen
+    }
+
+    pub fn show_shape_helper(
+        &mut self,
+        ctx: &egui::Context,
+        look: &mut Look,
+        backdrops: &[f32],
+        bar_shown: bool,
+    ) -> Option<QuickShapeKind> {
+        let corner = self.shape_corner?;
+        let Some(info) = self.shape.clone() else {
+            self.shape_picker = ShapePicker::default();
+            return None;
+        };
+        if self.picking.is_some() || (self.shape_editing && info.choices.len() < 2) {
+            self.shape_picker = ShapePicker::default();
+            return None;
+        }
+        let ppp = ctx.pixels_per_point();
+        let mut avoid: Vec<LayoutRect> = backdrops
+            .chunks_exact(6)
+            .filter_map(|r| match r {
+                [left, top, right, bottom, _, shown] if *shown > 0.0 => {
+                    Some(layout_rect(Rect::from_min_max(pos2(*left, *top) / ppp, pos2(*right, *bottom) / ppp)))
+                }
+                _ => None,
+            })
+            .collect();
+        let areas = ctx.memory(|m| {
+            m.areas()
+                .visible_layer_ids()
+                .into_iter()
+                .filter(|layer| matches!(layer.order, egui::Order::Middle | egui::Order::Foreground))
+                .filter(|layer| {
+                    !["canvas overlays", "shape bar", "shape kinds", "shape edit", "shape choices"]
+                        .into_iter()
+                        .any(|name| layer.id == egui::Id::unique(name))
+                })
+                .filter_map(|layer| m.area_rect(layer.id).map(|r| (layer, r)))
+                .collect::<Vec<_>>()
+        });
+        avoid.extend(
+            areas.into_iter().map(|(layer, rect)| {
+                layout_rect(ctx.layer_transform_to_global(layer).map_or(rect, |t| t.mul_rect(rect)))
+            }),
+        );
+
+        let choosing = self.shape_editing;
+        let each = if choosing {
+            ctx.fonts_mut(|fonts| {
+                info.choices
+                    .iter()
+                    .map(|&kind| {
+                        fonts.layout_no_wrap(label(kind).into(), Weight::Regular.font(14.0), Color32::WHITE).size().x
+                    })
+                    .fold(0.0, f32::max)
+                    + 46.0
+            })
+        } else {
+            0.0
+        };
+        let width = if choosing { (each + 2.0) * info.choices.len() as f32 + 2.0 } else { 36.0 };
+        let window = ctx.content_rect();
+        let align = choosing.then_some(self.shape_right_aligned);
+        let Some(place) =
+            quickshape_control_placement(info.bounds, ppp, layout_rect(window), avoid, corner, align, width, 36.0)
+        else {
+            self.shape_picker = ShapePicker::default();
+            return if bar_shown {
+                self.shape_bar(ctx, look, info, window.top() + crate::panel::bar_shown(ctx), window)
+            } else {
+                None
+            };
+        };
+        let r = place.rect;
+        let rect = Rect::from_min_size(pos2(r.x, r.y), vec2(r.width, r.height));
+        if choosing {
+            let choice = choice_index(&info);
+            let key = (info.kind, place.anchor);
+            let (at, thumb) = self.shape_picker.at(ctx.input(|i| i.time), key, rect.min, choice.unwrap_or(0.0));
+            if self.shape_picker.moving.is_some() {
+                ctx.request_repaint();
+            }
+            let row = rect.translate(at - rect.min);
+            return Self::shape_choices(ctx, look, &info, "shape choices", row, each, choice.map(|_| thumb));
+        }
+        self.shape_picker = ShapePicker::default();
+        strip_area("shape edit", rect, ctx, |ui| {
+            let response = ui.allocate_rect(rect, Sense::click()).on_hover_text("Edit shape");
+            let (fill, ink) = if response.hovered() {
+                (argb(pc::ACCENT), Color32::WHITE)
+            } else {
+                (argb(MODE_BAR), argb(Themed(MODE_TEXT, 0xFF4E4E4E)))
+            };
+            ui.painter().rect_filled(rect, 18, fill);
+            look.icon(ui, &icons::MODE_PENCIL, rect.center() + vec2(5.0, 0.0), 36.0, ink);
+            if response.clicked() {
+                self.shape_editing = true;
+                ctx.request_repaint();
+            }
+        });
+        None
     }
 
     /// The notice band: it slides down from under the bar, stays a moment, and slides back.
@@ -454,25 +616,42 @@ impl Overlays {
         let each = if info.choices.len() > 2 { 154.0 } else { 116.0 };
         let row_w = each * info.choices.len() as f32 + 2.0 * (info.choices.len() as f32 + 1.0);
         let row = Rect::from_center_size(pos2(bar.center().x, bar.bottom() + 20.0 + 16.0), vec2(row_w, 32.0));
+        Self::shape_choices(ctx, look, &info, "shape kinds", row, each, choice_index(&info))
+    }
+
+    fn shape_choices(
+        ctx: &egui::Context,
+        look: &mut Look,
+        info: &QuickShapeInfo,
+        area: &'static str,
+        row: Rect,
+        each: f32,
+        thumb: Option<f32>,
+    ) -> Option<QuickShapeKind> {
         let mut chosen = None;
-        strip_area("shape kinds", row, ctx, |ui| {
+        strip_area(area, row, ctx, |ui| {
             ui.allocate_rect(row, Sense::hover());
-            ui.painter().rect_filled(row, 16, argb(MODES_FILL));
+            ui.painter().rect_filled(row, row.height() / 2.0, argb(MODES_FILL));
+            let cell_at = |i: f32| {
+                Rect::from_min_size(
+                    pos2(row.left() + 2.0 + (each + 2.0) * i, row.top() + 2.0),
+                    vec2(each, row.height() - 4.0),
+                )
+            };
+            if let Some(thumb) = thumb {
+                let cell = cell_at(thumb);
+                ui.painter().rect_filled(cell, cell.height() / 2.0, argb(pc::ACCENT));
+            }
             for (i, kind) in info.choices.iter().enumerate() {
-                let cell = Rect::from_min_size(
-                    pos2(row.left() + 2.0 + (each + 2.0) * i as f32, row.top() + 2.0),
-                    vec2(each, 28.0),
-                );
-                if *kind == info.kind {
-                    ui.painter().rect_filled(cell, 14, argb(pc::ACCENT));
-                }
-                let words = ui
-                    .painter()
-                    .layout_no_wrap(label(*kind).into(), Weight::Regular.font(14.0), Color32::WHITE)
-                    .size()
-                    .x;
+                let cell = cell_at(i as f32);
+                let ink = if cell_at(thumb.unwrap_or(-2.0)).contains(cell.center()) {
+                    Color32::WHITE
+                } else {
+                    argb(MODES_TEXT)
+                };
+                let words = ui.painter().layout_no_wrap(label(*kind).into(), Weight::Regular.font(14.0), ink).size().x;
                 let start = cell.center().x - (28.0 + 6.0 + words) / 2.0;
-                look.icon(ui, icon(*kind), pos2(start + 14.0, cell.center().y), 28.0, Color32::WHITE);
+                look.icon(ui, icon(*kind), pos2(start + 14.0, cell.center().y), 28.0, ink);
                 text(
                     ui.painter(),
                     pos2(start + 34.0, cell.center().y),
@@ -480,7 +659,7 @@ impl Overlays {
                     label(*kind),
                     14.0,
                     Weight::Regular,
-                    Color32::WHITE,
+                    ink,
                 );
                 if ui.interact(cell, ui.scope_id().with(("shape kind", i)), Sense::click()).clicked() {
                     chosen = Some(*kind);
@@ -489,6 +668,14 @@ impl Overlays {
         });
         chosen
     }
+}
+
+fn choice_index(info: &QuickShapeInfo) -> Option<f32> {
+    info.choices.iter().position(|kind| *kind == info.kind).map(|i| i as f32)
+}
+
+fn layout_rect(rect: Rect) -> LayoutRect {
+    LayoutRect { x: rect.left(), y: rect.top(), width: rect.width(), height: rect.height() }
 }
 
 /// An area over the canvas exactly `rect` big, for the bars that hang under the top bar.
@@ -719,6 +906,7 @@ mod tests {
                     choices: vec![QuickShapeKind::Ellipse, QuickShapeKind::Circle],
                     handles: Vec::new(),
                     anchors: Vec::new(),
+                    bounds: LayoutRect { x: 400.0, y: 260.0, width: 200.0, height: 150.0 },
                 }),
                 ..Overlays::default()
             };
@@ -740,6 +928,9 @@ mod tests {
             let mut chosen = None;
             let mut output = ctx.clone().run_ui(raw, |ui| {
                 chosen = overlays.show(ui, look, Color32::WHITE, true);
+                if overlays.shape_corner.is_some() {
+                    chosen = overlays.show_shape_helper(ctx, look, &[], true);
+                }
             });
             output.textures_delta.clear();
             chosen
@@ -807,5 +998,83 @@ mod tests {
         // the canvas around them stays the canvas's
         assert!(!s.interface_at(pos2(600.0, 400.0)));
         assert!(!s.interface_at(pos2(100.0, pc::BAR_HEIGHT + 32.0 + 36.0)));
+    }
+
+    #[test]
+    fn quickshape_helper_follows_the_outline_and_opens_the_shape_choices() {
+        let mut s = Shown::new();
+        s.overlays.shape_corner = Some(QuickShapeCorner::TopLeft);
+        for _ in 0..2 {
+            s.frame(Vec::new());
+        }
+        let button = pos2(400.0, 234.0);
+        assert!(s.interface_at(button));
+        assert!(!s.interface_at(pos2(600.0, pc::BAR_HEIGHT + 16.0)));
+        s.tap(button);
+        assert!(s.overlays.shape_editing);
+        let row = s.ctx.memory(|m| m.area_rect(egui::Id::unique("shape choices"))).unwrap();
+        assert_eq!(s.tap(pos2(row.right() - 16.0, row.center().y)), Some(QuickShapeKind::Circle));
+
+        s.overlays.shape.as_mut().unwrap().bounds.x += 300.0;
+        for _ in 0..2 {
+            s.frame(Vec::new());
+        }
+        assert!(!s.interface_at(button));
+        assert!(s.interface_at(button + vec2(284.0, 0.0)));
+    }
+
+    #[test]
+    fn quickshape_helper_disappears_after_opening_editing_for_a_single_kind() {
+        let mut s = Shown::new();
+        s.overlays.shape_corner = Some(QuickShapeCorner::TopLeft);
+        s.overlays.shape.as_mut().unwrap().choices.truncate(1);
+        for _ in 0..2 {
+            s.frame(Vec::new());
+        }
+        let button = pos2(400.0, 234.0);
+        assert!(s.interface_at(button));
+        s.tap(button);
+        assert!(s.overlays.shape_editing);
+        assert!(!s.interface_at(button));
+    }
+
+    #[test]
+    fn quickshape_helper_animates_the_position_and_highlight_for_a_kind_change() {
+        use procraft_core::QuickShapeAlignment::Right;
+
+        let mut picker = ShapePicker::default();
+        let anchor = QuickShapeControlAnchor { corner: QuickShapeCorner::TopLeft, alignment: Right, beside: false };
+        let ellipse = (QuickShapeKind::Ellipse, anchor);
+        let circle = (QuickShapeKind::Circle, anchor);
+        let start = pos2(240.0, 280.0);
+        let end = pos2(440.0, 340.0);
+        assert_eq!(picker.at(0.0, ellipse, start, 0.0), (start, 0.0));
+        assert_eq!(picker.at(1.0, circle, end, 1.0), (start, 0.0));
+        assert_eq!(picker.at(1.125, circle, end, 1.0), (pos2(340.0, 310.0), 0.5));
+        assert_eq!(picker.at(1.25, circle, end, 1.0), (end, 1.0));
+        let dragged = pos2(460.0, 360.0);
+        assert_eq!(picker.at(1.26, circle, dragged, 1.0), (dragged, 1.0));
+    }
+
+    #[test]
+    fn quickshape_helper_animates_alignment_changes_even_when_the_kind_stays_the_same() {
+        use procraft_core::QuickShapeAlignment::*;
+
+        let mut picker = ShapePicker::default();
+        let key = |alignment| {
+            (
+                QuickShapeKind::Line,
+                QuickShapeControlAnchor { corner: QuickShapeCorner::TopLeft, alignment, beside: false },
+            )
+        };
+        let start = pos2(65.0, 120.0);
+        let middle = pos2(100.0, 120.0);
+        let end = pos2(140.0, 120.0);
+        picker.at(0.0, key(Right), start, 1.0);
+        assert_eq!(picker.at(1.0, key(Center), middle, 1.0), (start, 1.0));
+        let halfway = pos2(82.5, 120.0);
+        assert_eq!(picker.at(1.125, key(Center), middle, 1.0), (halfway, 1.0));
+        assert_eq!(picker.at(1.125, key(Left), end, 1.0), (halfway, 1.0));
+        assert_eq!(picker.at(1.375, key(Left), end, 1.0), (end, 1.0));
     }
 }

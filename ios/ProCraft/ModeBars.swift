@@ -74,26 +74,143 @@ struct QuickShapeBar: View {
                 .onTapGesture { model.quickShapeEditing = true }
                 if choosing {
                     let each: CGFloat = info.choices.count > 2 ? 154 : 116
-                    HStack(spacing: 2) {
-                        ForEach(info.choices, id: \.self) { kind in
-                            let chosen = kind == info.kind
-                            HStack(spacing: 6) {
-                                PcIconView(kind.icon, size: 28, color: .white)
-                                Text(verbatim: kind.label)
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(Color.white)
-                                    .lineLimit(1)
-                            }
-                            .frame(width: each, height: 28)
-                            .background(Capsule().fill(chosen ? Pc.accent : Color.clear))
-                            .contentShape(Rectangle())
-                            .onTapGesture { model.chooseQuickShape(kind) }
-                        }
-                    }
-                    .padding(2)
-                    .background(Capsule().fill(modesFill))
-                    .padding(.top, 20)
+                    QuickShapeChoices(model: model, info: info, each: each, height: 32)
+                        .padding(.top, 20)
                 }
+            }
+        }
+    }
+}
+
+private struct QuickShapeChoices: View {
+    let model: CanvasModel
+    let info: QuickShapeInfo
+    let each: CGFloat
+    let height: CGFloat
+    var animate = false
+
+    var body: some View {
+        let selected = info.choices.firstIndex(of: info.kind)
+        HStack(spacing: 2) {
+            ForEach(info.choices, id: \.self) { kind in
+                let chosen = kind == info.kind
+                let ink: Color = chosen || !Look.shared.light ? .white : modeText
+                Button {
+                    model.chooseQuickShape(kind)
+                } label: {
+                    HStack(spacing: 6) {
+                        if each >= 116 {
+                            PcIconView(kind.icon, size: 28, color: ink)
+                        }
+                        Text(verbatim: kind.label)
+                            .font(.system(size: 14))
+                            .foregroundStyle(ink)
+                            .lineLimit(1)
+                    }
+                    .frame(width: each, height: height - 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(alignment: .leading) {
+            if let selected {
+                Capsule().fill(Pc.accent)
+                    .frame(width: each, height: height - 4)
+                    .offset(x: 2 + (each + 2) * CGFloat(selected))
+                    .animation(animate ? .easeInOut(duration: 0.25) : nil, value: selected)
+                    .allowsHitTesting(false)
+            }
+        }
+        .background(Capsule().fill(modesFill))
+    }
+}
+
+private struct ShapePickerKey: Equatable {
+    let kind: QuickShapeKind
+    let anchor: QuickShapeControlAnchor
+}
+
+struct QuickShapeControls: View {
+    let model: CanvasModel
+    let screen: CGSize
+    let obstacles: [CGRect]
+
+    var body: some View {
+        if let info = model.quickShape {
+            let plugins = PluginsModel.shared
+            let _ = plugins.changes
+            let rightDrawing = !AppSettings.shared.rightHanded
+            if let corner = plugins.store.quickshapeEditCorner(rightHanded: rightDrawing) {
+                if model.picking == nil, !model.quickShapeEditing || info.choices.count > 1 {
+                    helper(info, corner, rightDrawing: rightDrawing)
+                }
+            } else if !model.barsHidden {
+                QuickShapeBar(model: model).offset(y: Pc.barShown)
+            }
+        }
+    }
+
+    @ViewBuilder private func helper(_ info: QuickShapeInfo, _ corner: QuickShapeCorner, rightDrawing: Bool) -> some View {
+        let side: CGFloat = 44
+        let count = CGFloat(max(info.choices.count, 1))
+        let each = max(48, min(120, (screen.width - 18) / count - 2))
+        let width = model.quickShapeEditing ? (each + 2) * count + 2 : side
+        let _ = model.layoutChanges
+        let floating = model.barsHidden ? [] : model.panelLayout.order().compactMap { piece -> LayoutRect? in
+            guard let r = model.shownPiece(piece) else { return nil }
+            return LayoutRect(x: r.x, y: r.y, width: r.width, height: r.height)
+        }
+        let avoid = obstacles.map { LayoutRect(x: Float($0.minX), y: Float($0.minY), width: Float($0.width), height: Float($0.height)) }
+        if let place = quickshapeControlPlacement(
+            bounds: info.bounds, pixelsPerPoint: Float(model.pixels),
+            window: LayoutRect(x: 0, y: 0, width: Float(screen.width), height: Float(screen.height)),
+            avoid: avoid + floating, corner: corner, rightAligned: model.quickShapeEditing ? rightDrawing : nil,
+            width: Float(width), height: Float(side)
+        ) {
+            Group {
+                if model.quickShapeEditing {
+                    QuickShapeChoices(model: model, info: info, each: each, height: side, animate: true)
+                } else {
+                    Button {
+                        model.quickShapeEditing = true
+                    } label: {
+                        PcIconView(PcIcons.modePencil, size: 36, color: modeText)
+                            .offset(x: 5)
+                            .frame(width: side, height: side)
+                            .background(Circle().fill(modeBar))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Edit shape")
+                }
+            }
+            .offset(x: CGFloat(place.rect.x), y: CGFloat(place.rect.y))
+            .animation(.easeInOut(duration: 0.25), value: ShapePickerKey(kind: info.kind, anchor: place.anchor))
+        } else if !model.barsHidden {
+            QuickShapeBar(model: model).offset(y: Pc.barShown)
+        }
+    }
+}
+
+struct QuickShapeObstacles: PreferenceKey {
+    static let space = "quick shape canvas"
+    static let defaultValue: [CGRect] = []
+
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+extension View {
+    func quickShapeObstacle(_ shown: Bool = true) -> some View {
+        background {
+            if shown {
+                GeometryReader { box in
+                    Color.clear.preference(key: QuickShapeObstacles.self, value: [box.frame(in: .named(QuickShapeObstacles.space))])
+                }
+                .allowsHitTesting(false)
             }
         }
     }

@@ -594,7 +594,8 @@ impl Interface {
         // how big each part of the interface shows, as the plugins on say, before any of it draws
         crate::panel::set_part_scales(&ctx, &self.prefs.plugins);
         // and which notices show, and which panels float
-        self.overlays.follow_plugins(&self.prefs.plugins);
+        // The right-hand interface puts the tools on the right, leaving the left hand to draw.
+        self.overlays.follow_plugins(&self.prefs.plugins, !self.prefs.right_handed);
         self.floating.follow(&self.prefs.plugins);
         self.floating.place(&ctx);
         crate::panel::set_panels_fold(&ctx, self.floating.layout.look().fold);
@@ -809,6 +810,7 @@ impl Interface {
                 self.toggle_bars(session);
             }
             self.text_editor(&ctx, session);
+            self.shape_helper(&ctx, session, &[], false);
             session.set_backdrops(Vec::new());
             self.popover_open = self.text.editing();
             return;
@@ -990,7 +992,9 @@ impl Interface {
             backdrops.push(1.0);
         }
         // its bar tapped, the snapped shape's handles show and take drags
-        session.set_shape_editing(self.overlays.shape_editing);
+        if self.overlays.shape_corner.is_none() {
+            session.set_shape_editing(self.overlays.shape_editing);
+        }
         let tool_button = match info.tool {
             ToolKind::Smudge => BarButton::Smudge,
             ToolKind::Erase => BarButton::Erase,
@@ -1259,6 +1263,7 @@ impl Interface {
         let keys_to_canvas = self.canvas_shown() && !ctx.egui_wants_keyboard_input() && !self.keys_taken();
         self.shortcut_list.show(&ctx, keys_to_canvas, &self.prefs.plugins);
         self.name_colour(&ctx);
+        self.shape_helper(&ctx, session, &backdrops, true);
         self.place_canvas(session, ctx.pixels_per_point());
         session.set_glass(backdrops, windows);
         if input.moving_view() && !ctx.is_pointer_over_egui() {
@@ -1267,6 +1272,16 @@ impl Interface {
         }
         self.popover_open = self.open.is_some() || self.settings || self.text.editing();
         self.panel_lets_through = self.open.is_some_and(|p| !self.modal(p)) && !self.settings && !self.text.editing();
+    }
+
+    fn shape_helper(&mut self, ctx: &egui::Context, session: &CanvasSession, backdrops: &[f32], bar_shown: bool) {
+        if self.overlays.shape_corner.is_none() {
+            return;
+        }
+        if let Some(kind) = self.overlays.show_shape_helper(ctx, &mut self.look, backdrops, bar_shown) {
+            self.overlays.shape = session.quickshape_choose(kind).or(self.overlays.shape.take());
+        }
+        session.set_shape_editing(self.overlays.shape_editing);
     }
 
     /// The touch companion, with its switch on in Advanced settings.

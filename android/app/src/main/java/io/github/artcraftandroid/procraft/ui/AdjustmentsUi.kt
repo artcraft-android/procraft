@@ -1,10 +1,15 @@
 package io.github.artcraftandroid.procraft.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.clickable
@@ -26,6 +31,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +56,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -70,6 +78,11 @@ import io.github.artcraftandroid.procraft.core.pluginSliderAlong
 import io.github.artcraftandroid.procraft.core.pluginSliderAt
 import io.github.artcraftandroid.procraft.core.pluginSliderShown
 import io.github.artcraftandroid.procraft.core.QuickShapeKind
+import io.github.artcraftandroid.procraft.core.QuickShapeInfo
+import io.github.artcraftandroid.procraft.core.QuickShapeControlAnchor
+import io.github.artcraftandroid.procraft.core.LayoutBar
+import io.github.artcraftandroid.procraft.core.LayoutRect
+import io.github.artcraftandroid.procraft.core.quickshapeControlPlacement
 import io.github.artcraftandroid.procraft.core.LiquifyKind
 import kotlin.math.roundToInt
 
@@ -1543,7 +1556,7 @@ private fun QuickShapeKind.icon() = when (this) {
  * the kind in grey); a tap shows the handles, and the kinds it can be shown as below.
  */
 @Composable
-fun QuickShapeBar(vm: CanvasViewModel, modifier: Modifier = Modifier) {
+private fun QuickShapeBar(vm: CanvasViewModel, modifier: Modifier = Modifier) {
     val info = vm.quickShape ?: return
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(
@@ -1569,23 +1582,114 @@ fun QuickShapeBar(vm: CanvasViewModel, modifier: Modifier = Modifier) {
         if (vm.quickShapeEditing && info.choices.size > 1) {
             val each = if (info.choices.size > 2) 154.dp else 116.dp
             Spacer(Modifier.height(20.dp))
-            Row(
-                Modifier.height(32.dp).clip(RoundedCornerShape(16.dp)).background(ModesFill).padding(2.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                for (kind in info.choices) {
-                    val chosen = kind == info.kind
-                    Row(
-                        Modifier.size(each, 28.dp).clip(RoundedCornerShape(14.dp)).background(if (chosen) Pc.Accent else Color.Transparent).tap { vm.chooseQuickShape(kind) },
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(kind.icon(), contentDescription = null, tint = Color.White, modifier = Modifier.requiredSize(28.dp))
+            QuickShapeChoices(vm, info, each, 32.dp)
+        }
+    }
+}
+
+@Composable
+private fun QuickShapeChoices(
+    vm: CanvasViewModel,
+    info: QuickShapeInfo,
+    each: Dp,
+    height: Dp,
+    modifier: Modifier = Modifier,
+    animate: Boolean = false,
+) {
+    val selected = info.choices.indexOf(info.kind).toFloat()
+    val thumb = if (animate) animateFloatAsState(selected, tween(250), label = "shape choice").value else selected
+    Box(
+        modifier.height(height).clip(CircleShape).background(ModesFill).padding(2.dp),
+    ) {
+        if (thumb >= 0f) {
+            Box(Modifier.absoluteOffset(x = (each + 2.dp) * thumb).size(each, height - 4.dp).background(Pc.Accent, CircleShape))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            for ((index, kind) in info.choices.withIndex()) {
+                val ink = if (kotlin.math.abs(index - thumb) < 0.5f || !Pc.light) Color.White else ModeText
+                Row(
+                    Modifier.size(each, height - 4.dp).clip(CircleShape).tap { vm.chooseQuickShape(kind) },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (each >= 116.dp) {
+                        Icon(kind.icon(), contentDescription = null, tint = ink, modifier = Modifier.requiredSize(28.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(kind.label(), color = Color.White, fontSize = 14.sp, maxLines = 1)
                     }
+                    Text(kind.label(), color = ink, fontSize = 14.sp, maxLines = 1)
                 }
             }
+        }
+    }
+}
+
+private class ShapePickerPlace(var key: Pair<QuickShapeKind, QuickShapeControlAnchor>, var target: Offset)
+
+@Composable
+fun QuickShapeControls(vm: CanvasViewModel, width: Dp, height: Dp) {
+    val info = vm.quickShape ?: return
+    val rightDrawing = !vm.rightHanded
+    val corner = remember(vm.pluginList, rightDrawing) { vm.plugins.quickshapeEditCorner(rightDrawing) }
+    if (corner == null) {
+        if (!vm.barsHidden) QuickShapeBar(vm, Modifier.offset(y = Pc.barShown))
+        return
+    }
+    if (vm.picking != null || (vm.quickShapeEditing && info.choices.size < 2)) return
+
+    val px = LocalDensity.current.density
+    val avoid = buildList {
+        vm.interfaceCovers.forEach { add(LayoutRect(it.left / px, it.top / px, it.width / px, it.height / px)) }
+        if (!vm.barsHidden) {
+            if (vm.barMoved(LayoutBar.TOP_LEFT) == null && vm.barMoved(LayoutBar.TOP_RIGHT) == null) {
+                add(LayoutRect(0f, 0f, width.value, Pc.barShown.value))
+            } else {
+                listOf(LayoutBar.TOP_LEFT, LayoutBar.TOP_RIGHT).forEach { bar ->
+                    if (vm.barCollapsed(bar) == null) vm.barLayout.rect(bar)?.let(::add)
+                }
+            }
+            if (vm.showSideBar) vm.sideBarBounds?.let { add(LayoutRect(it.left / px, it.top / px, it.width / px, it.height / px)) }
+            vm.pieceOrder().mapNotNull(vm::shownPiece).forEach { add(LayoutRect(it.x, it.y, it.width, it.height)) }
+        }
+    }
+    val choosing = vm.quickShapeEditing
+    val side = 44.dp
+    val count = info.choices.size.coerceAtLeast(1)
+    val each = minOf(120.dp, (width - 18.dp) / count - 2.dp).coerceAtLeast(48.dp)
+    val controlWidth = if (choosing) (each + 2.dp) * count + 2.dp else side
+    val place = quickshapeControlPlacement(
+        info.bounds, px, LayoutRect(0f, 0f, width.value, height.value), avoid,
+        corner, rightDrawing.takeIf { choosing }, controlWidth.value, side.value,
+    )
+    if (place == null) {
+        if (!vm.barsHidden) QuickShapeBar(vm, Modifier.offset(y = Pc.barShown))
+        return
+    }
+    if (choosing) {
+        val target = Offset(place.rect.x, place.rect.y)
+        val key = info.kind to place.anchor
+        val last = remember { ShapePickerPlace(key, target) }
+        val oldKey = last.key
+        val oldTarget = last.target
+        val shift = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+        SideEffect {
+            last.key = key
+            last.target = target
+        }
+        LaunchedEffect(key) {
+            if (oldKey != key) {
+                shift.snapTo(oldTarget + shift.value - target)
+                shift.animateTo(Offset.Zero, tween(250))
+            }
+        }
+        val at = Modifier.absoluteOffset {
+            val shown = target + shift.value
+            androidx.compose.ui.unit.IntOffset(shown.x.dp.roundToPx(), shown.y.dp.roundToPx())
+        }
+        QuickShapeChoices(vm, info, each, side, at, animate = true)
+    } else {
+        val at = Modifier.absoluteOffset(place.rect.x.dp, place.rect.y.dp)
+        Box(at.size(side).clip(CircleShape).background(ModeBar).tap { vm.quickShapeEditing = true }, contentAlignment = Alignment.Center) {
+            Icon(PcIcons.ModePencil, contentDescription = "Edit shape", tint = ModeText, modifier = Modifier.offset(x = 5.dp).size(36.dp))
         }
     }
 }

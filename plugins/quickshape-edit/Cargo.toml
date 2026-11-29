@@ -1,0 +1,21 @@
+[package]
+name = "quickshape-edit"
+version = "1.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "QuickShape's editing controls beside the shape"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+kit = { package = "procraft-plugin-kit", path = "../kit" }
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true

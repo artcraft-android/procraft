@@ -12,7 +12,7 @@ use procraft_engine::quickshape::{Anchor, Shape, ShapeKind, end_hook_reach, fit_
 use procraft_engine::stroke::{Stamp, StrokeBuilder};
 use procraft_gpu::{Canvas, SecondStroke, StrokeStyle};
 
-use crate::{CanvasSession, PointerKind, State};
+use crate::{CanvasSession, LayoutRect, PointerKind, State};
 
 mod provisional;
 
@@ -84,6 +84,129 @@ pub struct QuickShapeInfo {
     pub choices: Vec<QuickShapeKind>,
     pub handles: Vec<f32>,
     pub anchors: Vec<QuickShapeAnchor>,
+    pub bounds: LayoutRect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum QuickShapeCorner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum QuickShapeAlignment {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct QuickShapeControlAnchor {
+    pub corner: QuickShapeCorner,
+    pub alignment: QuickShapeAlignment,
+    pub beside: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct QuickShapePlacement {
+    pub rect: LayoutRect,
+    pub anchor: QuickShapeControlAnchor,
+}
+
+/// Places the control outside the outline, in the same units as `window` and `avoid`.
+#[uniffi::export]
+pub fn quickshape_control_placement(
+    bounds: LayoutRect,
+    pixels_per_point: f32,
+    window: LayoutRect,
+    avoid: Vec<LayoutRect>,
+    corner: QuickShapeCorner,
+    right_aligned: Option<bool>,
+    width: f32,
+    height: f32,
+) -> Option<QuickShapePlacement> {
+    use QuickShapeAlignment::*;
+    use QuickShapeCorner::*;
+    let k = pixels_per_point;
+    let (left, top, right, bottom) = (bounds.x / k, bounds.y / k, bounds.right() / k, bounds.bottom() / k);
+    let (prefer_left, prefer_top) = match corner {
+        TopLeft => (true, true),
+        TopRight => (false, true),
+        BottomLeft => (true, false),
+        BottomRight => (false, false),
+    };
+    let corners = [
+        (prefer_left, prefer_top),
+        (!prefer_left, prefer_top),
+        (prefer_left, !prefer_top),
+        (!prefer_left, !prefer_top),
+    ]
+    .map(|(on_left, on_top)| {
+        let corner = match (on_left, on_top) {
+            (true, true) => TopLeft,
+            (false, true) => TopRight,
+            (true, false) => BottomLeft,
+            (false, false) => BottomRight,
+        };
+        (on_left, on_top, corner)
+    });
+    let alignments = match right_aligned {
+        Some(true) => [Some(Right), Some(Center), Some(Left)],
+        Some(false) => [Some(Left), Some(Center), Some(Right)],
+        None => [Some(Center), None, None],
+    };
+    let gap = 8.0;
+    let fits = |place: &QuickShapePlacement| {
+        let r = place.rect;
+        r.x >= window.x + gap
+            && r.y >= window.y + gap
+            && r.right() <= window.right() - gap
+            && r.bottom() <= window.bottom() - gap
+            && !avoid.iter().any(|a| {
+                r.x < a.right() + gap && r.right() > a.x - gap && r.y < a.bottom() + gap && r.bottom() > a.y - gap
+            })
+    };
+    let rows = corners.into_iter().flat_map(|(on_left, on_top, corner)| {
+        let x = if on_left { left } else { right };
+        alignments.into_iter().flatten().map(move |alignment| QuickShapePlacement {
+            rect: LayoutRect {
+                x: match alignment {
+                    Left => x,
+                    Center => x - width / 2.0,
+                    Right => x - width,
+                },
+                y: if on_top { top - gap - height } else { bottom + gap },
+                width,
+                height,
+            },
+            anchor: QuickShapeControlAnchor { corner, alignment, beside: false },
+        })
+    });
+    let beside = corners.map(|(on_left, on_top, corner)| QuickShapePlacement {
+        rect: LayoutRect {
+            x: if on_left { left - gap - width } else { right + gap },
+            y: if on_top { top } else { bottom - height },
+            width,
+            height,
+        },
+        anchor: QuickShapeControlAnchor { corner, alignment: Center, beside: true },
+    });
+    rows.clone().chain(beside).find(fits).or_else(|| {
+        // A corner can be clipped by the window while there is still room along its edge.
+        let across = rows.map(|mut place| {
+            let r = &mut place.rect;
+            r.x = r.x.max(window.x + gap).min(window.right() - gap - r.width);
+            place
+        });
+        let down = beside.map(|mut place| {
+            let r = &mut place.rect;
+            r.y = r.y.max(window.y + gap).min(window.bottom() - gap - r.height);
+            place
+        });
+        across.chain(down).find(fits)
+    })
 }
 
 /// A snapped stroke being shown and edited.
@@ -901,6 +1024,13 @@ impl State {
         let edit = self.shape.as_ref()?;
         let view = self.view?;
         let to_screen = view.to_screen();
+        let mut outline = edit.shape.outline().into_iter().map(|p| to_screen.apply(p));
+        let mut min = outline.next().unwrap_or(Vec2::ZERO);
+        let mut max = min;
+        for p in outline {
+            min = Vec2::new(min.x.min(p.x), min.y.min(p.y));
+            max = Vec2::new(max.x.max(p.x), max.y.max(p.y));
+        }
         Some(QuickShapeInfo {
             kind: edit.shape.kind.into(),
             choices: edit.choices.iter().map(|&k| k.into()).collect(),
@@ -914,6 +1044,7 @@ impl State {
                 })
                 .collect(),
             anchors: anchor_list(&edit.shape, &edit.modes),
+            bounds: LayoutRect { x: min.x, y: min.y, width: max.x - min.x, height: max.y - min.y },
         })
     }
 

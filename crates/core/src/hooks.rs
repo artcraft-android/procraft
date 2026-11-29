@@ -819,6 +819,16 @@ impl Hooks {
         self.through(Hook::ViewDimOthers, 0.0_f32, |running, most| Ok(most.max(running.view_dim_others()?)))
     }
 
+    pub(crate) fn quickshape_edit(&self) -> Option<i32> {
+        if !self.has(Hook::QuickshapeEdit) {
+            return None;
+        }
+        self.through(Hook::QuickshapeEdit, None, |running, corner| match corner {
+            Some(_) => Ok(corner),
+            None => running.quickshape_edit(),
+        })
+    }
+
     /// The smoothing hook (interface 23): whether the canvas shows smoothed between its pixels
     /// however far it is zoomed in, on the screen alone, as any plugin on it says.
     pub(crate) fn view_smooth(&self) -> bool {

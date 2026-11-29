@@ -2787,6 +2787,18 @@ impl Plugins {
         }
     }
 
+    pub fn quickshape_edit_corner(&self, right_handed: bool) -> Option<crate::QuickShapeCorner> {
+        use crate::QuickShapeCorner::*;
+        match self.hooks().quickshape_edit()? {
+            0 if !right_handed => Some(TopRight),
+            0 | 1 => Some(TopLeft),
+            2 => Some(TopRight),
+            3 => Some(BottomLeft),
+            4 => Some(BottomRight),
+            _ => None,
+        }
+    }
+
     /// How the floating panels are laid out, as the plugins on the panel layout's hook say
     /// (interface 20): with none on, as the app always had them.
     pub fn panel_layout(&self) -> crate::layout::PanelLayoutLook {
@@ -3666,6 +3678,28 @@ mod tests {
     /// The app's plugins kept in `dir`, what it comes with added.
     fn app_at(dir: &str) -> Arc<Plugins> {
         Plugins::with_bundled(dir.to_owned())
+    }
+
+    #[test]
+    fn quickshape_helper_uses_the_kept_corner() {
+        use crate::QuickShapeCorner::*;
+
+        let dir = store("quickshape-edit");
+        let plugins = app_at(&dir);
+        let id = "io.github.artcraftandroid.quickshape-edit";
+        assert_eq!(plugins.quickshape_edit_corner(true), None);
+        assert!(plugins.set_on(id.into(), true));
+        assert_eq!(plugins.quickshape_edit_corner(true), Some(TopLeft));
+        assert_eq!(plugins.quickshape_edit_corner(false), Some(TopLeft));
+        let key = format!("{id}.corner");
+        assert_eq!(plugins.set_slider(key.clone(), 0.0), Some(0.0));
+        assert_eq!(plugins.quickshape_edit_corner(true), Some(TopLeft));
+        assert_eq!(plugins.quickshape_edit_corner(false), Some(TopRight));
+        assert_eq!(plugins.set_slider(key, 4.0), Some(4.0));
+        assert_eq!(plugins.quickshape_edit_corner(true), Some(BottomRight));
+        assert!(plugins.set_on(id.into(), false));
+        assert_eq!(plugins.quickshape_edit_corner(true), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The app's plugins kept in `dir`, as an app that comes with `files` adds them.
@@ -6392,9 +6426,9 @@ mod tests {
                 assert!(same_value(&got, value), "{id} off: {now}: {got}, not {value}");
             }
         }
-        // fourteen in all, each off as the app comes
+        // each off as the app comes
         let plugins = app_at(&dir);
-        assert_eq!(plugins.plugins().len(), 14);
+        assert_eq!(plugins.plugins().len(), crate::bundled::BUNDLED.len());
         assert!(plugins.plugins().iter().all(|p| !p.on));
         let _ = std::fs::remove_dir_all(&dir);
     }

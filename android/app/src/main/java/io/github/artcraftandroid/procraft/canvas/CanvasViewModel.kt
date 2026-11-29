@@ -9238,14 +9238,16 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The colour button's centre and the side bar, where they are (window pixels): over the bars a dragged colour shrinks the further it is from the button. */
     var dropButton: Offset? = null
-    var sideBarBounds: androidx.compose.ui.geometry.Rect? = null
+    var sideBarBounds by mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
 
     /** Whether window point [p] is over the top bar or the side bar while they show. */
     fun overBars(p: Offset): Boolean =
         io.github.artcraftandroid.procraft.ui.overBars(p, io.github.artcraftandroid.procraft.ui.Pc.barShown.value * density, sideBarBounds, barsHidden)
 
     /** Where the panels open over the canvas are (window pixels), by what put each there. */
-    private val covering = HashMap<Any, androidx.compose.ui.geometry.Rect>()
+    private val covering = androidx.compose.runtime.mutableStateMapOf<Any, androidx.compose.ui.geometry.Rect>()
+
+    val interfaceCovers get() = covering.values.toList()
 
     /** [key]'s panel covers [bounds] of the canvas (window pixels), or (none) no longer shows. */
     fun covers(key: Any, bounds: androidx.compose.ui.geometry.Rect?) {
