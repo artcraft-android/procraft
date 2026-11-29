@@ -153,7 +153,7 @@ struct SmudgeStamp {
     grain_mirrored: u32,
     // what the stamp rounds its paint to 8 bits by (see `deposit`)
     dither: u32,
-    room: vec2<u32>,
+    target_origin: vec2<i32>,
     // the paper wet paint takes, as a stroke's is (composite.wgsl's `lu.paper`): how strongly its
     // hollows take the paint away (0: none), how many canvas pixels a pixel of its tile covers, (its
     // depth under the art, not read here) and its tooth
@@ -273,7 +273,10 @@ fn own_dab() -> Dab {
 
 // the pass's stamp `k`, as `wet_pass` lists it
 fn pass_dab(k: u32) -> Dab {
-    let w = wet_pass.stamps[k];
+    return listed_dab(wet_pass.stamps[k], k);
+}
+
+fn listed_dab(w: WetStamp, k: u32) -> Dab {
     var d: Dab;
     d.center = w.at.xy;
     d.radius = w.at.z;
@@ -308,11 +311,22 @@ fn left_out(p: vec2<i32>) -> bool {
     return selected_at(p) <= 0.0;
 }
 
+fn wet_step() -> i32 {
+    return 1 << st.run.z;
+}
+
+fn wet_sample(at: vec2<u32>) -> vec2<i32> {
+    let step = wet_step();
+    let start = (st.bbox.xy + step - 1) >> vec2<u32>(st.run.z);
+    return (start + vec2<i32>(at)) << vec2<u32>(st.run.z);
+}
+
 // the layer as it was before the stroke at canvas pixel `p` (nothing past the texture: a load
 // there gives zero on Vulkan and the others, and reads stray memory on OpenGL ES in wgpu)
 fn before_at(p: vec2<i32>) -> vec4<f32> {
-    let t = p - vec2<i32>(st.origin_x, st.origin_y);
-    if (any(t < vec2<i32>(0)) || any(t >= vec2<i32>(textureDimensions(before_tex)))) {
+    let local = p - vec2<i32>(st.origin_x, st.origin_y);
+    let t = local >> vec2<u32>(st.run.z);
+    if (any(local < vec2<i32>(0)) || any(t >= vec2<i32>(textureDimensions(before_tex)))) {
         return vec4<f32>(0.0);
     }
     return textureLoad(before_tex, t, 0);
@@ -341,7 +355,12 @@ fn pixel(x: i32, y: i32) -> vec4<f32> {
     }
     // the brush picks up the stroke as it is without the grain laid over it, or its second
     if (st.laid_apart == 2u) {
-        return as_laid(before_at(c), grained_at(c), shown_at(c));
+        let was = before_at(c);
+        let shown = shown_at(c);
+        if (shown == 0.0) {
+            return from_mix(to_mix(was));
+        }
+        return as_laid(was, grained_at(c), shown);
     }
     return work_at(c);
 }
@@ -706,19 +725,21 @@ fn paper_lets(at: vec2<f32>) -> f32 {
     return mix(soft, sharp, st.paper.w);
 }
 
-// how much wet stamp `d` lays at canvas point `p` (stamp frame point `t`): its shape and its grain
+// how much wet stamp `d` covers at canvas point `p`: its shape and its grain
 // combined by the grain's blend mode (unless the grain is laid over the stroke once), then the
 // bleed as a contrast on that (none of the faint parts, all of the strong ones, more of both the
-// harder the pressure's bleed), times the stamp's alpha
-fn wet_weight(d: Dab, p: vec2<f32>, t: vec2<f32>) -> f32 {
-    var through = mask(d, t);
+// harder the pressure's bleed), before the stamp's opacity
+fn wet_coverage(d: Dab, p: vec2<f32>, shape: f32) -> f32 {
+    var through = shape;
     if (st.grain >= 0 && st.grain_once <= 0.5) {
         through = grain_combine(through, grain_plain(d, p), d.grain_depth, st.grain_blend);
     }
     let b = 8.0 * d.grain_bleed;
     let bled = (1.0 + b) * through - b / sqrt(max(b * d.grain_press, 1e-4));
-    return clamp(bled, 0.0, 1.0) * d.alpha;
+    return clamp(bled, 0.0, 1.0);
 }
+
+const DUAL_BURN_COVERAGE: u32 = 131072u;
 
 // What a stamp lays at a canvas pixel: the pixel as it leaves it (dithered, before it is rounded to 8
 // bits), whether that goes where the stroke keeps the colour it mixed (`grained`) rather than into
@@ -750,14 +771,16 @@ struct Found {
 // on a GPU that doesn't keep reads within a buffer, OpenGL ES's)
 fn found_at(p: vec2<i32>) -> Found {
     var f: Found;
-    f.work = work_at(p);
-    f.grained = f.work;
     if (st.laid_apart == 2u) {
+        f.work = vec4<f32>(0.0);
         f.grained = grained_at(p);
+    } else {
+        f.work = work_at(p);
+        f.grained = f.work;
     }
     f.amount = 0.0;
     f.shown = 0.0;
-    if (st.mode == 1u && (st.rule != 0u || st.modulated == 1u)) {
+    if (st.mode == 1u && (st.rule != 0u || st.modulated == 1u || (st.dual & DUAL_BURN_COVERAGE) != 0u)) {
         f.amount = amount_at(p);
     }
     if (st.mode == 1u && st.laid_apart != 0u) {
@@ -773,19 +796,27 @@ fn in_bbox(d: Dab, p: vec2<i32>) -> bool {
 }
 
 // what stamp `d` lays at canvas pixel `p`, finding `found` there
-fn deposit(d: Dab, p: vec2<i32>, found: Found) -> Deposit {
+fn stamp_turn(angle: f32) -> vec2<f32> {
+    return vec2<f32>(cos(angle), sin(angle));
+}
+
+fn deposit(d: Dab, p: vec2<i32>, found: Found, selection: f32) -> Deposit {
+    return deposit_turned(d, p, found, selection, stamp_turn(d.angle));
+}
+
+fn deposit_turned(d: Dab, p: vec2<i32>, found: Found, selection: f32, turn: vec2<f32>) -> Deposit {
     var dep: Deposit;
     dep.laid = false;
     dep.into_grained = st.laid_apart == 2u;
     dep.amount_set = false;
     dep.shown_set = false;
-    if (!in_bbox(d, p) || left_out(p)) {
+    if (!in_bbox(d, p) || selection <= 0.0) {
         return dep;
     }
     // into the stamp's frame
     let off = vec2<f32>(p) + 0.5 - d.center;
-    let c = cos(d.angle);
-    let s = sin(d.angle);
+    let c = turn.x;
+    let s = turn.y;
     let local = vec2<f32>(off.x * c + off.y * s, -off.x * s + off.y * c);
     let t = vec2<f32>(local.x / d.radius, local.y / (d.radius * d.roundness));
     // the stamp's quad
@@ -812,16 +843,16 @@ fn deposit(d: Dab, p: vec2<i32>, found: Found) -> Deposit {
             out = moved * (m * g) + w * (1.0 - moved.a * m * g);
         }
     } else {
-        // wet: the stamp's plot mixed in, alpha and all (a stamp can lay bare paper), as far as
-        // its weight there
-        // the stamp's plot, or (dry paint laid in place, no plots) the paint itself
-        var laid = vec4<f32>(d.paint.rgb, 1.0);
-        if (st.count > 0u) {
-            laid = plot_at(PASS_PLOTS, d.index * st.plot * st.plot, st.plot, t);
-        }
         // (as far as the paper lets it through there, as dry paint is)
-        var weight = wet_weight(d, vec2<f32>(p) + 0.5, t) * paper_lets(vec2<f32>(p) + 0.5);
-        if (st.rule == 1u) {
+        let at = vec2<f32>(p) + 0.5;
+        let coverage = wet_coverage(d, at, shape);
+        let paper = paper_lets(at);
+        var weight = coverage * d.alpha * paper;
+        if ((st.dual & DUAL_BURN_COVERAGE) != 0u) {
+            let covered = coverage * paper;
+            dep.amount = found.amount + covered * (1.0 - found.amount);
+            dep.amount_set = true;
+        } else if (st.rule == 1u) {
             // the paint shows as far as the strongest stamp over the pixel
             dep.amount = max(found.amount, weight);
             dep.amount_set = true;
@@ -847,17 +878,26 @@ fn deposit(d: Dab, p: vec2<i32>, found: Found) -> Deposit {
             dep.shown_set = true;
         }
         dep.amount = kept_amount(dep.amount);
+        var share = weight;
         if (st.laid_apart == 2u) {
             // the stroke as laid goes `weight` of the way to what the stamp lays (in the mix's
             // space); the colour it holds at full strength, by that stamp's share of all the paint
             // shown there now
             let held = found.shown;
             let shown = held + weight * (1.0 - held);
-            let share = select(0.0, clamp(weight / shown, 0.0, 1.0), shown > 0.0);
-            out = from_mix(mix(to_mix(w), to_mix(laid), share));
-        } else {
-            out = from_mix(mix(to_mix(w), to_mix(laid), weight));
+            share = select(0.0, clamp(weight / shown, 0.0, 1.0), shown > 0.0);
         }
+        var mixed = to_mix(w);
+        // Bleed and grain can leave no paint even inside the shape. Keep rounding as usual
+        // there, but don't fetch the four pickup texels for a mix with zero weight.
+        if (share != 0.0) {
+            var laid = vec4<f32>(d.paint.rgb, 1.0);
+            if (st.count > 0u) {
+                laid = plot_at(PASS_PLOTS, d.index * st.plot * st.plot, st.plot, t);
+            }
+            mixed = mix(mixed, to_mix(laid), share);
+        }
+        out = from_mix(mixed);
     }
     // (the colour wet paint laid apart mixes is kept whole: the stroke's alpha lock and selection
     // are put to it once, as it is put together)
@@ -866,7 +906,7 @@ fn deposit(d: Dab, p: vec2<i32>, found: Found) -> Deposit {
             out = out * (w.a / max(out.a, 1e-6));
         }
         // outside the selection the layer stays as it is
-        out = mix(w, out, selected_at(p));
+        out = mix(w, out, selection);
     }
     // rounded to 8 bits up or down at random, in proportion to the remainder, so that faint stamps
     // add up as they should instead of rounding away (wet paint laid apart is kept as the colour
@@ -907,6 +947,11 @@ fn synthesized(p: vec2<i32>) -> vec4<f32> {
     // rule (the paint kept as laid, shown only that far)
     let built = select(laid, min(amount_at(p), laid), st.rule != 0u);
     var a = built;
+    let burn_coverage = (st.dual & DUAL_BURN_COVERAGE) != 0u;
+    var coverage = 0.0;
+    if (burn_coverage) {
+        coverage = amount_at(p);
+    }
     if (st.wet_edges > 0.0 && built > 0.0) {
         // the paint pools (see pooled_over) by how far the stroke's stamps built up, wet paint as
         // dry: water thins the paint they lay, not how far they reach, so thin wet paint over
@@ -914,7 +959,11 @@ fn synthesized(p: vec2<i32>) -> vec4<f32> {
         a = built * mix(1.0, pooled_over(built), st.wet_edges);
     }
     if (st.grain_once > 0.5) {
-        a = grain_combine(a, grain_plain(own_dab(), vec2<f32>(p) + 0.5), st.grain_depth, st.grain_blend);
+        let grain = grain_plain(own_dab(), vec2<f32>(p) + 0.5);
+        a = grain_combine(a, grain, st.grain_depth, st.grain_blend);
+        if (burn_coverage) {
+            coverage = grain_combine(coverage, grain, st.grain_depth, st.grain_blend);
+        }
         // a rise held to what was laid (with a second, once that is combined too)
         if (st.dual == 0u) {
             a = rise_held(a, built);
@@ -925,14 +974,23 @@ fn synthesized(p: vec2<i32>) -> vec4<f32> {
     var toward = 0.0;
     if (st.dual != 0u) {
         var b = 0.0;
-        if (all(p >= vec2<i32>(0)) && all(p < vec2<i32>(textureDimensions(second_tex)))) {
-            b = textureLoad(second_tex, p, 0).a;
+        let second_at = p - st.target_origin;
+        if (all(second_at >= vec2<i32>(0)) && all(second_at < vec2<i32>(textureDimensions(second_tex)))) {
+            b = textureLoad(second_tex, second_at, 0).a;
         }
         if (st.dual_threshold >= 0.0) {
             b = select(0.0, 1.0, b > st.dual_threshold);
         }
-        a = dual_rise(dual_combine(a, b, dual_mode(st.dual)), built, dual_mode(st.dual));
-        if (dual_mode(st.dual) == 0u) {
+        let mode = dual_mode(st.dual);
+        if (burn_coverage) {
+            // Let the second cut the footprint before pressure and flow tone down the paint.
+            if (b > 0.001) {
+                a *= dual_combine(coverage, b, mode) / max(coverage, 1e-6);
+            }
+        } else {
+            a = dual_rise(dual_combine(a, b, mode), built, mode);
+        }
+        if (mode == 0u) {
             toward = clamp((1.0 - laid) * b, 0.0, 1.0);
         }
     }
@@ -1047,11 +1105,9 @@ fn over_layer(was: vec4<f32>, laid: vec4<f32>, t: f32) -> vec4<f32> {
 }
 
 // the canvas point under stamp `w` at its point `t` (-1..1 across each way)
-fn plot_point(w: WetStamp, t: vec2<f32>) -> vec2<f32> {
+fn plot_point(w: WetStamp, t: vec2<f32>, turn: vec2<f32>) -> vec2<f32> {
     let l = vec2<f32>(t.x * w.at.z, t.y * w.at.z * w.mixing.x);
-    let c = cos(w.at.w);
-    let s = sin(w.at.w);
-    return w.at.xy + vec2<f32>(l.x * c - l.y * s, l.x * s + l.y * c);
+    return w.at.xy + vec2<f32>(l.x * turn.x - l.y * turn.y, l.x * turn.y + l.y * turn.x);
 }
 
 // the stamp point a plot's texel `i` stands for, in a plot `n` texels a side
@@ -1082,10 +1138,10 @@ struct WetWalk {
     out: vec4<f32>,
 }
 
-fn wet_walk_start(t: vec2<f32>) -> WetWalk {
+fn wet_walk_seed(t: vec2<f32>, turn: vec2<f32>) -> WetWalk {
     // (what the brush carries stays as it mixes from pass to pass; only the plots go back)
     var walk: WetWalk;
-    walk.under_first = to_mix(layer_at(plot_point(wet_pass.stamps[0], t)));
+    walk.under_first = to_mix(layer_at(plot_point(wet_pass.stamps[0], t, turn)));
     walk.carried = walk.under_first;
     if (st.kept >= 0) {
         walk.carried = plot_at(CARRIED_PLOT, 0u, st.carried, t);
@@ -1094,12 +1150,30 @@ fn wet_walk_start(t: vec2<f32>) -> WetWalk {
     return walk;
 }
 
+fn wet_walk_start(t: vec2<f32>) -> WetWalk {
+    return wet_walk_seed(t, stamp_turn(wet_pass.stamps[0].at.w));
+}
+
+fn wet_walk_step(walk: WetWalk, k: u32, t: vec2<f32>, turn: vec2<f32>, paint: vec4<f32>) -> WetWalk {
+    let w = wet_pass.stamps[k];
+    // The first stamp's sample has already been read to seed this pass.
+    var under = walk.under_first;
+    if (k != 0u) {
+        under = to_mix(layer_at(plot_point(w, t, turn)));
+    }
+    return wet_mix_step(walk, w.mixing, under, paint);
+}
+
+fn wet_mix_step(walk: WetWalk, mixing: vec4<f32>, under: vec4<f32>, paint: vec4<f32>) -> WetWalk {
+    var on = walk;
+    on.carried = mix(under, on.carried, mixing.y);
+    on.carried = mix(on.carried, paint, mixing.z);
+    on.out = mix(on.under_first, on.carried, mixing.w);
+    return on;
+}
+
 // the walk on past the pass's stamp `k`
 fn wet_walk_on(walk: WetWalk, k: u32, t: vec2<f32>) -> WetWalk {
     let w = wet_pass.stamps[k];
-    var on = walk;
-    on.carried = mix(to_mix(layer_at(plot_point(w, t))), on.carried, w.mixing.y);
-    on.carried = mix(on.carried, to_mix(w.paint), w.mixing.z);
-    on.out = mix(on.under_first, on.carried, w.mixing.w);
-    return on;
+    return wet_walk_step(walk, k, t, stamp_turn(w.at.w), to_mix(w.paint));
 }

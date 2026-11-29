@@ -3725,7 +3725,12 @@ fn a_dual_brush_s_two_strokes_combine_by_each_mode_s_own_rule() {
                 canvas.end_stroke();
                 let both = read(&mut canvas, &mut doc);
                 for (i, (&a, &got)) in alone.iter().zip(&both).enumerate() {
-                    let want = dual_combined(a, second_alone, mode);
+                    // Each sampled wet dab covers the center fully before its opacity is applied.
+                    let want = if wet && mode == procraft_engine::document::BlendMode::ColorBurn.id() {
+                        a
+                    } else {
+                        dual_combined(a, second_alone, mode)
+                    };
                     // (where a step of a level in either moves the answer by much, it is no test:
                     // the steep dodges and burns, hard mix at its edge)
                     let steep = [-1.0f32, 1.0].iter().any(|d| {
@@ -4588,38 +4593,209 @@ fn a_wet_dual_shape_drops_obsolete_redraws_and_preserves_the_final_paint() {
 }
 
 #[test]
+fn a_color_burn_dual_brush_keeps_faint_wet_paint() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let paint = style(StrokeTool::Paint, 1.0);
+    let second = procraft_gpu::SecondStroke {
+        style: paint,
+        mode: procraft_engine::document::BlendMode::ColorBurn.id(),
+        threshold: -1.0,
+        classic: false,
+    };
+    let mut doc = Document::new(64, 32);
+    let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+    let first = StrokeStyle { wet_pull: Some(0.5), dilution: 0.5, load: 0.6, ..paint };
+    canvas.begin_dual_stroke(doc.current(), first, second);
+    canvas.add_second_stamps(&[Stamp::round(Vec2::new(48.5, 16.5), 6.0, 0.5)]);
+    canvas.add_stamps(&[
+        Stamp::round(Vec2::new(16.5, 16.5), 6.0, 0.25),
+        Stamp::round(Vec2::new(48.5, 16.5), 6.0, 0.25),
+        Stamp { time_ms: 20.0, ..dot(Vec2::new(32.5, 16.5), 1.0) },
+    ]);
+    for ended in [false, true] {
+        if ended {
+            canvas.end_stroke();
+        }
+        canvas.render_finished(&gpu, &mut doc);
+        let image = canvas.read_composite(&gpu).unwrap();
+        assert!(pixel(&image, 64, 16, 16)[0] < 250, "ended {ended}: first tip lost");
+        assert!(pixel(&image, 64, 48, 16)[0] < 250, "ended {ended}: faint wet paint lost");
+    }
+}
+
+#[test]
+fn wet_brush_preview_has_its_own_budget() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let size = (256, 128);
+    let mut doc = Document::new(size.0, size.1);
+    let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+    let paint = StrokeStyle::new(StrokeTool::Paint, [0.1, 0.3, 0.8], 1.0);
+    let wet = StrokeStyle { wet_pull: Some(0.6), grade: 1.0, ..paint };
+    canvas.begin_stroke(doc.current(), wet);
+    canvas.set_in_place_rate(Some(1000.0));
+    if !canvas.shows_in_place_tip() {
+        return;
+    }
+    let stamp = |x, time_ms| Stamp { time_ms, ..Stamp::round(Vec2::new(x, 64.0), 42.0, 0.7) };
+    let settled: Vec<_> = (0..138).map(|i| stamp(55.0, f64::from(i) * 20.0)).collect();
+    canvas.add_stamps(&settled);
+    canvas.set_in_place_tip(&[stamp(200.0, 2760.0), stamp(200.0, 2780.0)], &[]);
+
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let (_texture, view) = window_target(&gpu, size, format);
+    let target = shown_on(&view, format, size, View::fit(size, size).to_screen(), None);
+    canvas.render(&gpu, &mut doc, Some(target));
+    assert_eq!(canvas.tip_work().1, (2, 2));
+    let pixel = canvas.read_composite_pixel(&gpu, 200, 64).unwrap();
+    assert!(pixel[0] < 240, "the preview should show at the pen: {pixel:?}");
+}
+
+#[test]
 fn a_wet_dual_tip_crossing_a_tile_edge_leaves_the_original_stroke_intact() {
+    use procraft_engine::geom::IRect;
+
     let Some(gpu) = gpu() else { return };
     let _check = NoErrors(&gpu);
     let paint = StrokeStyle::new(StrokeTool::Paint, [0.2, 0.4, 0.8], 1.0);
     let wet = StrokeStyle { wet_pull: Some(0.75), dilution: 0.5, ..paint };
-    let second = procraft_gpu::SecondStroke { style: paint, mode: 0, threshold: -1.0, classic: false };
-    let draw = |preview: bool| {
-        let mut doc = Document::new(536, 100);
+    let dry = StrokeStyle { laid_in_place: true, rendering: Rendering::Gradual, ..paint };
+    let draw = |style, mode, preview: bool, separate: bool, large: bool| {
+        let (w, h, ox, oy) = if large { (4096, 2304, 1024, 768) } else { (536, 100, 0, 0) };
+        let mut doc = Document::new(w, h);
         let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+        canvas.set_separate_wet_previews(separate);
         canvas.fill_layer(doc.current(), [176, 92, 57]);
         canvas.render_finished(&gpu, &mut doc);
         canvas.set_smudge_tiles(Some(256));
-        canvas.begin_dual_stroke(doc.current(), wet, second);
-        let stamp = |x, time_ms| Stamp { time_ms, ..Stamp::round(Vec2::new(x, 50.0), 18.0, 0.7) };
+        let second = procraft_gpu::SecondStroke { style: paint, mode, threshold: -1.0, classic: false };
+        canvas.begin_dual_stroke(doc.current(), style, second);
+        let stamp =
+            |x: f32, time_ms| Stamp { time_ms, ..Stamp::round(Vec2::new(x + ox as f32, 50.0 + oy as f32), 18.0, 0.7) };
+        let region = IRect::new(ox + 180, oy, ox + 376, oy + 100);
+        let pixels = |canvas: &Canvas, id| canvas.read_layer_part(&gpu, id, region).unwrap();
+        let mut previews = Vec::new();
+        let mut separated_at_start = false;
+        if preview && canvas.shows_in_place_tip() {
+            canvas.set_in_place_tip(&[stamp(215.0, 0.0)], &[stamp(233.0, 0.0)]);
+            canvas.render_finished(&gpu, &mut doc);
+            separated_at_start = canvas.has_separate_wet_preview();
+            previews.push(canvas.start_reading_composite_part(&gpu, region).unwrap().pixels().unwrap());
+        }
         let start = [stamp(215.0, 0.0), stamp(229.0, 20.0), stamp(248.0, 40.0)];
         canvas.add_second_stamps(&start);
         canvas.add_stamps(&start);
         canvas.render_finished(&gpu, &mut doc);
         if preview && canvas.shows_in_place_tip() {
-            let before = canvas.read_layer(&gpu, doc.current()).unwrap();
-            canvas.set_in_place_tip(&[stamp(260.0, 45.0)], &[stamp(292.0, 47.0)]);
-            canvas.render_finished(&gpu, &mut doc);
-            assert!(canvas.read_layer(&gpu, doc.current()).unwrap() != before, "the live tip should be visible");
+            let before = pixels(&canvas, doc.current());
+            let resident = canvas.uses_wet_textures();
+            if resident && separate {
+                assert!(separated_at_start, "the first tip should work before any paint settles");
+            }
+            for x in [260.0, 310.0, 250.0] {
+                let count = if style.wet_pull.is_none() { 150 } else { 1 };
+                let tip: Vec<_> = (0..count)
+                    .map(|i| {
+                        let mut dab = stamp(x + (i as f32 * 0.11).sin() * 18.0, 45.0 + i as f64 * 0.4);
+                        dab.angle = i as f32 * 0.23;
+                        dab.roundness = 0.6;
+                        dab
+                    })
+                    .collect();
+                canvas.set_in_place_tip(&tip, &[stamp(x + 18.0, 47.0)]);
+                canvas.render_finished(&gpu, &mut doc);
+                let separated = resident && separate;
+                assert_eq!(canvas.has_separate_wet_preview(), separated);
+                let layer = pixels(&canvas, doc.current());
+                assert_eq!(layer == before, separated, "a separate tip must leave the layer as it was");
+                previews.push(canvas.start_reading_composite_part(&gpu, region).unwrap().pixels().unwrap());
+            }
         }
         let last = [stamp(247.0, 60.0), stamp(255.0, 80.0)];
         canvas.add_second_stamps(&last);
         canvas.add_stamps(&last);
         canvas.end_stroke();
         canvas.render_finished(&gpu, &mut doc);
-        canvas.read_layer(&gpu, doc.current()).unwrap()
+        (previews, pixels(&canvas, doc.current()))
     };
-    assert!(draw(true) == draw(false), "removing the live tip changed the committed stroke");
+    for (style, mode, large) in [(wet, 0, false), (wet, 3, false), (wet, 17, true), (dry, 17, true)] {
+        let (saved, committed) = draw(style, mode, true, false, large);
+        let (separate, finished) = draw(style, mode, true, true, large);
+        for (frame, (before, after)) in saved.iter().zip(&separate).enumerate() {
+            let difference = before.iter().zip(after).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
+            assert_eq!(difference, 0, "separate buffers changed preview {frame} in mode {mode}");
+        }
+        assert!(committed == finished, "separate buffers changed the committed stroke in mode {mode}");
+        assert!(
+            committed == draw(style, mode, false, false, large).1,
+            "removing the live tip changed the committed stroke"
+        );
+    }
+}
+
+#[test]
+fn wet_preview_reuses_a_finished_batch_and_repaints_changed_mask_tiles() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let paint = StrokeStyle::new(StrokeTool::Paint, [0.2, 0.4, 0.8], 1.0);
+    let wet = StrokeStyle { wet_pull: Some(0.75), dilution: 0.5, ..paint };
+    let draw = |incremental: bool, rendering, extra_mask: bool| {
+        let mut doc = Document::new(768, 256);
+        let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+        let layer = doc.current();
+        canvas.fill_layer(layer, [176, 92, 57]);
+        canvas.render_finished(&gpu, &mut doc);
+        let second = procraft_gpu::SecondStroke {
+            style: StrokeStyle { rendering, ..paint },
+            mode: 3,
+            threshold: -1.0,
+            classic: false,
+        };
+        canvas.begin_dual_stroke(layer, wet, second);
+        let stamp = |x, time_ms| Stamp { time_ms, ..Stamp::round(Vec2::new(x, 118.0), 14.0, 0.45) };
+        let make = |n, time_ms| (0..n).map(|i| stamp(188.0 + i as f32 * 0.85, time_ms)).collect::<Vec<_>>();
+        let mut frames = Vec::new();
+        let mut reuse = Vec::new();
+        for (n, x, time) in [(64, 310.0, 0.0), (128, 338.0, 20.0), (128, 345.0, 40.0), (35, 322.0, 60.0)] {
+            let tip = make(n, time);
+            let mut mask = vec![stamp(199.0, time), stamp(x, time)];
+            if extra_mask {
+                mask.push(stamp(16.0, time));
+            }
+            canvas.set_in_place_tip(&tip, &mask);
+            if !incremental {
+                canvas.invalidate();
+            }
+            canvas.render_finished(&gpu, &mut doc);
+            frames.push(canvas.read_composite(&gpu).unwrap());
+            reuse.push(canvas.wet_preview_reuse());
+        }
+        let stamps = make(160, 0.0);
+        canvas.add_second_stamps(&[stamp(199.0, 0.0), stamp(321.0, 0.0)]);
+        canvas.add_stamps(&stamps);
+        canvas.end_stroke();
+        canvas.render_finished(&gpu, &mut doc);
+        (frames, canvas.read_layer(&gpu, layer).unwrap(), reuse)
+    };
+    for (rendering, extra_mask) in
+        [(Rendering::BuildUp, false), (Rendering::Gradual, false), (Rendering::Gradual, true)]
+    {
+        let (frames, committed, reuse) = draw(true, rendering, extra_mask);
+        if reuse.iter().all(|&r| r == (0, 0)) && gpu.is_gl() {
+            return;
+        }
+        let (reference, layer, rebuilt) = draw(false, rendering, extra_mask);
+        assert!(rebuilt.iter().all(|&r| r == (0, 0)));
+        assert_eq!(reuse[1].0, 64);
+        assert!(reuse[1].1 > 0);
+        assert_eq!(reuse[2].0, 128);
+        assert_eq!(reuse[3].0, 0);
+        for (at, (actual, expected)) in frames.iter().zip(&reference).enumerate() {
+            assert!(actual == expected, "preview changed at frame {at} in {rendering:?}");
+        }
+        assert!(committed == layer, "reusing tiles changed the committed stroke in {rendering:?}");
+    }
 }
 
 #[test]
@@ -4655,11 +4831,12 @@ fn resident_wet_paint_matches_windows_through_a_tip_redraw_and_undo() {
             }
         })
         .collect();
-    let draw = |textures: bool, masked: bool| {
+    let draw = |textures: bool, separate: bool, masked: bool| {
         let mut doc = Document::new(size.0, size.1);
         let mut canvas = Canvas::new(&gpu, &doc).unwrap();
         let layer = doc.current();
         canvas.set_wet_textures(textures);
+        canvas.set_separate_wet_previews(separate);
         canvas.set_smudge_tiles(Some(256));
         canvas.set_work_at_once(1 << 19);
         canvas.fill_layer(layer, [156, 92, 54]);
@@ -4681,7 +4858,8 @@ fn resident_wet_paint_matches_windows_through_a_tip_redraw_and_undo() {
         let tip = stamps(265.0, 77.0, 84.0);
         canvas.set_in_place_tip(&tip, &tip);
         canvas.render_finished(&gpu, &mut doc);
-        captures.push(canvas.read_layer(&gpu, layer).unwrap());
+        assert_eq!(canvas.has_separate_wet_preview(), textures && separate);
+        captures.push(canvas.read_composite(&gpu).unwrap());
 
         for y in [75.0, 41.0] {
             canvas.replace_shape_stamps(&stamps(218.0, y, 0.0), Some(&stamps(225.0, y + 5.0, 0.0)));
@@ -4700,8 +4878,11 @@ fn resident_wet_paint_matches_windows_through_a_tip_redraw_and_undo() {
         captures
     };
     for masked in [false, true] {
-        for (frame, (resident, window)) in draw(true, masked).into_iter().zip(draw(false, masked)).enumerate() {
-            assert!(resident == window, "paint differed at frame {frame}, selection {masked}");
+        let resident = draw(true, false, masked);
+        for (name, other) in [("window", draw(false, false, masked)), ("separate preview", draw(true, true, masked))] {
+            for (frame, (before, after)) in resident.iter().zip(&other).enumerate() {
+                assert!(before == after, "{name} paint differed at frame {frame}, selection {masked}");
+            }
         }
     }
 }
@@ -4719,6 +4900,8 @@ fn wet_paint_region_grows_on_a_large_canvas_and_can_return_to_windows() {
         let mut doc = Document::new(4704, 1264);
         let layer = doc.current();
         let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+        // A larger budget can keep all three phases resident.
+        canvas.set_resident_budget(1 << 30);
         canvas.set_wet_textures(resident);
         canvas.set_smudge_tiles(Some(256));
         canvas.fill_layer(layer, [126, 91, 56]);
@@ -7556,6 +7739,99 @@ fn wet_dual() -> (StrokeStyle, procraft_gpu::SecondStroke) {
     (first, second)
 }
 
+#[test]
+fn a_moving_tip_can_read_the_settled_paint_from_independent_tiles() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let size = (320, 256);
+    let mut doc = Document::new(size.0, size.1);
+    let layer = doc.current();
+    let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+    let (paint, second) = wet_dual();
+    let make = |x, y, time_ms| Stamp { time_ms, ..Stamp::round(Vec2::new(x, y), 14.0, 0.7) };
+    let settled = [make(62.0, 80.0, 0.0), make(72.0, 80.0, 20.0), make(250.0, 200.0, 40.0)];
+    canvas.set_smudge_tiles(Some(64));
+    canvas.set_wet_textures(false);
+    canvas.begin_dual_stroke(layer, paint, second);
+    canvas.add_second_stamps(&settled);
+    canvas.add_stamps(&settled);
+    canvas.lay_held();
+    canvas.render_finished(&gpu, &mut doc);
+    assert!(!canvas.uses_wet_textures());
+    if !canvas.shows_in_place_tip() {
+        return;
+    }
+    let kept = canvas.read_layer(&gpu, layer).unwrap();
+    let before = canvas.read_composite(&gpu).unwrap();
+    canvas.set_wet_textures(true);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let (_screen, view) = window_target(&gpu, size, format);
+    let mut separated = false;
+    for x in [65.0, 82.0] {
+        let tip = [make(x, 86.0, 60.0)];
+        canvas.set_in_place_tip(&tip, &tip);
+        canvas.render(&gpu, &mut doc, Some(shown_on(&view, format, size, View::fit(size, size).to_screen(), None)));
+        separated |= canvas.has_separate_wet_preview();
+        assert_ne!(canvas.read_composite(&gpu).unwrap(), before);
+        assert_eq!(canvas.read_layer(&gpu, layer).unwrap(), kept);
+    }
+    if gpu.adapter.get_info().backend == wgpu::Backend::Vulkan {
+        assert!(separated, "the tip fell back after the layer became tiled");
+    }
+    canvas.end_stroke();
+    canvas.render_finished(&gpu, &mut doc);
+    assert_eq!(canvas.read_layer(&gpu, layer).unwrap(), kept);
+}
+
+#[test]
+fn half_resolution_wet_tip_leaves_settled_detail_sharp() {
+    let Some(gpu) = gpu() else { return };
+    if gpu.adapter.get_info().backend != wgpu::Backend::Vulkan {
+        return;
+    }
+    let _check = NoErrors(&gpu);
+    let size = (800, 650);
+    let mut doc = Document::new(size.0, size.1);
+    let layer = doc.current();
+    let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+    let (paint, second) = wet_dual();
+    let settled = [Stamp::round(Vec2::new(397.0, 320.0), 14.0, 0.8), Stamp::round(Vec2::new(415.0, 327.0), 9.0, 0.8)];
+    canvas.set_smudge_tiles(Some(64));
+    canvas.set_wet_textures(false);
+    canvas.begin_dual_stroke(layer, paint, second);
+    canvas.add_second_stamps(&settled);
+    canvas.add_stamps(&settled);
+    canvas.lay_held();
+    canvas.render_finished(&gpu, &mut doc);
+    let kept = canvas.read_layer(&gpu, layer).unwrap();
+    let before = canvas.read_composite(&gpu).unwrap();
+    let tip: Vec<_> = (0..1600)
+        .map(|k| {
+            let angle = k as f32 * std::f32::consts::TAU / 1600.0;
+            Stamp {
+                time_ms: 50.0 + f64::from(k) / 4.0,
+                ..Stamp::round(Vec2::new(400.0 + angle.cos() * 315.0, 325.0 + angle.sin() * 260.0), 14.0, 0.6)
+            }
+        })
+        .collect();
+    canvas.set_wet_textures(true);
+    canvas.set_in_place_tip(&tip, &tip);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let (_screen, view) = window_target(&gpu, size, format);
+    canvas.render(&gpu, &mut doc, Some(shown_on(&view, format, size, View::fit(size, size).to_screen(), None)));
+    assert!(canvas.has_half_wet_preview(), "the moving tip should use half resolution");
+    let after = canvas.read_composite(&gpu).unwrap();
+    assert!(after != before, "the moving tip should be visible");
+    for y in 298..352 {
+        let at = (y * size.0 as usize + 375) * 4;
+        assert_eq!(&after[at..at + 240], &before[at..at + 240], "settled paint at row {y}");
+    }
+    assert!(canvas.read_layer(&gpu, layer).unwrap() == kept);
+    canvas.end_stroke();
+    canvas.render_finished(&gpu, &mut doc);
+    assert!(canvas.read_layer(&gpu, layer).unwrap() == kept);
+}
+
 /// A dual brush's stroke drawn again from scratch over and over before a render (a shape dragged
 /// about faster than the frames lay it) keeps only its last drawing of each part queued: the second
 /// is drawn again first, so the first's stamps never came last and neither was let go, and every
@@ -7682,6 +7958,43 @@ fn a_dual_stroke_laid_again_holds_its_picture_until_both_parts_are_laid() {
     }
     assert!(renders < 100);
     assert_ne!(canvas.read_composite(&gpu).unwrap(), before, "never shown laid again");
+}
+
+#[test]
+fn a_visible_wet_tip_stays_on_screen_through_a_paced_commit() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let size = (256, 256);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let (_screen, view) = window_target(&gpu, size, format);
+    let target = || shown_on(&view, format, size, procraft_engine::geom::Affine::IDENTITY, None);
+    let (paint, second) = wet_dual();
+    let mut doc = Document::new(size.0, size.1);
+    let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+    canvas.begin_dual_stroke(doc.current(), paint, second);
+    let stamps = ring(60.0, 8.0, 48);
+    let mask = ring(60.0, 16.0, 48);
+    canvas.set_in_place_tip(&stamps, &mask);
+    canvas.render(&gpu, &mut doc, Some(target()));
+    if !canvas.has_separate_wet_preview() {
+        return;
+    }
+    let before = canvas.read_composite(&gpu).unwrap();
+    canvas.set_stamps_at_once(8);
+    canvas.add_second_stamps(&mask);
+    canvas.add_stamps(&stamps);
+    canvas.end_stroke();
+    let mut held = 0;
+    for _ in 0..100 {
+        canvas.render(&gpu, &mut doc, Some(target()));
+        if !canvas.lays_over_frames() {
+            break;
+        }
+        assert!(canvas.read_composite(&gpu).unwrap() == before, "partial commit in frame {held}");
+        held += 1;
+    }
+    assert!(held > 0 && !canvas.lays_over_frames());
+    assert!(canvas.read_layer(&gpu, doc.current()).unwrap().as_chunks::<4>().0.iter().any(|p| p[3] > 0));
 }
 
 /// A dual brush's second laid again from scratch twice, the second time before the first's going

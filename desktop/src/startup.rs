@@ -299,7 +299,10 @@ pub fn backend_order() -> &'static [usize] {
         } else {
             (String::new(), Chosen::Missing)
         };
-        if keeps_backend(&saved, backends.len(), ENDS_TOLD) && matches!(chosen, Chosen::Gpu(..)) {
+        if keeps_backend(&saved, backends.len(), ENDS_TOLD)
+            && matches!(chosen, Chosen::Gpu(..))
+            && (gpu_tried() > 0 || !retry_compute(&saved, &backends, env!("PROCRAFT_VERSION")))
+        {
             return listed;
         }
         let Some((picked, before, took)) = d3d12_choice() else {
@@ -415,6 +418,15 @@ fn keeps_backend(saved: &str, count: usize, ends_told: bool) -> bool {
     Record::read(saved).is_some_and(|r| r.backend < count && !r.stage.counts(ends_told))
 }
 
+fn retry_compute(saved: &str, backends: &[wgpu::Backends], version: &str) -> bool {
+    let Some(record) = Record::read(saved) else { return false };
+    record.drew
+        && matches!(record.stage, Stage::Ended | Stage::Running)
+        && backends.get(record.backend) == Some(&wgpu::Backends::GL)
+        && backends.iter().any(|b| b.intersects(wgpu::Backends::VULKAN | wgpu::Backends::DX12))
+        && !saved.split_whitespace().any(|word| word.strip_prefix("version=") == Some(version))
+}
+
 /// Which of `gpus` (vendor, type) versions before this one drew with: the first discrete one, else
 /// the first integrated one, as wgpu picks one for high performance; none if all are software or
 /// unknown. (Now an old or entry-level card gives way to a recent integrated GPU: see
@@ -451,9 +463,17 @@ pub fn gpu_start(order: &[usize]) -> usize {
     } else {
         String::new()
     };
-    let (mut run, start) = Run::after(&saved, order, ENDS_TOLD);
-    run.tried = gpu_tried();
+    let tried = gpu_tried();
+    // An OpenGL fallback from an older build gets a fresh try on Windows. Restarts
+    // during this try keep their place so a failing backend still gives way.
+    let retry = cfg!(windows) && tried == 0 && retry_compute(&saved, &Gpu::backends(), env!("PROCRAFT_VERSION"));
+    let (mut run, start) = Run::after(if retry { "" } else { &saved }, order, ENDS_TOLD);
+    run.tried = tried;
     *run_now() = run;
+    if retry {
+        log::info!("trying the compute backends again for this version");
+        return start;
+    }
     let Some(record) = Record::read(&saved) else { return start };
     let (index, name) = (record.backend, Gpu::backend_name(record.backend));
     match record.stage {
@@ -719,10 +739,11 @@ fn keep(run: &mut Run) {
         return;
     }
     run.written = record;
-    if let Some(record) = record
-        && let Err(e) = files::write_whole(&files::app_dir().join(GPU_START), record.text().as_bytes())
-    {
-        log::warn!("keeping the graphics backend: {e}");
+    if let Some(record) = record {
+        let text = format!("{} version={}", record.text(), env!("PROCRAFT_VERSION"));
+        if let Err(e) = files::write_whole(&files::app_dir().join(GPU_START), text.as_bytes()) {
+            log::warn!("keeping the graphics backend: {e}");
+        }
     }
 }
 
@@ -1706,6 +1727,19 @@ mod tests {
         // a run's own start follows it too
         let (_, start) = Run::after("", &intel, true);
         assert_eq!(start, 1);
+    }
+
+    #[test]
+    fn a_windows_opengl_fallback_tries_compute_again_after_an_update() {
+        use super::{retry_compute, wgpu};
+
+        let backends = [wgpu::Backends::VULKAN, wgpu::Backends::DX12, wgpu::Backends::GL];
+        assert!(retry_compute("2 ended drew", &backends, "0.0.8-beta"));
+        assert!(retry_compute("2 ended drew version=0.0.7-beta", &backends, "0.0.8-beta"));
+        assert!(!retry_compute("2 ended drew version=0.0.8-beta", &backends, "0.0.8-beta"));
+        assert!(!retry_compute("2 drawing", &backends, "0.0.8-beta"));
+        assert!(!retry_compute("0 ended drew", &backends, "0.0.8-beta"));
+        assert!(!retry_compute("0 ended drew", &[wgpu::Backends::GL], "0.0.8-beta"));
     }
 
     #[test]

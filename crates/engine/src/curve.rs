@@ -16,6 +16,14 @@ pub struct Curve {
     table: Arc<[f32]>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct CurvePosition {
+    x: f32,
+    first: usize,
+    next: usize,
+    fraction: f32,
+}
+
 impl PartialEq for Curve {
     fn eq(&self, other: &Curve) -> bool {
         self.points == other.points
@@ -64,12 +72,20 @@ impl Curve {
     }
 
     pub fn eval(&self, x: f32) -> f32 {
+        self.eval_at(Self::position(x))
+    }
+
+    pub(crate) fn position(x: f32) -> CurvePosition {
         let x = if x.is_finite() { x.clamp(0.0, 1.0) } else { 0.0 };
         let f = x * (STEPS - 1) as f32;
         let i = f.floor() as usize;
-        let at = |k: usize| self.table.get(k.min(STEPS - 1)).copied().unwrap_or(x);
-        let (a, b) = (at(i), at(i + 1));
-        a + (b - a) * (f - i as f32)
+        CurvePosition { x, first: i, next: (i + 1).min(STEPS - 1), fraction: f - i as f32 }
+    }
+
+    pub(crate) fn eval_at(&self, pos: CurvePosition) -> f32 {
+        let at = |k| self.table.get(k).copied().unwrap_or(pos.x);
+        let (a, b) = (at(pos.first), at(pos.next));
+        a + (b - a) * pos.fraction
     }
 }
 

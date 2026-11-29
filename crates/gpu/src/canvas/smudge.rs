@@ -5,13 +5,15 @@
 //! layer's store (`store.rs`) also keeps the layer and height as they were.
 
 use std::collections::BTreeMap;
+use std::hash::{BuildHasher, RandomState};
 use std::num::NonZeroU64;
 
+use procraft_engine::document::LayerId;
 use procraft_engine::geom::{IRect, Vec2};
 
 use super::{
-    Canvas, Kept, LAYER_FORMAT, SLOT, SMUDGE_UNIFORM_SIZE, SmudgeUniform, StampInstance, UniformData, copy_at, extent,
-    smudge_params, texture,
+    Canvas, Kept, LAYER_FORMAT, SLOT, SMUDGE_UNIFORM_SIZE, Smudge, SmudgeUniform, StampInstance, UniformData, copy_at,
+    extent, smudge_params, texture,
 };
 use crate::Gpu;
 
@@ -27,6 +29,7 @@ pub(super) const THIN_TILE: u32 = 256;
 /// tiles half as wide, took longer to lay again as it ended (its tiles gone back over and put
 /// together a copy at a time), a medium brush's half as long again on OpenGL.
 const THIN_MOST: f32 = 32.0;
+const PREVIEW_TILE: i32 = 64;
 
 /// Where a copy from a texture may put its rows in a window's buffer: at a multiple of this many
 /// bytes. Direct3D 12 without unrestricted copy pitches (on Windows 10, and with older drivers, as
@@ -119,6 +122,116 @@ pub(super) struct WetPipelines {
     deposit_run: wgpu::ComputePipeline,
     synthesize: wgpu::ComputePipeline,
     plots: wgpu::ComputePipeline,
+    pickup: wgpu::ComputePipeline,
+    tiled: Option<TiledPaint>,
+    half: Option<HalfPipelines>,
+}
+
+struct HalfPipelines {
+    copy: wgpu::ComputePipeline,
+    copy_layout: wgpu::BindGroupLayout,
+    expand: wgpu::ComputePipeline,
+    expand_layout: wgpu::BindGroupLayout,
+}
+
+impl HalfPipelines {
+    fn new(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>) -> Option<Self> {
+        let invalid = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("half resolution wet tip"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/wet_preview.wgsl").into()),
+        });
+        let entries: [_; 9] = std::array::from_fn(|i| {
+            let binding = i as u32;
+            wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: match binding {
+                    0 => wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: NonZeroU64::new(size_of::<HalfPatch>() as u64),
+                    },
+                    1..=4 => wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    _ => wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                },
+                count: None,
+            }
+        });
+        let make = |entry, entries: &[wgpu::BindGroupLayoutEntry]| {
+            let layout =
+                device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(entry), entries });
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(entry),
+                bind_group_layouts: &[Some(&layout)],
+                immediate_size: 0,
+            });
+            let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pipeline_layout),
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache,
+            });
+            (pipeline, layout)
+        };
+        let (copy, copy_layout) = make("copy_half", &entries);
+        let [uniform, before, grained, _, _, dest, ..] = entries;
+        let (expand, expand_layout) = make("expand_half", &[uniform, before, grained, dest]);
+        let half = Self { copy, copy_layout, expand, expand_layout };
+        if let Some(error) = pollster::block_on(invalid.pop()) {
+            log::warn!("half resolution wet tip is unavailable: {error}");
+            return None;
+        }
+        Some(half)
+    }
+}
+
+struct TiledPaint {
+    layout: wgpu::BindGroupLayout,
+    deposit: wgpu::ComputePipeline,
+    pickup: wgpu::ComputePipeline,
+    carries: wgpu::ComputePipeline,
+    plots: wgpu::ComputePipeline,
+}
+
+struct PlotBuffers {
+    stamps: wgpu::Buffer,
+    tiles: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    render: u64,
+}
+
+impl PlotBuffers {
+    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, sizes: [u64; 2], render: u64) -> Self {
+        let limit = device.limits().max_storage_buffer_binding_size;
+        let [stamps, tiles] = sizes.map(|bytes| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("wet stroke plots"),
+                size: bytes.next_power_of_two().min(limit),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("wet stroke plots"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: stamps.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: tiles.as_entire_binding() },
+            ],
+        });
+        Self { stamps, tiles, bind, render }
+    }
 }
 
 impl WetPipelines {
@@ -167,7 +280,8 @@ impl WetPipelines {
                 concat!(
                     include_str!("../shaders/blend.wgsl"),
                     include_str!("../shaders/smudge.wgsl"),
-                    include_str!("../shaders/smudge_resident.wgsl")
+                    include_str!("../shaders/smudge_resident.wgsl"),
+                    include_str!("../shaders/smudge_compute.wgsl")
                 )
                 .into(),
             ),
@@ -186,33 +300,89 @@ impl WetPipelines {
         let deposit_run = pass("cs_deposit_run");
         let synthesize = pass("cs_synthesize");
         let plots = pass("cs_wet_plots");
+        let pickup = pass("cs_wet_pickup");
         if let Some(error) = pollster::block_on(invalid.pop()) {
             log::warn!("resident wet paint is unavailable: {error}");
             return None;
         }
-        Some(Self { layout, deposit, deposit_run, synthesize, plots })
+        let tiled = (device.limits().max_bind_groups >= 3 && device.limits().max_storage_buffers_per_shader_stage >= 3)
+            .then(|| {
+                let entries = [0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
+                    binding,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                });
+                let bins = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("stamp tiles"),
+                    entries: &entries,
+                });
+                let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("stamp tiles"),
+                    bind_group_layouts: &[Some(&layout), Some(brush_layout), Some(&bins)],
+                    immediate_size: 0,
+                });
+                let make = |name| {
+                    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                        label: Some(name),
+                        layout: Some(&pipeline_layout),
+                        module: &module,
+                        entry_point: Some(name),
+                        compilation_options: Default::default(),
+                        cache,
+                    })
+                };
+                TiledPaint {
+                    layout: bins,
+                    deposit: make("cs_paint_tiles"),
+                    pickup: make("cs_atlas_pickup"),
+                    carries: make("cs_atlas_carries"),
+                    plots: make("cs_atlas_plots"),
+                }
+            });
+        let half = HalfPipelines::new(device, cache);
+        Some(Self { layout, deposit, deposit_run, synthesize, plots, pickup, tiled, half })
     }
 }
 
 /// Paint and coverage shared by the whole stroke. Only tiles the stroke touches are initialized.
 pub(super) struct WetTextures {
     bounds: IRect,
+    step: u32,
     before: wgpu::TextureView,
     grained: wgpu::TextureView,
     amount: wgpu::TextureView,
     shown: wgpu::TextureView,
     zero: wgpu::Texture,
     has_amount: bool,
+    bind: Option<WetBind>,
+}
+
+struct WetBind {
+    buffers: [wgpu::Buffer; 3],
+    views: [wgpu::TextureView; 5],
+    group: wgpu::BindGroup,
 }
 
 impl WetTextures {
+    fn bytes(size: IRect, has_amount: bool) -> u64 {
+        u64::from(size.width()) * u64::from(size.height()) * if has_amount { 16 } else { 12 }
+    }
+
     fn fits(size: IRect, has_amount: bool, low_memory: bool) -> bool {
-        let bytes = u64::from(size.width()) * u64::from(size.height()) * if has_amount { 16 } else { 12 };
         let limit = if low_memory { 32 << 20 } else { 64 << 20 };
-        bytes <= limit
+        Self::bytes(size, has_amount) <= limit
     }
 
     fn new(gpu: &Gpu, size: IRect, side: u32, has_amount: bool) -> Option<Self> {
+        Self::with_step(gpu, size, side, has_amount, 1)
+    }
+
+    fn with_step(gpu: &Gpu, size: IRect, side: u32, has_amount: bool, step: u32) -> Option<Self> {
         let memory = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let invalid = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let make = |label, width, height| {
@@ -232,7 +402,7 @@ impl WetTextures {
             })
             .create_view(&wgpu::TextureViewDescriptor::default())
         };
-        let (w, h) = (size.width(), size.height());
+        let (w, h) = (size.width().div_ceil(step), size.height().div_ceil(step));
         let before = make("wet paint before", w, h);
         let grained = make("wet paint color", w, h);
         let amount = if has_amount { make("wet paint amount", w, h) } else { make("unused wet amount", 1, 1) };
@@ -244,7 +414,7 @@ impl WetTextures {
             log::warn!("using windowed wet paint: {error}");
             return None;
         }
-        Some(Self { bounds: size, before, grained, amount, shown, zero, has_amount })
+        Some(Self { bounds: size, step, before, grained, amount, shown, zero, has_amount, bind: None })
     }
 
     fn tile(&self, rect: IRect) -> Tile {
@@ -277,6 +447,23 @@ impl WetTextures {
         }
     }
 
+    fn copy_tile_from(&self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, tile: &Tile, bounds: IRect, rect: IRect) {
+        let fx = tile.origin[0] + rect.x0 - bounds.x0;
+        let fy = tile.origin[1] + rect.y0 - bounds.y0;
+        let [tx, ty] = self.origin_of(rect);
+        let size = extent(rect.width(), rect.height());
+        let planes = [
+            (Some(&tile.before), &self.before),
+            (tile.grained.as_ref(), &self.grained),
+            (tile.shown.as_ref(), &self.shown),
+        ];
+        for (from, into) in planes.into_iter().chain(self.has_amount.then_some((tile.amount.as_ref(), &self.amount))) {
+            if let Some(from) = from {
+                gpu.copy_texture_to_texture(encoder, copy_at(from, fx, fy), copy_at(into.texture(), tx, ty), size);
+            }
+        }
+    }
+
     pub(super) fn clear_tile(&self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, rect: IRect) {
         let [x, y] = self.origin_of(rect);
         for into in std::iter::once(&self.shown).chain(self.has_amount.then_some(&self.amount)) {
@@ -305,6 +492,1207 @@ impl WetTextures {
             .into_iter()
             .map(wgpu::TextureView::texture)
             .chain(std::iter::once(&self.zero))
+    }
+}
+
+pub(super) struct WetTip {
+    pub after_start: usize,
+    layer: LayerId,
+    style: super::StrokeStyle,
+    reach: IRect,
+    footprint: PlotRows,
+    damage: PlotRows,
+    mask: IRect,
+    mask_plot: Option<MaskPlot>,
+    paint_prefix: usize,
+    plots: usize,
+    largest: f32,
+    keep_paint_plot: bool,
+    second: bool,
+}
+
+impl WetTip {
+    fn step(&self) -> u32 {
+        if !self.style.preview
+            && !self.style.from_image
+            && (self.style.wet_pull.is_some() || self.second)
+            && self.plots >= 1024
+            && u64::from(self.reach.width()) * u64::from(self.reach.height()) >= 512 * 512
+        {
+            2
+        } else {
+            1
+        }
+    }
+
+    pub(super) fn pair_start(ops: &[super::Op]) -> Option<usize> {
+        use super::Op;
+        let start = ops.len().checked_sub(4)?;
+        let (before, tip) = ops.split_at_checked(start)?;
+        match tip {
+            [
+                Op::SaveSecondTip(_),
+                Op::Stamps { tip: true, second: true, clear: false, carry: false, times: mask, .. },
+                Op::SaveInPlaceTip { style, on: true, .. },
+                Op::Stamps { tip: true, second: false, clear: false, carry: false, times: paint, .. },
+            ] if style.paints_in_place()
+                && style.store == 0
+                && mask.iter().chain(paint).all(|t| t.copy == 0)
+                && !before.iter().any(|op| matches!(op, Op::Stamps { tip: true, .. })) =>
+            {
+                Some(start)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn fits(&self, canvas: &Canvas) -> bool {
+        let step = canvas.wet_tip_step(self);
+        let reach = preview_reach(self.reach, canvas.full());
+        let carry = super::rewind::CARRIED_BYTES + super::WET_PLOTS_TEXELS * 16;
+        !reach.is_empty()
+            && WetTextures::fits(sampled_size(reach, step), true, canvas.low_memory())
+            && canvas.wet_preview_fits(reach, step, carry)
+    }
+
+    pub(super) fn at_end(ops: &[super::Op], full: IRect, previous: Option<&WetPreview>) -> Option<Self> {
+        use super::Op;
+        let (mark, &Op::SaveInPlaceTip { writes, layer, style, on: true }) =
+            ops.iter().enumerate().rfind(|(_, op)| matches!(op, Op::SaveInPlaceTip { .. }))?
+        else {
+            return None;
+        };
+        if !style.paints_in_place() || style.store != 0 {
+            return None;
+        }
+        let primary = ops.get(mark + 1..)?;
+        let mut start = mark;
+        while matches!(ops.get(start.wrapping_sub(1)), Some(Op::Stamps { second: true, tip: true, .. })) {
+            start -= 1;
+        }
+        let secondary = ops.get(start..mark)?;
+        let second = !secondary.is_empty();
+        if second {
+            start = start.checked_sub(1)?;
+            if !matches!(ops.get(start), Some(Op::SaveSecondTip(_))) {
+                return None;
+            }
+        }
+        let mut reach = writes;
+        let mut footprint = PlotRows::default();
+        let mut damage = PlotRows::default();
+        let mut mask = IRect::EMPTY;
+        let mut plots = 0;
+        let mut largest = 0.0f32;
+        for (ops, second) in [(primary, false), (secondary, true)] {
+            for op in ops {
+                let Op::Stamps { instances, times, second: part, clear: false, tip: true, carry: false, .. } = op
+                else {
+                    return None;
+                };
+                if *part != second || times.iter().any(|t| t.copy != 0) {
+                    return None;
+                }
+                if !second {
+                    plots += instances.len();
+                }
+                for stamp in instances {
+                    let write = if second {
+                        super::quad_reach(stamp).intersect(full)
+                    } else {
+                        super::in_place_writes(std::slice::from_ref(stamp), full)
+                    };
+                    footprint.include(write);
+                    damage.include(tip_halo(write, full));
+                    let rect = if second {
+                        mask = mask.union(write);
+                        write
+                    } else if style.wet_pull.is_some() {
+                        largest = largest.max(stamp.radius);
+                        plot_reach(stamp, 1, None, full)
+                    } else {
+                        continue;
+                    };
+                    let rect = rect.intersect(full);
+                    if !second {
+                        footprint.include(rect);
+                    }
+                    reach = reach.union(rect);
+                }
+            }
+        }
+        let mask_plot = match secondary {
+            [Op::Stamps { instances, style, .. }] => Some(MaskPlot::new(instances, *style, full)),
+            _ => None,
+        };
+        let paint_prefix = previous.and_then(|p| p.paint_plot.as_ref()).map_or(0, |p| p.prefix(primary));
+        let keep_paint_plot = primary.len() == 1 && style.wet_pull.is_some() && !style.from_image;
+        Some(Self {
+            after_start: ops.len() - start - 1,
+            layer,
+            style,
+            reach,
+            footprint,
+            damage,
+            mask,
+            mask_plot,
+            paint_prefix,
+            plots,
+            largest,
+            keep_paint_plot,
+            second,
+        })
+    }
+}
+
+fn sampled_size(rect: IRect, step: u32) -> IRect {
+    IRect::from_size(rect.width().div_ceil(step), rect.height().div_ceil(step))
+}
+
+fn preview_floor(v: i32) -> i32 {
+    v.div_euclid(PREVIEW_TILE) * PREVIEW_TILE
+}
+
+fn preview_ceil(v: i32) -> i32 {
+    preview_floor(v.saturating_add(PREVIEW_TILE - 1))
+}
+
+fn preview_reach(rect: IRect, full: IRect) -> IRect {
+    let r = window_reach(rect);
+    IRect::new(preview_floor(r.x0), preview_floor(r.y0), preview_ceil(r.x1), preview_ceil(r.y1)).intersect(full)
+}
+
+fn sampled_rect(rect: IRect, step: u32) -> IRect {
+    let ceil = |v: i32| (v + step as i32 - 1).div_euclid(step as i32);
+    IRect::new(ceil(rect.x0), ceil(rect.y0), ceil(rect.x1), ceil(rect.y1))
+}
+
+fn tip_halo(rect: IRect, full: IRect) -> IRect {
+    if rect.is_empty() {
+        return rect;
+    }
+    IRect::new(rect.x0 - 2, rect.y0 - 2, rect.x1 + 2, rect.y1 + 2).intersect(full)
+}
+
+#[derive(Default)]
+struct PlotRows {
+    spans: Vec<Vec<IRect>>,
+}
+
+impl PlotRows {
+    fn include(&mut self, rect: IRect) {
+        if rect.is_empty() {
+            return;
+        }
+        let first = (rect.y0 / PREVIEW_TILE) as usize;
+        let end = ((rect.y1 - 1) / PREVIEW_TILE + 1) as usize;
+        if self.spans.len() < end {
+            self.spans.resize_with(end, Vec::new);
+        }
+        let x0 = rect.x0 / PREVIEW_TILE * PREVIEW_TILE;
+        let x1 = (rect.x1 - 1) / PREVIEW_TILE * PREVIEW_TILE + PREVIEW_TILE;
+        for (row, spans) in self.spans.iter_mut().enumerate().take(end).skip(first) {
+            let y = row as i32 * PREVIEW_TILE;
+            let rect = IRect::new(x0, y, x1, y + PREVIEW_TILE);
+            if let [span] = spans.as_mut_slice()
+                && span.x1 >= x0
+                && span.x0 <= x1
+            {
+                *span = span.union(rect);
+                continue;
+            }
+            let from = spans.partition_point(|span| span.x1 < x0);
+            let to = spans.partition_point(|span| span.x0 <= x1);
+            if from == to {
+                spans.insert(from, rect);
+            } else if let Some(&last) = spans.get(to - 1)
+                && let Some(first) = spans.get_mut(from)
+            {
+                *first = rect.union(*first).union(last);
+                spans.drain(from + 1..to);
+            }
+        }
+    }
+
+    fn in_rect(&self, rect: IRect) -> Vec<IRect> {
+        let mut runs: Vec<IRect> = Vec::new();
+        let mut prev = 0..0;
+        for spans in &self.spans {
+            let row = || spans.iter().map(|r| r.intersect(rect)).filter(|r| !r.is_empty());
+            let together = row().count() == prev.len()
+                && row()
+                    .zip(runs.iter().skip(prev.start).take(prev.len()))
+                    .all(|(a, b)| a.x0 == b.x0 && a.x1 == b.x1 && a.y0 == b.y1);
+            if together {
+                for (span, last) in row().zip(runs.iter_mut().skip(prev.start).take(prev.len())) {
+                    last.y1 = span.y1;
+                }
+                continue;
+            }
+            let start = runs.len();
+            runs.extend(row());
+            prev = start..runs.len();
+        }
+        runs
+    }
+
+    fn updates(&self, reach: IRect, prepared: IRect) -> Vec<IRect> {
+        let kept = reach.intersect(prepared);
+        if kept.is_empty() {
+            return vec![reach];
+        }
+        let mut updates = super::filter_layers::around(reach, kept);
+        updates.extend(self.in_rect(kept));
+        updates
+    }
+
+    fn overlaps(&self, rect: IRect) -> bool {
+        let first = (rect.y0 / PREVIEW_TILE) as usize;
+        let end = ((rect.y1 - 1) / PREVIEW_TILE + 1) as usize;
+        self.spans
+            .get(first..end.min(self.spans.len()))
+            .is_some_and(|rows| rows.iter().flatten().any(|span| !span.intersect(rect).is_empty()))
+    }
+}
+
+#[derive(PartialEq)]
+struct BrushViews {
+    brush: wgpu::BindGroup,
+    full_shape: Option<wgpu::TextureView>,
+    full_grain: Option<wgpu::TextureView>,
+}
+
+struct PaintPlot {
+    instances: Vec<StampInstance>,
+    wet: Vec<[f32; 8]>,
+    times: Vec<super::Paced>,
+    pending: Vec<super::PacedStamp>,
+    style: super::StrokeStyle,
+    carry: super::Carry,
+    sealed: bool,
+}
+
+impl PaintPlot {
+    fn same_pending(&self, pending: &[super::PacedStamp]) -> bool {
+        self.pending.len() == pending.len()
+            && self.pending.iter().zip(pending).all(|((a, aw, at), (b, bw, bt))| {
+                bytemuck::bytes_of(a) == bytemuck::bytes_of(b)
+                    && bytemuck::bytes_of(aw) == bytemuck::bytes_of(bw)
+                    && at.time_ms.to_bits() == bt.time_ms.to_bits()
+                    && at.distance.to_bits() == bt.distance.to_bits()
+                    && at.copy == bt.copy
+            })
+    }
+
+    fn prefix(&self, ops: &[super::Op]) -> usize {
+        let [super::Op::Stamps { instances, wet, times, style, .. }] = ops else { return 0 };
+        let n = self.instances.len();
+        if *style != self.style
+            || instances.len() != times.len()
+            || instances.len() != wet.len()
+            || n > instances.len()
+            || (n < instances.len() && !self.sealed)
+        {
+            return 0;
+        }
+        let (Some(instances), Some(wet), Some(times)) = (instances.get(..n), wet.get(..n), times.get(..n)) else {
+            return 0;
+        };
+        let pass = |t: &super::Paced| super::wet_pass(t.time_ms, style.preview);
+        let same_pass = |[a, b]: &[super::Paced; 2]| pass(a) == pass(b);
+        let joins_pending = |times: &[super::Paced]| {
+            self.pending.last().zip(times.first()).is_some_and(|((_, _, pending), first)| pass(pending) == pass(first))
+        };
+        if bytemuck::cast_slice::<_, u8>(instances) == bytemuck::cast_slice::<_, u8>(&self.instances)
+            && bytemuck::cast_slice::<_, u8>(wet) == bytemuck::cast_slice::<_, u8>(&self.wet)
+            && times.iter().zip(&self.times).all(|(a, b)| a.distance.to_bits() == b.distance.to_bits())
+            && joins_pending(times) == joins_pending(&self.times)
+            && times.array_windows().map(same_pass).eq(self.times.array_windows().map(same_pass))
+        {
+            n
+        } else {
+            0
+        }
+    }
+}
+
+struct MaskPlot {
+    stamps: Vec<StampInstance>,
+    style: super::StrokeStyle,
+    tiles: BTreeMap<(u32, u32), Vec<usize>>,
+}
+
+impl MaskPlot {
+    fn new(stamps: &[StampInstance], style: super::StrokeStyle, full: IRect) -> Self {
+        let mut tiles = BTreeMap::<_, Vec<_>>::new();
+        for (i, stamp) in stamps.iter().enumerate() {
+            for at in tiles_of(super::quad_reach(stamp).intersect(full), PREVIEW_TILE as u32) {
+                tiles.entry(at).or_default().push(i);
+            }
+        }
+        Self { stamps: stamps.to_vec(), style, tiles }
+    }
+
+    fn changes(
+        &self,
+        old: &Self,
+        reach: IRect,
+        prepared: IRect,
+        damage: &PlotRows,
+    ) -> Option<(Vec<IRect>, Vec<IRect>)> {
+        if self.style != old.style || prepared.is_empty() {
+            return None;
+        }
+        let mut kept = false;
+        let (mut reset, mut repaint) = (Vec::new(), Vec::new());
+        for (at, next) in &self.tiles {
+            let rect = tile_rect(*at, PREVIEW_TILE as u32).intersect(reach);
+            let same = rect.intersect(prepared) == rect
+                && !damage.overlaps(rect)
+                && old.tiles.get(at).is_some_and(|old_list| {
+                    next.len() == old_list.len()
+                        && next.iter().zip(old_list).all(|(&a, &b)| {
+                            self.stamps
+                                .get(a)
+                                .zip(old.stamps.get(b))
+                                .is_some_and(|(a, b)| bytemuck::bytes_of(a) == bytemuck::bytes_of(b))
+                        })
+                });
+            if same {
+                kept = true;
+            } else {
+                reset.push(rect.intersect(prepared));
+                repaint.push(rect);
+            }
+        }
+        for at in old.tiles.keys().filter(|at| !self.tiles.contains_key(at)) {
+            reset.push(tile_rect(*at, PREVIEW_TILE as u32).intersect(prepared).intersect(reach));
+        }
+        reset.retain(|r| !r.is_empty());
+        kept.then_some((reset, repaint))
+    }
+}
+
+pub(super) struct WetPreview {
+    layer: super::LayerGpu,
+    half_layer: Option<wgpu::TextureView>,
+    second: super::LayerGpu,
+    carry: wgpu::Buffer,
+    bounds: IRect,
+    layer_id: Option<LayerId>,
+    prepared: IRect,
+    footprint: PlotRows,
+    damage: PlotRows,
+    buffers: Option<PlotBuffers>,
+    paint_damage: PlotRows,
+    mask_damage: IRect,
+    mask_base_damage: PlotRows,
+    mask_plot: Option<MaskPlot>,
+    mask_brush: Option<BrushViews>,
+    pub(super) mask_repaint: Option<Vec<IRect>>,
+    mask_tiles_kept: usize,
+    wet_damage: PlotRows,
+    paint_plot: Option<PaintPlot>,
+    paint_brush: Option<BrushViews>,
+    paint_base_dirty: bool,
+    pub(super) paint_prefix: usize,
+    plot_limit: u32,
+    pub(super) packed_pickup: bool,
+    sparse_wet: bool,
+    keep_paint_plot: bool,
+    pub(super) last_wet_batch: usize,
+    pub spare: Option<WetTextures>,
+    pub shown: Option<(LayerId, IRect)>,
+    pub second_tip: bool,
+    active: bool,
+    compositing: bool,
+}
+
+impl WetPreview {
+    fn new(
+        gpu: &Gpu,
+        layer: &wgpu::Texture,
+        second: &wgpu::Texture,
+        carry: &wgpu::Buffer,
+        room: IRect,
+        previous: Option<&Self>,
+        step: u32,
+    ) -> Option<Self> {
+        let memory = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let invalid = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let make = |label, source: &wgpu::Texture| {
+            let texture = gpu.texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: extent(room.width(), room.height()),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: source.format(),
+                usage: source.usage(),
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            super::LayerGpu { texture, view }
+        };
+        let layer = make("wet tip paint", layer);
+        let second = make("wet tip second", second);
+        let half_layer = (step == 2).then(|| {
+            let size = sampled_size(room, step);
+            gpu.texture(&wgpu::TextureDescriptor {
+                label: Some("half resolution wet tip paint"),
+                size: extent(size.width(), size.height()),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: LAYER_FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default())
+        });
+        let carry = previous.filter(|p| p.carry.size() == carry.size()).map_or_else(
+            || {
+                gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("wet tip plots"),
+                    size: carry.size(),
+                    usage: carry.usage(),
+                    mapped_at_creation: false,
+                })
+            },
+            |p| p.carry.clone(),
+        );
+        let invalid = pollster::block_on(invalid.pop());
+        let memory = pollster::block_on(memory.pop());
+        if let Some(error) = invalid.or(memory) {
+            log::warn!("wet tip textures: {error}");
+            return None;
+        }
+        Some(Self {
+            layer,
+            half_layer,
+            second,
+            carry,
+            bounds: IRect::EMPTY,
+            layer_id: None,
+            prepared: IRect::EMPTY,
+            footprint: PlotRows::default(),
+            damage: PlotRows::default(),
+            buffers: None,
+            paint_damage: PlotRows::default(),
+            mask_damage: IRect::EMPTY,
+            mask_base_damage: PlotRows::default(),
+            mask_plot: None,
+            mask_brush: None,
+            mask_repaint: None,
+            mask_tiles_kept: 0,
+            wet_damage: PlotRows::default(),
+            paint_plot: None,
+            paint_brush: None,
+            paint_base_dirty: false,
+            paint_prefix: 0,
+            plot_limit: super::WET_PLOT_MOST,
+            packed_pickup: false,
+            sparse_wet: false,
+            keep_paint_plot: false,
+            last_wet_batch: 0,
+            spare: None,
+            shown: None,
+            second_tip: false,
+            active: false,
+            compositing: false,
+        })
+    }
+
+    pub(super) fn textures(&self) -> impl Iterator<Item = &wgpu::Texture> {
+        [&self.layer.texture, &self.second.texture]
+            .into_iter()
+            .chain(self.half_layer.iter().map(wgpu::TextureView::texture))
+            .chain(self.spare.iter().flat_map(WetTextures::textures))
+    }
+
+    pub(super) fn invalidate_tiles(&mut self) {
+        self.prepared = IRect::EMPTY;
+    }
+
+    pub(super) fn base_op(&mut self, op: &super::Op, full: IRect) {
+        match op {
+            // The mask's draws already record their damage. This op only schedules synthesis.
+            super::Op::UntipInPlace(_) | super::Op::UntipSecond(_) | super::Op::SecondReached(_) => {}
+            super::Op::Stamps { layer, instances, style, second, clear: false, again: false, tip: false, .. }
+                if Some(*layer) == self.layer_id && (*second || style.paints_in_place()) =>
+            {
+                if *second {
+                    for stamp in instances {
+                        self.mask_base_damage.include(super::quad_reach(stamp).intersect(full));
+                    }
+                } else {
+                    self.paint_base_dirty |= !instances.is_empty();
+                }
+            }
+            _ => self.invalidate_tiles(),
+        }
+    }
+
+    pub(super) fn remember_paint(
+        &mut self,
+        instances: Vec<StampInstance>,
+        wet: Vec<[f32; 8]>,
+        times: Vec<super::Paced>,
+        style: super::StrokeStyle,
+        carry: Option<&super::Carry>,
+        pending: &[super::PacedStamp],
+    ) {
+        if self.paint_prefix == instances.len() && self.paint_plot.is_some() {
+            return;
+        }
+        self.paint_plot = carry.filter(|_| self.keep_paint_plot).map(|carry| PaintPlot {
+            instances,
+            wet,
+            times,
+            pending: pending.to_vec(),
+            style,
+            carry: carry.plain(),
+            sealed: self.last_wet_batch == super::WET_PASS_MOST,
+        });
+    }
+}
+
+fn wet_plot_limit(count: usize, low_memory: bool) -> u32 {
+    // Cap the live pickup plots for a long rebuilt tail. The stamp masks still
+    // render at canvas resolution and the settled stroke uses its own plots.
+    let width = if count >= 2048 {
+        384
+    } else if low_memory {
+        512
+    } else {
+        1024
+    };
+    let height = width - width / 4;
+    let (mut lo, mut hi) = (4, super::WET_PLOT_MOST.min(width / 8));
+    while lo < hi {
+        let size = (lo + hi).div_ceil(2);
+        if ((width / size) * (height / size)) as usize >= count {
+            lo = size;
+        } else {
+            hi = size - 1;
+        }
+    }
+    lo
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct HalfPatch {
+    source: [i32; 2],
+    dest: [i32; 2],
+    size: [u32; 2],
+    details: [u32; 2],
+}
+
+struct HalfCopy<'a> {
+    patch: HalfPatch,
+    inputs: [&'a wgpu::Texture; 4],
+}
+
+impl HalfCopy<'_> {
+    fn run(copies: &[Self], gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, half: &HalfPipelines, wet: &WetTextures) {
+        if copies.is_empty() {
+            return;
+        }
+        let mut uniforms = UniformData::default();
+        for copy in copies {
+            uniforms.push(&copy.patch);
+        }
+        let device = &gpu.device;
+        let buffer =
+            super::buffer_init(device, "half resolution wet tiles", &uniforms.data, wgpu::BufferUsages::UNIFORM);
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+        pass.set_pipeline(&half.copy);
+        let make_bind = |inputs: [&wgpu::Texture; 4]| {
+            let [before, grained, amount, shown] = inputs.map(|tex| tex.create_view(&Default::default()));
+            let entries = [&before, &grained, &amount, &shown, &wet.before, &wet.grained, &wet.amount, &wet.shown];
+            let mut bindings = Vec::with_capacity(9);
+            bindings.push(wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &buffer,
+                    offset: 0,
+                    size: NonZeroU64::new(size_of::<HalfPatch>() as u64),
+                }),
+            });
+            bindings.extend(entries.into_iter().enumerate().map(|(i, view)| wgpu::BindGroupEntry {
+                binding: i as u32 + 1,
+                resource: wgpu::BindingResource::TextureView(view),
+            }));
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("half resolution wet tiles"),
+                layout: &half.copy_layout,
+                entries: &bindings,
+            })
+        };
+        let mut sources = BTreeMap::new();
+        let hasher = RandomState::new();
+        for (i, copy) in copies.iter().enumerate() {
+            let (inputs, bind) =
+                sources.entry(hasher.hash_one(copy.inputs)).or_insert_with(|| (copy.inputs, make_bind(copy.inputs)));
+            if *inputs != copy.inputs {
+                (*inputs, *bind) = (copy.inputs, make_bind(copy.inputs));
+            }
+            pass.set_bind_group(0, &*bind, &[i as u32 * SLOT as u32]);
+            pass.dispatch_workgroups(copy.patch.size[0].div_ceil(8), copy.patch.size[1].div_ceil(8), 1);
+        }
+    }
+}
+
+impl Canvas {
+    fn wet_brush_views(&self, style: &super::StrokeStyle) -> BrushViews {
+        BrushViews {
+            brush: self.brush_bind.clone(),
+            full_shape: style.full_shape.and_then(|id| self.full_shapes.view(id)).cloned(),
+            full_grain: style.full_grain.and_then(|id| self.full_grains.view(id)).cloned(),
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn set_separate_wet_previews(&mut self, on: bool) {
+        self.separate_wet_previews = on;
+    }
+
+    #[doc(hidden)]
+    pub fn has_separate_wet_preview(&self) -> bool {
+        self.wet_preview.as_ref().is_some_and(|p| p.shown.is_some())
+    }
+
+    #[doc(hidden)]
+    pub fn has_half_wet_preview(&self) -> bool {
+        self.wet_preview.as_ref().is_some_and(|p| p.shown.is_some() && p.half_layer.is_some())
+    }
+
+    #[doc(hidden)]
+    pub fn wet_preview_reuse(&self) -> (usize, usize) {
+        self.wet_preview.as_ref().filter(|p| p.shown.is_some()).map_or((0, 0), |p| (p.paint_prefix, p.mask_tiles_kept))
+    }
+
+    fn half_pipelines(&self) -> Option<&HalfPipelines> {
+        self.pipelines.compute.as_ref()?.wet_textures.as_ref()?.half.as_ref()
+    }
+
+    pub(super) fn wet_tip_step(&self, tip: &WetTip) -> u32 {
+        if self.selection.is_none() && !self.stamp_by_stamp && self.half_pipelines().is_some() { tip.step() } else { 1 }
+    }
+
+    fn wet_preview_fits(&self, reach: IRect, step: u32, carry: u64) -> bool {
+        let Some(mask) = self.second_stroke.format.block_copy_size(None) else { return false };
+        let pixels = |r: IRect| u64::from(r.width()) * u64::from(r.height());
+        let mut bytes = pixels(reach) * u64::from(4 + mask) + carry;
+        if step == 2 {
+            bytes += pixels(sampled_size(reach, step)) * 4;
+        }
+        let limit = if self.low_memory() {
+            48 << 20
+        } else if step == 2 {
+            let room = if self.resident_budget == 0 { 128 << 20 } else { self.resident_budget / 16 };
+            room.clamp(96 << 20, 128 << 20)
+        } else {
+            96 << 20
+        };
+        bytes <= limit
+    }
+
+    pub(super) fn begin_wet_preview(
+        &mut self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        mut tip: WetTip,
+        step: Option<u32>,
+    ) -> Option<Smudge> {
+        let full = self.full();
+        let low_memory = self.low_memory();
+        let step = step.unwrap_or_else(|| self.wet_tip_step(&tip));
+        if !self.use_wet_textures || self.pipelines.compute.as_ref()?.wet_textures.is_none() {
+            return None;
+        }
+        if self.smudge.is_none() && !self.begin_smudge(gpu, encoder, &tip.style, tip.layer) {
+            return None;
+        }
+        let settled = self.smudge.as_ref().filter(|s| {
+            s.layer == tip.layer
+                && s.into == s.layer
+                && !s.stalled
+                && s.apart.is_some()
+                && s.carries.len() <= 1
+                && s.passed.is_none()
+        })?;
+        let source = settled.wet_textures.as_ref();
+        let layer = &self.layers.get(&settled.into)?.texture;
+        let second = self.second_stroke.get(gpu).0;
+        let carry = settled.carry.as_ref()?;
+        let mut reach = tip.reach;
+        let mut largest = tip.largest;
+        let (side, amount) = (settled.tile, settled.keeps.amount);
+        let pulls = settled.apart.is_some_and(|(style, ..)| style.wet_pull.is_some());
+        for (stamp, ..) in &settled.pending {
+            let rect = super::in_place_writes(std::slice::from_ref(stamp), full);
+            tip.footprint.include(rect);
+            tip.damage.include(tip_halo(rect, full));
+            reach = reach.union(rect);
+            if pulls {
+                largest = largest.max(stamp.radius);
+                let pickup = plot_reach(stamp, 1, None, full);
+                tip.footprint.include(pickup);
+                reach = reach.union(pickup);
+            }
+        }
+        let reach = preview_reach(reach, full);
+        let wet_fits = |r| WetTextures::fits(sampled_size(r, step), amount, low_memory);
+        if reach.is_empty() || !wet_fits(reach) {
+            return None;
+        }
+        if self.wet_preview.as_ref().is_some_and(|p| p.shown.is_some() || p.second_tip) {
+            return None;
+        }
+        let fits = |r: IRect| self.wet_preview_fits(r, step, carry.size());
+        if !fits(reach) {
+            return None;
+        }
+        let extra_room = |need: u32, old: u32, full: u32, align: u32| {
+            if need <= old { old } else { need.max(old + old / 2).next_multiple_of(align).min(full) }
+        };
+        if self.wet_preview.as_ref().is_none_or(|p| {
+            p.layer.texture.width() < reach.width()
+                || p.layer.texture.height() < reach.height()
+                || p.half_layer.is_some() != (step == 2)
+        }) {
+            let dimension = |needed: u32, full: u32| needed.next_multiple_of(256).min(full);
+            let room =
+                IRect::from_size(dimension(reach.width(), full.width()), dimension(reach.height(), full.height()));
+            let grown = self.wet_preview.as_ref().map_or(room, |p| {
+                IRect::from_size(
+                    extra_room(reach.width(), p.layer.texture.width(), full.width(), 256),
+                    extra_room(reach.height(), p.layer.texture.height(), full.height(), 256),
+                )
+            });
+            let room = [grown, room, reach].into_iter().find(|&r| fits(r))?;
+            let mut preview = WetPreview::new(gpu, layer, second, carry, room, self.wet_preview.as_ref(), step)?;
+            if let Some(old) = self.wet_preview.as_mut() {
+                preview.spare = old.spare.take();
+                preview.buffers = old.buffers.take();
+            }
+            self.wet_preview = Some(preview);
+        }
+        let brush = tip.mask_plot.as_ref().map(|plot| self.wet_brush_views(&plot.style));
+        let keep_paint_plot = tip.keep_paint_plot && self.selection.is_none();
+        let paint_brush = keep_paint_plot.then(|| self.wet_brush_views(&tip.style));
+        let half = self.pipelines.compute.as_ref()?.wet_textures.as_ref()?.half.as_ref().filter(|_| step == 2);
+        let preview = self.wet_preview.as_mut()?;
+        let mut wet = match preview.spare.take() {
+            Some(wet)
+                if wet.step == step
+                    && wet.before.texture().width().saturating_mul(step) >= reach.width()
+                    && wet.before.texture().height().saturating_mul(step) >= reach.height()
+                    && wet.zero.width() >= side
+                    && wet.has_amount == amount =>
+            {
+                wet
+            }
+            spare => {
+                preview.invalidate_tiles();
+                let room = IRect::from_size(
+                    reach.width().next_multiple_of(side).min(full.width()),
+                    reach.height().next_multiple_of(side).min(full.height()),
+                );
+                let grown = spare.as_ref().map_or(room, |w| {
+                    IRect::from_size(
+                        extra_room(reach.width(), w.before.texture().width() * w.step, full.width(), side),
+                        extra_room(reach.height(), w.before.texture().height() * w.step, full.height(), side),
+                    )
+                });
+                let size = [grown, room, reach].into_iter().find(|&r| wet_fits(r))?;
+                drop(spare);
+                WetTextures::with_step(gpu, size, side, amount, step)?
+            }
+        };
+        let origin = |lo: i32, hi: i32, room: u32, old: i32| {
+            let first = preview_ceil((hi - room as i32).max(0)).min(lo);
+            let wanted =
+                if preview.prepared.is_empty() { preview_floor(lo - (room as i32 - (hi - lo)) / 2) } else { old };
+            wanted.clamp(first, lo)
+        };
+        let room = &preview.layer.texture;
+        let x = origin(reach.x0, reach.x1, room.width().min(wet.before.texture().width() * step), preview.bounds.x0);
+        let y = origin(reach.y0, reach.y1, room.height().min(wet.before.texture().height() * step), preview.bounds.y0);
+        if preview.layer_id != Some(tip.layer) || (preview.bounds.x0, preview.bounds.y0) != (x, y) {
+            preview.invalidate_tiles();
+        }
+        wet.bounds = IRect::new(x, y, reach.x1, reach.y1);
+        preview.bounds = wet.bounds;
+        preview.layer_id = Some(tip.layer);
+        tip.footprint.include(self.synthesis_due.intersect(full));
+        tip.footprint.include(self.tip_synthesis.intersect(full));
+        preview.footprint = tip.footprint;
+        preview.damage = tip.damage;
+        let prepared = preview.prepared;
+        let diameter = (2.0 * largest).ceil().max(4.0) as u32;
+        let plot_limit = wet_plot_limit(tip.plots + settled.pending.len(), low_memory).min(diameter);
+        let packed_pickup = plot_limit < diameter.min(super::WET_PLOT_MOST);
+        // Packed pickup mixes against the length of the whole pass, even for its first dab.
+        let same_pass = tip.paint_prefix == tip.plots;
+        let keep_prefix = keep_paint_plot
+            && tip.paint_prefix > 0
+            && !prepared.is_empty()
+            && plot_limit == preview.plot_limit
+            && packed_pickup == preview.packed_pickup
+            && (same_pass || (!packed_pickup && step == 1 && settled.pending.is_empty()))
+            && !preview.sparse_wet
+            && !preview.paint_base_dirty
+            && paint_brush == preview.paint_brush
+            && preview.paint_plot.as_ref().is_some_and(|old| old.same_pending(&settled.pending));
+        preview.paint_prefix = if keep_prefix { tip.paint_prefix } else { 0 };
+        preview.plot_limit = plot_limit;
+        preview.packed_pickup = packed_pickup;
+        preview.keep_paint_plot = keep_paint_plot;
+        preview.paint_brush = paint_brush;
+        preview.paint_base_dirty = false;
+        preview.last_wet_batch =
+            if keep_prefix && preview.paint_plot.as_ref().is_some_and(|p| p.sealed) { super::WET_PASS_MOST } else { 0 };
+        let copy = |encoder: &mut wgpu::CommandEncoder, from, into, rect: IRect| {
+            gpu.copy_texture_to_texture(
+                encoder,
+                copy_at(from, rect.x0, rect.y0),
+                copy_at(into, rect.x0 - x, rect.y0 - y),
+                extent(rect.width(), rect.height()),
+            );
+        };
+        let paint_damage = std::mem::take(&mut preview.paint_damage);
+        for rect in paint_damage.updates(reach, prepared) {
+            copy(encoder, layer, &preview.layer.texture, rect);
+        }
+        let mut mask_damage = std::mem::take(&mut preview.mask_base_damage);
+        let mask_changes = match (&tip.mask_plot, &preview.mask_plot) {
+            (Some(next), Some(old)) if brush == preview.mask_brush => next.changes(old, reach, prepared, &mask_damage),
+            _ => None,
+        };
+        if mask_changes.is_none() {
+            mask_damage.include(preview.mask_damage);
+        }
+        for rect in mask_damage.updates(reach, prepared) {
+            copy(encoder, second, &preview.second.texture, rect);
+        }
+        let mask_tiles = tip.mask_plot.as_ref().map_or(0, |plot| plot.tiles.len());
+        preview.mask_tiles_kept = mask_changes.as_ref().map_or(0, |(_, repaint)| mask_tiles - repaint.len());
+        preview.mask_repaint = mask_changes.map(|(reset, repaint)| {
+            for rect in reset {
+                copy(encoder, second, &preview.second.texture, rect);
+            }
+            repaint
+        });
+        preview.mask_plot = tip.mask_plot;
+        preview.mask_brush = brush;
+        if !keep_prefix
+            && pulls
+            && let Some(plot) = settled.carries.first().filter(|c| c.passes != 0)
+        {
+            let offset = u64::from(plot.passes % 2) * (super::rewind::CARRIED_BYTES / 2);
+            let bytes = u64::from(plot.plot * plot.plot) * 16;
+            encoder.copy_buffer_to_buffer(carry, offset, &preview.carry, offset, bytes);
+        }
+        let mut wet_damage = std::mem::take(&mut preview.wet_damage);
+        if keep_prefix {
+            wet_damage.spans.clear();
+        }
+        let prepared_wet = if preview.sparse_wet { IRect::EMPTY } else { prepared };
+        let mut updates = wet_damage.updates(reach, prepared_wet);
+        preview.sparse_wet = false;
+        if half.is_none() && packed_pickup {
+            let rows = preview.footprint.in_rect(reach);
+            let pixels =
+                |rects: &[IRect]| rects.iter().map(|r| u64::from(r.width()) * u64::from(r.height())).sum::<u64>();
+            if pixels(&rows) < pixels(&updates) {
+                updates = rows;
+                preview.sparse_wet = true;
+            }
+        }
+        let mut copies = Vec::new();
+        let mut sample = |rect: IRect, from: [i32; 2], inputs, empty| {
+            let scaled = sampled_rect(rect, step);
+            if scaled.is_empty() {
+                return;
+            }
+            copies.push(HalfCopy {
+                patch: HalfPatch {
+                    source: [from[0] + scaled.x0 * 2 - rect.x0, from[1] + scaled.y0 * 2 - rect.y0],
+                    dest: [scaled.x0 - x / 2, scaled.y0 - y / 2],
+                    size: [scaled.width(), scaled.height()],
+                    details: [u32::from(amount), u32::from(empty)],
+                },
+                inputs,
+            });
+        };
+        for update in updates {
+            if let Some(source) = source.filter(|_| tiles_of(update, side).all(|at| settled.tiles.contains_key(&at))) {
+                if half.is_some() {
+                    sample(
+                        update,
+                        source.origin_of(update),
+                        [
+                            source.before.texture(),
+                            source.grained.texture(),
+                            source.amount.texture(),
+                            source.shown.texture(),
+                        ],
+                        false,
+                    );
+                } else {
+                    source.copy_into(gpu, encoder, &wet, update);
+                }
+                continue;
+            }
+            let mut tiles = tiles_of(update, side).peekable();
+            while let Some(at) = tiles.next() {
+                let bounds = tile_rect(at, side);
+                let mut rect = bounds.intersect(update);
+                if let Some(tile) = settled.tiles.get(&at) {
+                    // A windowed stroke can still own tiles from the same earlier texture.
+                    while let Some(&(x, y)) = tiles.peek() {
+                        if y != at.1 {
+                            break;
+                        }
+                        let Some(next) = settled.tiles.get(&(x, y)) else { break };
+                        if next.origin != [tile.origin[0] + ((x - at.0) * side) as i32, tile.origin[1]]
+                            || next.before != tile.before
+                            || next.grained != tile.grained
+                            || next.amount != tile.amount
+                            || next.shown != tile.shown
+                        {
+                            break;
+                        }
+                        tiles.next();
+                        rect = rect.union(tile_rect((x, y), side).intersect(update));
+                    }
+                    if half.is_some() {
+                        let from = [tile.origin[0] + rect.x0 - bounds.x0, tile.origin[1] + rect.y0 - bounds.y0];
+                        sample(
+                            rect,
+                            from,
+                            [
+                                &tile.before,
+                                tile.grained.as_ref().unwrap_or(&tile.before),
+                                tile.amount.as_ref().unwrap_or(&tile.before),
+                                tile.shown.as_ref().unwrap_or(&tile.before),
+                            ],
+                            false,
+                        );
+                    } else {
+                        wet.copy_tile_from(gpu, encoder, tile, bounds, rect);
+                    }
+                } else if half.is_some() {
+                    sample(rect, [rect.x0, rect.y0], [layer; 4], true);
+                } else {
+                    let [x, y] = wet.origin_of(rect);
+                    let from = copy_at(layer, rect.x0, rect.y0);
+                    let size = extent(rect.width(), rect.height());
+                    for into in [&wet.before, &wet.grained] {
+                        gpu.copy_texture_to_texture(encoder, from, copy_at(into.texture(), x, y), size);
+                    }
+                    wet.clear_tile(gpu, encoder, rect);
+                }
+            }
+        }
+        if let Some(half) = half {
+            HalfCopy::run(&copies, gpu, encoder, half, &wet);
+        }
+        let tiles = tiles_of(reach, side).map(|at| (at, wet.tile(tile_rect(at, side).intersect(reach)))).collect();
+        preview.prepared = reach;
+        preview.mask_damage = tip.mask;
+        preview.second_tip = tip.second;
+        preview.active = true;
+        let scratch = Smudge {
+            layer: settled.layer,
+            into: settled.into,
+            store: None,
+            carry: Some(preview.carry.clone()),
+            held: None,
+            carries: if keep_prefix {
+                preview.paint_plot.iter().map(|p| p.carry.plain()).collect()
+            } else {
+                settled.carries.iter().map(super::Carry::plain).collect()
+            },
+            resident: settled.resident,
+            wet: settled.wet,
+            keeps: settled.keeps,
+            apart: settled.apart,
+            pending: if keep_prefix { Vec::new() } else { settled.pending.clone() },
+            pass: None,
+            passed: None,
+            tiles,
+            redraw_tiles: Tiles::new(),
+            tile: side,
+            window: None,
+            may_reside_wet: true,
+            wet_textures: Some(wet),
+            frag_window: None,
+            laid: settled.laid,
+            stalled: false,
+            synthesized: IRect::EMPTY,
+            rewind: None,
+            stale: IRect::EMPTY,
+            stale_whole: false,
+        };
+        self.smudge.replace(scratch)
+    }
+
+    pub(super) fn end_wet_preview(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, settled: Smudge) -> bool {
+        let scratch = self.smudge.replace(settled);
+        let (Some(scratch), Some(preview)) = (scratch, self.wet_preview.as_mut()) else { return false };
+        preview.active = false;
+        preview.spare = scratch.wet_textures;
+        let mut rect = scratch.synthesized;
+        preview.wet_damage = std::mem::take(&mut preview.footprint);
+        if scratch.stalled {
+            preview.invalidate_tiles();
+            preview.paint_plot = None;
+        }
+        if !scratch.stalled
+            && !rect.is_empty()
+            && let Some(sampled) = &preview.half_layer
+        {
+            let Some(half) =
+                self.pipelines.compute.as_ref().and_then(|p| p.wet_textures.as_ref()).and_then(|p| p.half.as_ref())
+            else {
+                return false;
+            };
+            let Some(layer) = self.layers.get(&scratch.into) else { return false };
+            rect = tip_halo(rect, preview.prepared);
+            if rect.is_empty() {
+                return false;
+            }
+            let bounds = preview.bounds;
+            let last = sampled_rect(preview.prepared, 2);
+            let mut uniforms = UniformData::default();
+            let regions: Vec<_> = preview
+                .damage
+                .in_rect(rect)
+                .into_iter()
+                .map(|r| {
+                    preview.paint_damage.include(r);
+                    let offset = uniforms.push(&HalfPatch {
+                        source: [bounds.x0, bounds.y0],
+                        dest: [r.x0 - bounds.x0, r.y0 - bounds.y0],
+                        size: [r.width(), r.height()],
+                        details: [(last.x1 - bounds.x0 / 2 - 1) as u32, (last.y1 - bounds.y0 / 2 - 1) as u32],
+                    });
+                    (offset, r)
+                })
+                .collect();
+            if regions.is_empty() {
+                return true;
+            }
+            let device = &gpu.device;
+            let params = super::buffer_init(device, "expand wet tip", &uniforms.data, wgpu::BufferUsages::UNIFORM);
+            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("expand wet tip"),
+                layout: &half.expand_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &params,
+                            offset: 0,
+                            size: NonZeroU64::new(size_of::<HalfPatch>() as u64),
+                        }),
+                    },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&layer.view) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(sampled) },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(&preview.layer.view),
+                    },
+                ],
+            });
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+            pass.set_pipeline(&half.expand);
+            for (offset, r) in regions {
+                pass.set_bind_group(0, &bind, &[offset]);
+                pass.dispatch_workgroups(r.width().div_ceil(8), r.height().div_ceil(8), 1);
+            }
+        }
+        if !scratch.stalled && !rect.is_empty() {
+            preview.shown = Some((scratch.layer, rect));
+            self.dirty = self.dirty.union(rect);
+        }
+        !scratch.stalled
+    }
+
+    pub(super) fn wet_preview_active(&self) -> bool {
+        self.wet_preview.as_ref().is_some_and(|p| p.active)
+    }
+
+    pub(super) fn wet_synthesis_rows(&self, rect: IRect) -> Option<Vec<IRect>> {
+        let preview = self.wet_preview.as_ref().filter(|p| p.active)?;
+        if preview.half_layer.is_some() {
+            return Some(preview.damage.in_rect(rect).into_iter().map(|r| tip_halo(r, rect)).collect());
+        }
+        let rows = preview.footprint.in_rect(rect);
+        let area = |r: IRect| u64::from(r.width()) * u64::from(r.height());
+        (preview.sparse_wet || rows.iter().copied().map(area).sum::<u64>() * 2 < area(rect)).then_some(rows)
+    }
+
+    pub(super) fn half_preview_rect(&self) -> Option<IRect> {
+        self.wet_preview.as_ref().filter(|p| p.active && p.half_layer.is_some()).map(|p| p.prepared)
+    }
+
+    pub(super) fn wet_plot_side(&self) -> u32 {
+        self.wet_preview.as_ref().filter(|p| p.active).map_or(super::WET_PLOT_MOST, |p| p.plot_limit)
+    }
+
+    pub(super) fn wet_second<'a>(&'a self, gpu: &Gpu) -> (&'a wgpu::Texture, &'a wgpu::TextureView) {
+        match self.wet_preview.as_ref().filter(|p| p.active) {
+            Some(p) => (&p.second.texture, &p.second.view),
+            None => self.second_stroke.get(gpu),
+        }
+    }
+
+    pub(super) fn wet_preview_bounds(&self) -> Option<IRect> {
+        self.wet_preview.as_ref().filter(|p| p.active).map(|p| p.bounds)
+    }
+
+    pub(super) fn composite_source(&self, layer: LayerId) -> Option<(&wgpu::TextureView, [i32; 2])> {
+        if let Some(preview) = self.wet_preview.as_ref().filter(|p| p.compositing)
+            && preview.shown.is_some_and(|(painted, _)| painted == layer)
+        {
+            return Some((&preview.layer.view, [preview.bounds.x0, preview.bounds.y0]));
+        }
+        self.layers.get(&layer).map(|layer| (&layer.view, [0; 2]))
+    }
+
+    pub(super) fn composite_with_tip(
+        &mut self,
+        gpu: &Gpu,
+        doc: &super::Document,
+        encoder: &mut wgpu::CommandEncoder,
+        uniforms: &mut UniformData,
+        rect: IRect,
+    ) {
+        let Some(inside) = self
+            .wet_preview
+            .as_ref()
+            .and_then(|p| p.shown.map(|(layer, shown)| (layer, shown.intersect(rect))))
+            .filter(|(layer, r)| !r.is_empty() && self.layers.contains_key(layer))
+            .map(|(_, r)| r)
+        else {
+            self.composite(gpu, doc, encoder, uniforms, rect);
+            return;
+        };
+        for band in super::filter_layers::around(rect, inside) {
+            self.composite(gpu, doc, encoder, uniforms, band);
+        }
+        if let Some(preview) = &mut self.wet_preview {
+            preview.compositing = true;
+        }
+        self.composite(gpu, doc, encoder, uniforms, inside);
+        if let Some(preview) = &mut self.wet_preview {
+            preview.compositing = false;
+        }
     }
 }
 
@@ -680,6 +2068,105 @@ impl Canvas {
         pieces
     }
 
+    pub(super) fn lay_stamp_tiles(
+        &mut self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        params: &mut UniformData,
+        brush: (&wgpu::BindGroup, Option<&wgpu::TextureView>),
+        stamps: impl ExactSizeIterator<Item = (SmudgeUniform, IRect, [f32; 3])>,
+    ) -> Option<IRect> {
+        let pipeline = self.pipelines.compute.as_ref()?.wet_textures.as_ref()?.tiled.as_ref()?;
+        let limit = gpu.device.limits().max_storage_buffer_binding_size;
+        if stamps.len() * super::WET_STAMP_FLOATS * 4 > limit as usize {
+            return None;
+        }
+        let mut packed = Vec::with_capacity(stamps.len());
+        let mut boxes = Vec::with_capacity(stamps.len());
+        let mut head = None;
+        let mut reach = IRect::EMPTY;
+        for (u, rect, mix) in stamps {
+            head.get_or_insert(u);
+            packed.push(super::wet_stamp(&u, mix, [u.paint[0], u.paint[1], u.paint[2]]));
+            boxes.push(rect);
+            reach = reach.union(rect);
+        }
+        let step = if self.half_preview_rect().is_some() { 2 } else { 1 };
+        if reach.is_empty() || (step == 1 && !self.fits_window(reach)) {
+            return None;
+        }
+        let head = head?;
+        if head.count > 0 {
+            let cells = u64::from(head.plot).pow(2) * u64::from(head.count + head.count.div_ceil(16) + 1);
+            if cells > super::WET_PLOTS_TEXELS {
+                return None;
+            }
+            for block in packed.chunks_mut(16) {
+                let transmission = block.iter().map(|w| w[5] * (1.0 - w[6])).product();
+                if let Some(first) = block.first_mut() {
+                    first[30] = transmission;
+                }
+            }
+        }
+        let max_words = u32::try_from(limit / 4).unwrap_or(u32::MAX);
+        let grid = sampled_rect(reach, step);
+        let list = |side| super::stamp_tiles(boxes.iter().map(|&r| sampled_rect(r, step)), 0, grid, 0, side, max_words);
+        // Small tiles let the live, sampled preview skip dabs outside its workgroup.
+        let (side, mut words) = (step == 2)
+            .then(|| list(8).map(|words| (8, words)))
+            .flatten()
+            .or_else(|| list(super::RULE_TILE).map(|words| (super::RULE_TILE, words)))?;
+        let mut groups = [grid.width().div_ceil(8), grid.height().div_ceil(8)];
+        let tiles = grid.width().div_ceil(side) * grid.height().div_ceil(side);
+        let counts = words.get(4..4 + 2 * tiles as usize)?.as_chunks::<2>().0.iter();
+        let occupied = counts.clone().filter(|[_, count]| *count > 0).count() as u32;
+        let groups_per_tile = (side / 8).pow(2);
+        if occupied * groups_per_tile < groups[0] * groups[1]
+            && occupied <= gpu.device.limits().max_compute_workgroups_per_dimension
+            && words.len() + occupied as usize <= max_words as usize
+        {
+            let list: Vec<_> = counts.enumerate().filter_map(|(i, [_, n])| (*n > 0).then_some(i as u32)).collect();
+            let offset = words.len() as u32;
+            *words.get_mut(3)? = offset;
+            words.extend(list);
+            groups = [occupied, groups_per_tile];
+        }
+        let stamps: &[u8] = bytemuck::cast_slice(&packed);
+        let tiles: &[u8] = bytemuck::cast_slice(&words);
+        let slot = &mut self.wet_preview.as_mut()?.buffers;
+        // Queue writes precede the whole submission. Two passes in it need distinct ranges.
+        if slot.as_ref().is_none_or(|s| {
+            s.render == self.renders || s.stamps.size() < stamps.len() as u64 || s.tiles.size() < tiles.len() as u64
+        }) {
+            *slot = Some(PlotBuffers::new(
+                &gpu.device,
+                &pipeline.layout,
+                [stamps.len() as u64, tiles.len() as u64],
+                self.renders,
+            ));
+        }
+        let buffers = slot.as_mut()?;
+        buffers.render = self.renders;
+        gpu.queue.write_buffer(&buffers.stamps, 0, stamps);
+        gpu.queue.write_buffer(&buffers.tiles, 0, tiles);
+        let bind = buffers.bind.clone();
+        let piece = Piece {
+            uniforms: vec![SmudgeUniform {
+                bbox: [reach.x0, reach.y0, reach.x1, reach.y1],
+                run: [0, 0, 0, side.trailing_zeros()],
+                ..head
+            }],
+            dispatches: vec![(Pipe::DepositRun, 0, groups)],
+            listed: 0,
+            reach,
+            writes: reach,
+            work: false,
+            kept: true,
+            carry: 0,
+        };
+        self.lay_window(gpu, encoder, params, &[piece], reach, brush, Some(&bind)).then_some(reach)
+    }
+
     /// Lays `pieces` in order, as many together in one window as fit: through the brush images
     /// `brush` and a dual brush's `second`.
     pub(super) fn lay_pieces(
@@ -710,7 +2197,7 @@ impl Canvas {
                 to += 1;
             }
             let Some(lot) = pieces.get(from..to) else { return };
-            if !self.lay_window(gpu, encoder, params, lot, reach, (brush, second)) {
+            if !self.lay_window(gpu, encoder, params, lot, reach, (brush, second), None) {
                 return;
             }
             from = to;
@@ -727,6 +2214,7 @@ impl Canvas {
         pieces: &[Piece],
         reach: IRect,
         (brush, second): (&wgpu::BindGroup, Option<&wgpu::TextureView>),
+        stamp_tiles: Option<&wgpu::BindGroup>,
     ) -> bool {
         // without compute passes, in fragment passes (see `fragments`)
         if self.pipelines.compute.is_none() {
@@ -737,10 +2225,18 @@ impl Canvas {
         // laid out so that copies into it start where any API places them, where a binding holds
         // that (else as it is, its tiles' parts copied in a row at a time: only a window close to
         // the most a binding holds is that big)
+        let step = if self.half_preview_rect().is_some() { 2 } else { 1 };
         let room = self.smudge_room;
         let halves = self.smudge.as_ref().map_or(1, |s| s.keeps.halves());
-        let fits = |r: IRect| laid_bytes(r).saturating_mul(halves) <= room;
+        let fits = |r: IRect| step == 2 || laid_bytes(r).saturating_mul(halves) <= room;
         let reach = Some(window_reach(reach)).filter(|r| fits(*r)).unwrap_or(reach);
+        if self.wet_preview_active()
+            && let Some(smudge) = self.smudge.as_mut()
+            && (smudge.stalled || smudge.wet_textures.as_ref().is_none_or(|wet| wet.bounds.intersect(reach) != reach))
+        {
+            smudge.stalled = true;
+            return false;
+        }
         // past what a binding holds (a piece the stroke couldn't cut smaller): not laid
         if reach.is_empty() || !fits(reach) {
             log::error!("smudging: {} by {} pixels is past what a binding holds", reach.width(), reach.height());
@@ -749,6 +2245,15 @@ impl Canvas {
         let each: Vec<IRect> = pieces.iter().map(|p| p.writes.intersect(reach)).collect();
         let writes = each.iter().fold(IRect::EMPTY, |r, w| r.union(*w));
         let (work, kept) = pieces.iter().fold((false, false), |(w, k), p| (w || p.work, k || p.kept));
+        if let Some(preview) = self.wet_preview.as_mut().filter(|p| !p.prepared.is_empty()) {
+            for piece in pieces.iter().filter(|p| p.work) {
+                preview.paint_damage.include(piece.writes.intersect(reach));
+            }
+            if !preview.active && (work || kept) {
+                preview.wet_damage.include(writes);
+                preview.paint_base_dirty = true;
+            }
+        }
         let count: usize = pieces.iter().map(|p| p.uniforms.len()).sum();
         self.smudge_uniform_room(gpu, params, count + 1);
         // the layer as it was is read by a glaze, paint laid apart and paint put together, else
@@ -767,7 +2272,7 @@ impl Canvas {
                         p.writes == writes && matches!(p.dispatches.as_slice(), [(Pipe::Synthesize, _, _)])
                     })));
         self.keep_for_tip(gpu, encoder, writes);
-        let resident_textures = self.reserve_wet_region(gpu, encoder, reach);
+        let resident_textures = self.wet_preview_active() || self.reserve_wet_region(gpu, encoder, reach);
         let ready = if resident_textures {
             self.wet_textures_in(gpu, encoder, reach, &each)
         } else {
@@ -777,7 +2282,8 @@ impl Canvas {
             return false;
         }
         let from_image = pieces.iter().any(|p| p.uniforms.iter().any(|u| u.source_image == 1));
-        let Some(smudge) = self.smudge.as_ref() else { return false };
+        let paper = self.paper_look();
+        let Some(smudge) = self.smudge.as_mut() else { return false };
         // (never begun without them: see `Canvas::smudges`)
         let Some(compute) = self.pipelines.compute.as_ref() else { return false };
         let Some(carry) = smudge.carry.as_ref() else { return false };
@@ -794,53 +2300,78 @@ impl Canvas {
         };
         let spare = &self.smudge_spare;
         let view = |binding, tex| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(tex) };
-        let (layout, pipelines, before_view, mut entries) =
-            if let (Some(wet), Some(pipelines)) = (&smudge.wet_textures, &compute.wet_textures) {
-                let Some(layer) = self.layers.get(&smudge.into) else { return false };
-                (
-                    &pipelines.layout,
-                    Some(pipelines),
-                    &wet.before,
-                    vec![view(1, &layer.view), view(3, &wet.grained), view(4, &wet.amount), view(10, &wet.shown)],
-                )
+        let buffers = [&self.smudge_params, carry, &self.wet_params];
+        let (bind, pipelines) = if let (Some(wet), Some(pipelines)) = (&mut smudge.wet_textures, &compute.wet_textures)
+        {
+            let layer_view = if let Some(preview) = self.wet_preview.as_ref().filter(|p| p.active) {
+                preview.half_layer.as_ref().unwrap_or(&preview.layer.view)
+            } else if let Some(layer) = self.layers.get(&smudge.into) {
+                &layer.view
             } else {
-                let Some(window) = smudge.window.as_ref() else { return false };
-                (
-                    &compute.smudge_layout,
-                    None,
-                    &window.before_view,
-                    vec![
-                        wgpu::BindGroupEntry { binding: 1, resource: window.work.as_entire_binding() },
-                        wgpu::BindGroupEntry {
-                            binding: 3,
-                            resource: window.grained.as_ref().unwrap_or(&spare[0]).as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 4,
-                            resource: window.amount.as_ref().unwrap_or(&spare[1]).as_entire_binding(),
-                        },
-                    ],
-                )
+                return false;
             };
-        entries.extend([
-            uniform(0, &self.smudge_params, SMUDGE_UNIFORM_SIZE),
-            wgpu::BindGroupEntry { binding: 2, resource: carry.as_entire_binding() },
-            uniform(5, &self.wet_params, super::WET_PASS_SIZE),
-            view(6, second.unwrap_or(before_view)),
-            view(7, before_view),
-            view(8, smudge.passed.as_ref().map_or(before_view, |p| &p.1)),
-            view(9, if from_image { &self.composite_view } else { before_view }),
-            view(11, &self.paper_view),
-        ]);
-        let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("smudge"),
-            layout,
-            entries: &entries,
-        });
+            let views = [
+                layer_view,
+                second.unwrap_or(&wet.before),
+                smudge.passed.as_ref().map_or(&wet.before, |p| &p.1),
+                if from_image { &self.composite_view } else { &wet.before },
+                &self.paper_view,
+            ];
+            if wet.bind.as_ref().is_none_or(|bind| !bind.buffers.iter().eq(buffers) || !bind.views.iter().eq(views)) {
+                let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("resident wet paint"),
+                    layout: &pipelines.layout,
+                    entries: &[
+                        uniform(0, buffers[0], SMUDGE_UNIFORM_SIZE),
+                        view(1, views[0]),
+                        wgpu::BindGroupEntry { binding: 2, resource: carry.as_entire_binding() },
+                        view(3, &wet.grained),
+                        view(4, &wet.amount),
+                        uniform(5, buffers[2], super::WET_PASS_SIZE),
+                        view(6, views[1]),
+                        view(7, &wet.before),
+                        view(8, views[2]),
+                        view(9, views[3]),
+                        view(10, &wet.shown),
+                        view(11, views[4]),
+                    ],
+                });
+                wet.bind = Some(WetBind { buffers: buffers.map(Clone::clone), views: views.map(Clone::clone), group });
+            }
+            let Some(bind) = &wet.bind else { return false };
+            (bind.group.clone(), Some(pipelines))
+        } else {
+            let Some(window) = smudge.window.as_ref() else { return false };
+            let before_view = &window.before_view;
+            let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("smudge"),
+                layout: &compute.smudge_layout,
+                entries: &[
+                    uniform(0, buffers[0], SMUDGE_UNIFORM_SIZE),
+                    wgpu::BindGroupEntry { binding: 1, resource: window.work.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: carry.as_entire_binding() },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: window.grained.as_ref().unwrap_or(&spare[0]).as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: window.amount.as_ref().unwrap_or(&spare[1]).as_entire_binding(),
+                    },
+                    uniform(5, buffers[2], super::WET_PASS_SIZE),
+                    view(6, second.unwrap_or(before_view)),
+                    view(7, before_view),
+                    view(8, smudge.passed.as_ref().map_or(before_view, |p| &p.1)),
+                    view(9, if from_image { &self.composite_view } else { before_view }),
+                    view(11, &self.paper_view),
+                ],
+            });
+            (bind, None)
+        };
         let stride = row_bytes(reach.width()) / 4;
         let origin = smudge.wet_textures.as_ref().map_or([reach.x0, reach.y0], |w| [w.bounds.x0, w.bounds.y0]);
-        // the paper as it is now, which each wet stamp takes as it lays
-        let paper = self.paper_look();
+        let target_origin =
+            self.wet_preview.as_ref().filter(|p| p.active).map_or([0; 2], |p| [p.bounds.x0, p.bounds.y0]);
         let begin = |encoder: &mut wgpu::CommandEncoder| {
             let mut pass = encoder
                 .begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("smudge"), timestamp_writes: None })
@@ -858,22 +2389,74 @@ impl Canvas {
             let offsets: Vec<u32> = piece
                 .uniforms
                 .iter()
-                .map(|u| params.push(&SmudgeUniform { origin, stride, rows: reach.height(), paper, ..*u }))
+                .map(|u| {
+                    let mut run = u.run;
+                    run[2] = step - 1;
+                    params.push(&SmudgeUniform {
+                        origin,
+                        target_origin,
+                        stride,
+                        rows: reach.height(),
+                        paper,
+                        run,
+                        ..*u
+                    })
+                })
                 .collect();
-            for &(pipe, which, [x, y]) in &piece.dispatches {
-                let Some(&offset) = offsets.get(which) else { continue };
+            for &(pipe, which, [mut x, mut y]) in &piece.dispatches {
+                let Some((&offset, u)) = offsets.get(which).zip(piece.uniforms.get(which)) else { continue };
                 pass.set_bind_group(0, &bind, &[offset, piece.listed]);
-                pass.set_pipeline(match pipe {
-                    Pipe::Carry => &compute.smudge_carry,
-                    Pipe::Dull => &compute.smudge_dull,
-                    Pipe::BlurDown => &compute.smudge_blur_down,
-                    Pipe::BlurAcross => &compute.smudge_blur_across,
-                    Pipe::Deposit => pipelines.map_or(&compute.smudge_deposit, |p| &p.deposit),
-                    Pipe::DepositRun => pipelines.map_or(&compute.smudge_deposit_run, |p| &p.deposit_run),
-                    Pipe::Synthesize => pipelines.map_or(&compute.smudge_synthesize, |p| &p.synthesize),
-                    Pipe::WetPlots => pipelines.map_or(&compute.smudge_wet_plots, |p| &p.plots),
-                });
-                pass.dispatch_workgroups(x, y, 1);
+                if matches!(pipe, Pipe::WetPlots)
+                    && u.plot <= 32
+                    && u.count >= 16
+                    && let Some(p) = pipelines
+                {
+                    let span = |shift: u32| {
+                        let from = (u.part >> shift) & 255u32;
+                        let end = ((u.part >> (shift + 16)) & 255u32).min(u.plot);
+                        end.saturating_sub(from).div_ceil(2)
+                    };
+                    pass.set_pipeline(&p.pickup);
+                    pass.dispatch_workgroups(span(0), span(8), 1);
+                    self.dispatched.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    continue;
+                }
+                if let Some((bins, p)) = stamp_tiles.zip(pipelines.and_then(|p| p.tiled.as_ref())) {
+                    pass.set_bind_group(2, bins, &[]);
+                    if u.count > 0 {
+                        let blocks = u.count.div_ceil(16);
+                        for (pipe, width, depth) in [(&p.pickup, 2, blocks), (&p.carries, 8, 1), (&p.plots, 8, blocks)]
+                        {
+                            pass.set_pipeline(pipe);
+                            pass.dispatch_workgroups(u.plot.div_ceil(width), u.plot.div_ceil(width), depth);
+                        }
+                        self.dispatched.fetch_add(3, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    pass.set_pipeline(&p.deposit);
+                } else {
+                    pass.set_pipeline(match pipe {
+                        Pipe::Carry => &compute.smudge_carry,
+                        Pipe::Dull => &compute.smudge_dull,
+                        Pipe::BlurDown => &compute.smudge_blur_down,
+                        Pipe::BlurAcross => &compute.smudge_blur_across,
+                        Pipe::Deposit => pipelines.map_or(&compute.smudge_deposit, |p| &p.deposit),
+                        Pipe::DepositRun => pipelines.map_or(&compute.smudge_deposit_run, |p| &p.deposit_run),
+                        Pipe::Synthesize => pipelines.map_or(&compute.smudge_synthesize, |p| &p.synthesize),
+                        Pipe::WetPlots => pipelines.map_or(&compute.smudge_wet_plots, |p| &p.plots),
+                    });
+                }
+                if step == 2
+                    && stamp_tiles.is_none()
+                    && matches!(pipe, Pipe::Deposit | Pipe::DepositRun | Pipe::Synthesize)
+                {
+                    let [a, b, c, d] = u.bbox;
+                    let grid = sampled_rect(IRect::new(a, b, c, d), step);
+                    x = grid.width().div_ceil(8);
+                    y = grid.height().div_ceil(8);
+                }
+                if x != 0 && y != 0 {
+                    pass.dispatch_workgroups(x, y, 1);
+                }
                 self.dispatched.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
         }
@@ -916,6 +2499,7 @@ impl Canvas {
     fn reserve_wet_region(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, reach: IRect) -> bool {
         let full = self.full();
         let low_memory = self.low_memory();
+        let room = if self.resident_budget == 0 { 128 << 20 } else { (self.resident_budget / 16).min(128 << 20) };
         let Some(smudge) = self.smudge.as_mut().filter(|s| s.may_reside_wet && !s.stalled) else { return false };
         let side = smudge.tile;
         let step = side as i32;
@@ -929,9 +2513,12 @@ impl Canvas {
         let need = reached.union(kept);
         let spare = IRect::new(need.x0 - step, need.y0 - step, need.x1 + step, need.y1 + step).intersect(full);
         let amount = smudge.keeps.amount;
+        // Keep the usual allocation for short strokes. A long stroke can grow past
+        // it if the device has room for the settled paint.
+        let can_grow = !low_memory && !WetTextures::fits(need, amount, false);
         let next = [full, spare, need]
             .into_iter()
-            .find(|&r| WetTextures::fits(r, amount, low_memory))
+            .find(|&r| WetTextures::fits(r, amount, low_memory) || (can_grow && WetTextures::bytes(r, amount) <= room))
             .and_then(|r| WetTextures::new(gpu, r, side, amount));
         let previous = smudge.wet_textures.take();
         let Some(next) = next else {
@@ -1397,28 +2984,19 @@ impl Canvas {
             None => Some(smudge.into),
         };
         let Some(layer) = id.and_then(|id| self.layers.get(&id)) else { return };
-        // as it is where the stroke hasn't written, then its tiles
-        gpu.copy_texture_to_texture(
-            encoder,
-            copy_at(&layer.texture, rect.x0, rect.y0),
-            copy_at(into, 0, 0),
-            extent(rect.width(), rect.height()),
-        );
         for at in tiles_of(rect, smudge.tile) {
-            let Some(tile) = smudge.tiles.get(&at) else { continue };
-            let kept = match also {
-                Some(k) => tile.more.get(k),
-                None => Some(&tile.before),
-            };
-            let Some(kept) = kept else { continue };
             let t = tile_rect(at, smudge.tile);
             let r = t.intersect(rect);
-            if r.is_empty() {
-                continue;
-            }
+            let from = smudge.tiles.get(&at).and_then(|tile| {
+                let kept = match also {
+                    Some(k) => tile.more.get(k)?,
+                    None => &tile.before,
+                };
+                Some(copy_at(kept, r.x0 - t.x0 + tile.origin[0], r.y0 - t.y0 + tile.origin[1]))
+            });
             gpu.copy_texture_to_texture(
                 encoder,
-                copy_at(kept, r.x0 - t.x0 + tile.origin[0], r.y0 - t.y0 + tile.origin[1]),
+                from.unwrap_or_else(|| copy_at(&layer.texture, r.x0, r.y0)),
                 copy_at(into, r.x0 - rect.x0, r.y0 - rect.y0),
                 extent(r.width(), r.height()),
             );

@@ -27,6 +27,270 @@ fn ms(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0
 }
 
+fn recorded_samples(path: &str) -> Vec<PenSample> {
+    let text = std::fs::read_to_string(path).expect("read pen recording");
+    let samples: Vec<_> = text
+        .lines()
+        .map(|line| {
+            let mut values = line.split_ascii_whitespace().map(|v| v.parse::<f64>().expect("pen value"));
+            let mut next = || values.next().expect("short pen sample");
+            PenSample {
+                time_ms: next(),
+                x: next() as f32,
+                y: next() as f32,
+                pressure: next() as f32,
+                tilt: next() as f32,
+                orientation: next() as f32,
+                roll: 0.0,
+            }
+        })
+        .collect();
+    assert!(samples.len() >= 2 && samples.windows(2).all(|w| w[0].time_ms <= w[1].time_ms));
+    samples
+}
+
+#[test]
+fn the_smoothing_sliders_change_the_painted_freehand_line() {
+    let side = 1152;
+    let Some(s) = session(side, side) else { return };
+    let brushes = s.brush_library();
+    let point = |i: usize| {
+        let t = i as f32 / 150.0;
+        let angle = std::f32::consts::TAU * t;
+        let y = (3.7 * angle).sin() + 0.2 * (7.0 * angle + 0.5).sin();
+        let fade = (12.0 * t.min(1.0 - t)).clamp(0.0, 1.0);
+        PenSample { pressure: 0.75, ..crate::tests::sample(75.0 + 1000.0 * t, 576.0 + 40.0 * fade * y, i as f64 * 8.0) }
+    };
+    let amplitude = |paper: &[u8], image: &[u8]| {
+        let mut centers = Vec::new();
+        for x in (175..975).step_by(5) {
+            let mut ink = 0.0;
+            let mut moment = 0.0;
+            for y in 370..780 {
+                let offset = 4 * (y * side as usize + x);
+                let w = f64::from(paper[offset].saturating_sub(image[offset]).saturating_sub(4));
+                ink += w;
+                moment += w * (y as f64 - 576.0);
+            }
+            if ink > 20.0 {
+                centers.push(moment / ink);
+            }
+        }
+        assert!(centers.len() > 140, "only {} columns contain paint", centers.len());
+        let mean = centers.iter().sum::<f64>() / centers.len() as f64;
+        (centers.iter().map(|y| (y - mean).powi(2)).sum::<f64>() / centers.len() as f64).sqrt()
+    };
+    for name in ["Mossbank", "Swallow"] {
+        let b = brushes.iter().flat_map(|set| &set.brushes).find(|b| b.name == name).unwrap();
+        assert!(s.select_brush(b.set, b.index));
+        s.set_brush_size(0.31);
+        s.set_color(0.0, 0.0, 0.0);
+        let mut levels = Vec::new();
+        for level in [0.0, 0.5, 1.0] {
+            s.set_input_settings(level, level, level, 0.0, true, vec![]);
+            let paper = composite(&s);
+            s.touch_down(1, PointerKind::Stylus, vec![point(0)]);
+            for i in (1..150).step_by(3) {
+                s.touch_moves(vec![crate::touch::TouchMove { id: 1, samples: (i..=i + 2).map(point).collect() }]);
+                s.stroke_predict(vec![point((i + 3).min(150))]);
+                let mut st = s.shared.lock();
+                st.draw_ahead();
+                let st = &mut *st;
+                st.canvas.as_mut().unwrap().render(st.gpu.as_ref().unwrap(), &mut st.doc, None);
+            }
+            let live = amplitude(&paper, &composite(&s));
+            s.touch_up(1, vec![point(150)]);
+            let mut saved = composite(&s);
+            for _ in 0..64 {
+                if !s.shared.lock().canvas.as_ref().unwrap().lays_over_frames() {
+                    break;
+                }
+                saved = composite(&s);
+            }
+            assert!(!s.shared.lock().canvas.as_ref().unwrap().lays_over_frames());
+            let lifted = amplitude(&paper, &saved);
+            println!("{name} {level:.1} live {live:.2} px, saved {lifted:.2} px");
+            levels.push([live, lifted]);
+            s.undo();
+        }
+        for k in 0..2 {
+            assert!(levels[1][k] < 0.5 * levels[0][k] && levels[2][k] < 0.5 * levels[0][k], "{name}: {levels:?}");
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn recorded_wet_pixels() {
+    use procraft_engine::{geom::IRect, profile::Profile};
+    let mut samples = recorded_samples(&std::env::var("HEAVY_TRACE").expect("pen recording"));
+    let detail = std::env::var_os("HEAVY_LIVE_DETAIL").is_some();
+    let name = std::env::var("HEAVY_BRUSHES").expect("brush name");
+    let gpu = procraft_gpu::Gpu::headless().expect("replay GPU");
+    let dimension = |key, default| std::env::var(key).ok().and_then(|value| value.parse().ok()).unwrap_or(default);
+    let (width, height) = (dimension("HEAVY_W", 3840), dimension("HEAVY_H", 2160));
+    let batch = dimension("HEAVY_PIXEL_BATCH", 32).max(1) as usize;
+    let s = crate::CanvasSession::new(width, height);
+    let separate = std::env::var("HEAVY_SEPARATE_PREVIEW").as_deref() != Ok("0");
+    {
+        let mut st = s.shared.lock();
+        st.window_size = (width, height);
+        st.view = Some(View::fit((width, height), (width, height)));
+        st.gpu = Some(gpu.clone());
+        st.ensure_canvas();
+        st.canvas.as_mut().unwrap().set_separate_wet_previews(separate);
+    }
+    let library = s.brush_library();
+    let b = library.iter().flat_map(|set| &set.brushes).find(|b| b.name == name).expect("recorded brush");
+    s.select_brush(b.set, b.index);
+    crate::big_pictures::wait_for_big_pictures(std::time::Duration::from_secs(60));
+    s.set_brush_size(0.31);
+    s.set_color(0.2, 0.45, 0.8);
+    let setting = |key, default| std::env::var(key).map_or(default, |s| s.parse::<f32>().expect("smoothing amount"));
+    s.set_input_settings(
+        setting("HEAVY_STAB", 0.50757045),
+        setting("HEAVY_MOTION", 0.29438603),
+        setting("HEAVY_EXPRESSION", 0.5703008),
+        0.0,
+        true,
+        Vec::new(),
+    );
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("pen replay window"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    let started = Instant::now();
+    let frame = || s.draw(&view, format, (width, height), Profile::Srgb, started);
+    let read = |r| {
+        let read = s.shared.lock().canvas.as_ref().unwrap().start_reading_composite_part(&gpu, r).unwrap();
+        read.pixels().unwrap()
+    };
+    let full = IRect::from_size(width, height);
+    frame();
+    if std::env::var_os("HEAVY_UNDERPAINT").is_some() {
+        let shift = |p: PenSample| PenSample { x: p.x + 12.0, y: p.y + 5.0, ..p };
+        s.set_color(0.85, 0.17, 0.12);
+        s.touch_down(1, PointerKind::Stylus, vec![shift(samples[0])]);
+        for group in samples[1..samples.len() - 1].chunks(32) {
+            s.touch_moves(vec![crate::touch::TouchMove { id: 1, samples: group.iter().copied().map(shift).collect() }]);
+        }
+        s.touch_up(1, vec![shift(*samples.last().unwrap())]);
+        loop {
+            frame();
+            if !s.shared.lock().canvas.as_ref().unwrap().lays_over_frames() {
+                break;
+            }
+        }
+        s.set_color(0.2, 0.45, 0.8);
+        let offset = samples.last().unwrap().time_ms - samples[0].time_ms + 500.0;
+        for s in &mut samples {
+            s.time_ms += offset;
+        }
+    }
+    let blank = read(full);
+    let background = blank.as_chunks::<4>().0;
+    let ink = |p: &[u8], bg: &[u8]| p[..3].iter().zip(bg).any(|(a, b)| a.abs_diff(*b) > 6);
+    s.touch_down(1, PointerKind::Stylus, vec![samples[0]]);
+    let (mut frames, mut missing, mut gaps) = (0, 0, Vec::new());
+    let predict = std::env::var("HEAVY_PREDICT").as_deref() == Ok("1");
+    for (i, group) in samples[1..samples.len() - 1].chunks(batch).enumerate() {
+        s.touch_moves(vec![crate::touch::TouchMove { id: 1, samples: group.to_vec() }]);
+        if predict {
+            let next = 1 + i * batch + group.len();
+            s.stroke_predict(samples[next..(next + 2).min(samples.len())].to_vec());
+        }
+        frame();
+        let pen = group.last().unwrap();
+        let (x, y) = (pen.x.round() as i32, pen.y.round() as i32);
+        let patch = IRect::new(x - 96, y - 96, x + 97, y + 97).intersect(full);
+        if patch.is_empty() {
+            continue;
+        }
+        let pixels = read(patch);
+        let mut nearest = f32::INFINITY;
+        for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+            let px = patch.x0 + (i % patch.width() as usize) as i32;
+            let py = patch.y0 + (i / patch.width() as usize) as i32;
+            let offset = (py as usize * width as usize + px as usize) * 4;
+            if ink(pixel, &blank[offset..offset + 4]) {
+                nearest = nearest.min((px as f32 - pen.x).hypot(py as f32 - pen.y));
+            }
+        }
+        frames += 1;
+        if nearest.is_infinite() {
+            missing += 1;
+            println!("  no ink near the pen at {:.1} ms (frame {frames})", pen.time_ms);
+        }
+        if detail {
+            let all = read(full);
+            let covered = all.as_chunks::<4>().0.iter().zip(background).filter(|&(p, bg)| ink(p, bg)).count();
+            let mut st = s.shared.lock();
+            let tip = st.stroke.as_mut().and_then(|b| b.filtered_tip_position());
+            let at = procraft_engine::geom::Vec2::new(pen.x, pen.y);
+            let plots = st.tip_plots.each_ref().map(|p| {
+                let gap = p.iter().map(|s| s.center.distance(at) - s.radius).fold(f32::INFINITY, f32::min);
+                (p.len(), gap)
+            });
+            println!(
+                "  {:.1} ms: canvas ink {covered}, pen pressure {:.3}, gap {nearest:.1}, tip {:?}, plots {plots:?}",
+                pen.time_ms,
+                pen.pressure,
+                tip.map(|p| p.distance(at))
+            );
+        }
+        gaps.push(nearest);
+    }
+    let before = read(full);
+    s.touch_up(1, vec![*samples.last().unwrap()]);
+    let mut lifting = Vec::new();
+    for _ in 0..500 {
+        frame();
+        if !s.shared.lock().canvas.as_ref().unwrap().lays_over_frames() {
+            break;
+        }
+        let pixels = read(full);
+        let covered = pixels.as_chunks::<4>().0.iter().zip(background).filter(|&(p, bg)| ink(p, bg)).count();
+        lifting.push((covered, pixels == before));
+    }
+    assert!(!s.shared.lock().canvas.as_ref().unwrap().lays_over_frames());
+    let after = read(full);
+    if let Ok(path) = std::env::var("HEAVY_PIXELS_OUT") {
+        std::fs::write(format!("{path}-live.rgba"), &before).unwrap();
+        std::fs::write(format!("{path}-saved.rgba"), &after).unwrap();
+    }
+    let (mut live_ink, mut final_ink, mut lost, mut gained, mut changed) = (0, 0, 0, 0, 0);
+    for ((a, b), bg) in before.as_chunks::<4>().0.iter().zip(after.as_chunks::<4>().0).zip(background) {
+        let (live, kept) = (ink(a, bg), ink(b, bg));
+        live_ink += usize::from(live);
+        final_ink += usize::from(kept);
+        lost += usize::from(live && !kept);
+        gained += usize::from(!live && kept);
+        changed += usize::from((live || kept) && ink(a, b));
+    }
+    gaps.sort_by(f32::total_cmp);
+    println!(
+        "{name}: {missing}/{frames} frames without ink in the pen patch; median nearest ink {:.1}px, p95 {:.1}px",
+        gaps[frames / 2],
+        gaps[frames * 95 / 100]
+    );
+    println!(
+        "inked pixels before lift {live_ink}, after {final_ink}, lost {lost}, gained {gained}, changed by >6 levels {changed}"
+    );
+    if let Some(least) = lifting.iter().map(|(count, _)| count).min() {
+        println!("during lift {} frames, fewest inked pixels {least}", lifting.len());
+        assert!(lifting.iter().all(|(_, same)| *same), "published a partially committed stroke");
+    }
+    assert!(live_ink > 0 && final_ink > 0);
+}
+
 /// The `k`th sample of the stroke (a pen at 240 Hz): back and forth across the canvas fitted in a
 /// 2560 × 1600 window, a slow wave up and down, pressure rising and falling.
 fn point(k: usize, width: f32, height: f32) -> PenSample {
@@ -543,6 +807,13 @@ fn heavy_rule_pixels() {
     let names = env("HEAVY_BRUSHES", "");
     let side = 768u32;
     let Some(s) = session(side, side) else { return };
+    let smoothing = env("HEAVY_RULE_SMOOTHING", "0") == "1";
+    if smoothing {
+        s.set_input_settings(0.50757045, 0.29438603, 0.5703008, 0.0, true, Vec::new());
+        if let Some(canvas) = s.shared.lock().canvas.as_mut() {
+            canvas.set_tips_ahead(env("HEAVY_TIPS", "1") == "1");
+        }
+    }
     let mut out = std::fs::File::create(env("HEAVY_PIXELS_OUT", "rule-pixels.bin")).unwrap();
     let library = s.brush_library();
     let by_rule = |b: &procraft_engine::brush::Brush| matches!(b.rendering, Rendering::Gradual | Rendering::Capped);
@@ -570,16 +841,25 @@ fn heavy_rule_pixels() {
         for size in [0.25f32, 0.7, 1.0] {
             s.set_brush_size(size);
             s.set_color(0.2, 0.45, 0.8);
+            let check_tip =
+                smoothing && env("HEAVY_TIPS", "1") == "1" && matches!(b.name.as_str(), "Mossbank" | "Swallow");
+            let paper = check_tip.then(|| composite(&s));
             s.stroke_begin(PointerKind::Stylus, vec![point(0)]);
             let mut mid = Vec::new();
             for e in 1..300 {
                 s.stroke_add(vec![point(2 * e - 1), point(2 * e)]);
                 if e % 3 == 0 {
+                    if smoothing {
+                        s.shared.lock().draw_ahead();
+                    }
                     let pic = composite(&s);
                     if e == 150 {
                         mid = pic;
                     }
                 }
+            }
+            if let Some(paper) = paper {
+                assert!(mid != paper, "{} at {size} left the live canvas empty", b.name);
             }
             s.stroke_end(vec![]);
             composite(&s);
@@ -596,7 +876,7 @@ fn heavy_rule_pixels() {
             drawn += 1;
         }
     }
-    println!("{drawn} strokes written");
+    println!("{drawn} strokes written, smoothing {smoothing}");
 }
 
 /// A stroke's frames one after another as fast as they go, the GPU waited for only at the end (so
@@ -972,8 +1252,8 @@ fn heavy_session() {
 #[test]
 #[ignore]
 fn heavy_realtime() {
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, mpsc};
     use std::time::Duration;
     let env = |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.to_owned());
     let name = env("HEAVY_BRUSHES", "Verbena");
@@ -981,11 +1261,29 @@ fn heavy_realtime() {
     let strokes: usize = env("HEAVY_STROKES", "40").parse().unwrap_or(40);
     let stroke_ms: f64 = env("HEAVY_STROKE_MS", "900").parse().unwrap_or(900.0);
     let rate: f64 = env("HEAVY_RATE", "120").parse().unwrap_or(120.0);
+    let smoothing = |name| env(name, "0").parse().unwrap_or(0.0);
+    let stab = smoothing("HEAVY_STAB");
+    let motion = smoothing("HEAVY_MOTION");
+    let expression = smoothing("HEAVY_EXPRESSION");
+    let pressure_min = env("HEAVY_PRESSURE_MIN", "0.5").parse().unwrap_or(0.5f32);
+    let pressure_max = env("HEAVY_PRESSURE_MAX", "0.95").parse().unwrap_or(0.95f32);
+    let batch = env("HEAVY_BATCH", "1").parse::<usize>().unwrap_or(1).max(1);
+    let predict = env("HEAVY_PREDICT", "0") == "1";
+    let touch = env("HEAVY_TOUCH", "0") == "1";
+    let path = env("HEAVY_PATH", "bands");
+    let line = path == "line";
+    let profile = env("HEAVY_PROFILE", "0") == "1";
+    assert!(!line || strokes == 1, "the pen-gap replay needs a blank canvas");
     let (width, height): (u32, u32) =
         (env("HEAVY_W", "2560").parse().unwrap_or(2560), env("HEAVY_H", "1600").parse().unwrap_or(1600));
     crate::big_pictures::ASIDE.with(|a| a.set(true));
     let Ok(gpu) = procraft_gpu::Gpu::headless() else { return };
     let s = crate::CanvasSession::new(width, height);
+    let screen = if env("HEAVY_SCREEN_P3", "0") == "1" {
+        procraft_engine::profile::Profile::DisplayP3
+    } else {
+        procraft_engine::profile::Profile::Srgb
+    };
     {
         let mut st = s.shared.lock();
         st.window_size = (width, height);
@@ -1002,8 +1300,14 @@ fn heavy_realtime() {
     s.select_brush(b.set, b.index);
     crate::big_pictures::wait_for_big_pictures(std::time::Duration::from_secs(60));
     s.set_brush_size(size);
+    s.set_input_settings(stab, motion, expression, 0.0, true, Vec::new());
+    if let Some(c) = s.shared.lock().canvas.as_mut() {
+        c.set_tips_ahead(env("HEAVY_TIPS", "1") == "1");
+        c.set_separate_wet_previews(env("HEAVY_SEPARATE_PREVIEW", "1") == "1");
+    }
     let stop = Arc::new(AtomicBool::new(false));
     let started = Instant::now();
+    let (ready, prepared) = mpsc::channel();
     let frames = {
         let (s, stop) = (s.clone(), stop.clone());
         std::thread::spawn(move || {
@@ -1020,7 +1324,21 @@ fn heavy_realtime() {
                 view_formats: &[],
             });
             let view = texture.create_view(&Default::default());
+            let mid_y = (height / 2) as i32;
+            let strip = procraft_engine::geom::IRect::new(0, mid_y - 32, width as i32, mid_y + 32);
+            let read_strip = || {
+                let read = s.shared.lock().canvas.as_ref().unwrap().start_reading_composite_part(&gpu, strip).unwrap();
+                read.pixels().unwrap()
+            };
+            let blank = line.then(|| {
+                s.draw(&view, format, (width, height), screen, started);
+                read_strip()
+            });
             let mut taken = Vec::new();
+            let mut previous = (0, 0);
+            let mut work_buffer_most = 0;
+            let (mut pieces_before, mut pieces_most) = (0, 0);
+            let _ = ready.send(());
             while !stop.load(Ordering::Relaxed) {
                 let queued = s.shared.lock().canvas.as_ref().map(|c| c.queued_work()).unwrap_or_default();
                 let t = Instant::now();
@@ -1033,28 +1351,85 @@ fn heavy_realtime() {
                 }
                 let locked = ms(t);
                 let d = Instant::now();
-                s.draw(&view, format, (width, height), procraft_engine::profile::Profile::Srgb, started);
-                let drew = ms(d);
+                let (input_ms, tip_ms, queued_preview) = if profile {
+                    let mut st = s.shared.lock();
+                    s.shared.take_queued_input(&mut st);
+                    let input = ms(d);
+                    let ahead = Instant::now();
+                    st.draw_ahead();
+                    let tip = ms(ahead);
+                    (input, tip, st.canvas.as_ref().map(|c| c.queued_work()).unwrap_or_default())
+                } else {
+                    (0.0, 0.0, String::new())
+                };
+                let drawing = Instant::now();
+                s.draw(&view, format, (width, height), screen, started);
+                let drew = ms(drawing);
+                let (tip, separate, reuse, half) =
+                    s.shared.lock().canvas.as_ref().map_or((previous, false, (0, 0), false), |c| {
+                        if profile {
+                            work_buffer_most = work_buffer_most.max(c.work_buffer_bytes());
+                            let pieces = c.pieces_sent();
+                            pieces_most = pieces_most.max(pieces.saturating_sub(pieces_before));
+                            pieces_before = pieces;
+                        }
+                        (c.tip_work().1, c.has_separate_wet_preview(), c.wet_preview_reuse(), c.has_half_wet_preview())
+                    });
+                let (given, laid) = (tip.0 - previous.0, tip.1 - previous.1);
+                previous = tip;
                 let f = Instant::now();
                 gpu.flush();
                 let flushed = ms(f);
+                let finished = started.elapsed().as_secs_f64() * 1e3;
+                let frame_ms = ms(t);
                 let at = t.duration_since(started).as_secs_f64() * 1e3;
-                if ms(t) > 50.0 {
+                if profile && frame_ms > 20.0 {
+                    println!(
+                        "  frame at {at:.0} ms: lock {locked:.1}, input {input_ms:.1}, tip {tip_ms:.1}, canvas {drew:.1}, GPU {flushed:.1} | {queued_preview}"
+                    );
+                } else if frame_ms > 50.0 {
                     println!(
                         "  slow frame at {at:.0} ms: lock {locked:.1}, draw {drew:.1}, GPU {flushed:.1} | queued: {queued}"
                     );
                 }
-                taken.push((at, ms(t), flushed));
+                let ink = blank.as_ref().and_then(|blank| {
+                    read_strip()
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(blank.as_chunks::<4>().0)
+                        .enumerate()
+                        .filter(|(_, (pixel, background))| {
+                            pixel[..3].iter().zip(&background[..3]).any(|(&c, &b)| c.abs_diff(b) > 6)
+                        })
+                        .map(|(i, _)| i % width as usize)
+                        .max()
+                });
+                taken.push((
+                    at,
+                    frame_ms,
+                    drew,
+                    flushed,
+                    given,
+                    laid,
+                    separate && given > 0,
+                    finished,
+                    ink,
+                    reuse,
+                    half,
+                ));
                 std::thread::sleep(Duration::from_millis(8).saturating_sub(t.elapsed()));
             }
-            taken
+            (taken, work_buffer_most, pieces_most)
         })
     };
+    prepared.recv().expect("the replay renderer did not start");
     let info = s.shared.lock().gpu.as_ref().map(|g| g.adapter.get_info());
     println!(
         "{:?}, canvas {width}x{height}, {name} at {size}, {strokes} strokes of {stroke_ms} ms at {rate} samples a second",
-        info.map(|i| i.name)
+        info.as_ref().map(|i| &i.name)
     );
+    println!("transient attachments save memory: {:?}", info.and_then(|i| i.transient_saves_memory));
     // (`HEAVY_SAVE`: saved into a folder of its own and kept saved as the app keeps an artwork,
     // its time-lapse with it)
     if env("HEAVY_SAVE", "0") == "1" {
@@ -1065,7 +1440,11 @@ fn heavy_realtime() {
         Arc::clone(&s).keep_saved(path, Duration::from_millis(3000), Duration::from_millis(250));
         println!("kept saved in {}", dir.display());
     }
-    let samples = (stroke_ms / 1000.0 * rate) as usize;
+    let recording = std::env::var("HEAVY_TRACE").ok().map(|p| recorded_samples(&p));
+    let samples = recording.as_ref().map_or((stroke_ms / 1000.0 * rate) as usize, |r| r.len() - 1);
+    if let Some(r) = &recording {
+        println!("replaying {} recorded samples over {:.1} ms", r.len(), r[samples].time_ms - r[0].time_ms);
+    }
     // (`HEAVY_POINTER` mouse or finger: at full pressure; `HEAVY_PATH` desk: strokes as the desktop pass posted
     // them, a wave, a line or a zigzag between random points, the window's pixels a sixth smaller)
     let pointer = match env("HEAVY_POINTER", "stylus").as_str() {
@@ -1074,7 +1453,6 @@ fn heavy_realtime() {
         _ => PointerKind::Stylus,
     };
     let mouse = pointer != PointerKind::Stylus;
-    let desk = env("HEAVY_PATH", "bands") == "desk";
     let mut seed: u64 = 7;
     let mut random = |from: f32, to: f32| {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -1090,8 +1468,12 @@ fn heavy_realtime() {
         let begun = Instant::now();
         let t0 = begun.duration_since(started).as_secs_f64() * 1e3;
         let point = |k: usize| {
+            if let Some(r) = &recording {
+                let p = r[k.min(samples)];
+                return PenSample { time_ms: t0 + p.time_ms - r[0].time_ms, ..p };
+            }
             let along = k as f32 / samples.max(1) as f32;
-            let (x, y) = if desk {
+            let (x, y) = if path == "desk" {
                 let (x, mut y) = (dx0 + (dx1 - dx0) * along, dy0 + (dy1 - dy0) * along);
                 let reach = (dy1 - dy0).abs().max(0.0) + 200.0;
                 match kind {
@@ -1103,6 +1485,11 @@ fn heavy_realtime() {
                     _ => {}
                 }
                 (x * k_window, y * k_window)
+            } else if path == "loops" {
+                let angle = k as f32 / rate as f32 * std::f32::consts::TAU * 0.55;
+                (width as f32 * (0.5 + 0.19 * angle.cos()), height as f32 * (0.5 + 0.16 * angle.sin()))
+            } else if line {
+                (width as f32 * (0.1 + 0.8 * along), height as f32 * 0.5)
             } else {
                 let x = width as f32 * if n.is_multiple_of(2) { 0.1 + 0.8 * along } else { 0.9 - 0.8 * along };
                 (x, y0 + (along * 9.0).sin() * height as f32 * 0.05)
@@ -1110,7 +1497,11 @@ fn heavy_realtime() {
             PenSample {
                 x,
                 y,
-                pressure: if mouse { 1.0 } else { 0.5 + 0.45 * (along * 7.0).sin().abs() },
+                pressure: if mouse {
+                    1.0
+                } else {
+                    pressure_min + (pressure_max - pressure_min) * (along * 7.0).sin().abs()
+                },
                 tilt: 0.0,
                 orientation: 0.0,
                 time_ms: t0 + k as f64 * 1000.0 / rate,
@@ -1118,30 +1509,59 @@ fn heavy_realtime() {
             }
         };
         println!("  stroke {} begins at {t0:.0} ms", n + 1);
-        s.stroke_begin(pointer, vec![point(0)]);
-        for k in 1..samples {
-            let due = Duration::from_secs_f64(k as f64 / rate);
+        if touch {
+            s.touch_down(1, pointer, vec![point(0)]);
+        } else {
+            s.stroke_begin(pointer, vec![point(0)]);
+        }
+        for from in (1..samples).step_by(batch) {
+            let to = (from + batch).min(samples);
+            let due = Duration::from_secs_f64((point(to - 1).time_ms - t0) / 1000.0);
             std::thread::sleep(due.saturating_sub(begun.elapsed()));
-            s.stroke_add(vec![point(k)]);
+            let points = (from..to).map(point).collect();
+            if touch {
+                s.touch_moves(vec![crate::touch::TouchMove { id: 1, samples: points }]);
+            } else {
+                s.stroke_add(points);
+            }
+            if predict {
+                s.stroke_predict(vec![point(to), point(to + 1)]);
+            }
+        }
+        if recording.is_some() {
+            std::thread::sleep(
+                Duration::from_secs_f64((point(samples).time_ms - t0) / 1000.0).saturating_sub(begun.elapsed()),
+            );
         }
         let lift = Instant::now();
-        s.stroke_end(vec![point(samples)]);
+        if touch {
+            s.touch_up(1, vec![point(samples)]);
+        } else {
+            s.stroke_end(vec![point(samples)]);
+        }
         println!(
             "  stroke {} ends at {:.0} ms (stroke_end {:.1} ms)",
             n + 1,
             lift.duration_since(started).as_secs_f64() * 1e3,
             ms(lift)
         );
+        spans.push((t0, lift.duration_since(started).as_secs_f64() * 1e3));
         std::thread::sleep(Duration::from_millis(400));
-        spans.push((t0, started.elapsed().as_secs_f64() * 1e3));
     }
     stop.store(true, Ordering::Relaxed);
-    let taken = frames.join().unwrap_or_default();
+    let (taken, work_buffer_most, pieces_most) = frames.join().unwrap_or_default();
+    if profile {
+        println!("  canvas work buffers peaked at {:.1} MiB", work_buffer_most as f64 / 1048576.0);
+        println!("  most extra submissions in one draw: {pieces_most}");
+    }
     for (n, (from, to)) in spans.iter().enumerate() {
-        let mut these: Vec<f64> = taken.iter().filter(|(at, ..)| at >= from && at < to).map(|(_, t, _)| *t).collect();
+        let frames: Vec<_> = taken.iter().filter(|(at, ..)| at >= from && at < to).collect();
+        let mut these: Vec<f64> = frames.iter().map(|f| f.1).collect();
         these.sort_by(f64::total_cmp);
         let slow = these.iter().filter(|&&t| t > 100.0).count();
-        let gpu_most = taken.iter().filter(|(at, ..)| at >= from && at < to).map(|(.., g)| *g).fold(0.0, f64::max);
+        let gpu_most = frames.iter().map(|f| f.3).fold(0.0, f64::max);
+        let (given, laid) = frames.iter().fold((0, 0), |(a, b), f| (a + f.4, b + f.5));
+        let omitted = frames.iter().filter(|f| f.4 > 0 && f.5 == 0).count();
         println!(
             "stroke {:2}: {} frames, med {:5.1} p95 {:6.1} max {:6.1} ms, GPU at most {gpu_most:6.1} ms, over 100 ms {slow}",
             n + 1,
@@ -1150,6 +1570,45 @@ fn heavy_realtime() {
             these.get(these.len() * 95 / 100).copied().unwrap_or(0.0),
             these.last().copied().unwrap_or(0.0),
         );
+        let separate = frames.iter().filter(|f| f.6).count();
+        let half = frames.iter().filter(|f| f.10).count();
+        println!("  preview {laid}/{given} stamps admitted, {omitted} empty frames, {separate} with separate buffers");
+        if half != 0 {
+            println!("  wet paint preview at half resolution on {half} frames");
+        }
+        if profile {
+            let (paint, mask) = frames.iter().filter(|f| f.6).fold((0, 0), |(p, m), f| (p + f.9.0, m + f.9.1));
+            println!("  reused {paint} predicted paint stamps and {mask} mask tiles");
+        }
+        if line {
+            // Use the pen's position when the frame completed, even if that frame used older input.
+            let start = f64::from(width) * 0.1;
+            let px_per_ms = f64::from(width) * 0.8 / stroke_ms;
+            let mut gaps = Vec::new();
+            let mut first_ink = None;
+            let (mut farthest, mut retreat) = (start, 0.0f64);
+            for frame in taken.iter().filter(|f| f.7 >= *from && f.7 < *to) {
+                let elapsed = frame.7 - from;
+                let ink = frame.8.map_or(start, |x| {
+                    first_ink.get_or_insert(elapsed);
+                    x as f64
+                });
+                retreat = retreat.max(farthest - ink);
+                farthest = farthest.max(ink);
+                gaps.push(elapsed - (ink - start) / px_per_ms);
+            }
+            gaps.sort_by(f64::total_cmp);
+            if !gaps.is_empty() {
+                println!(
+                    "  pen gap at GPU completion: median {:.1} ms, p95 {:.1} ms over {} frames, first ink {:.1} ms",
+                    gaps[gaps.len() / 2],
+                    gaps[gaps.len() * 95 / 100],
+                    gaps.len(),
+                    first_ink.unwrap_or(f64::NAN)
+                );
+                println!("  largest retreat of visible ink: {retreat:.0} px");
+            }
+        }
     }
 }
 
@@ -1167,8 +1626,18 @@ fn heavy_tip_lag() {
     let rate: f64 = env("TIP_RATE", "200").parse().unwrap_or(200.0);
     let frame_ms: f64 = env("TIP_FRAME_MS", "16.7").parse().unwrap_or(16.7);
     let names = env("TIP_BRUSHES", "Ibis,Pangolin");
-    let side = 1200u32;
+    let side = env("TIP_SIDE", "1200").parse().unwrap_or(1200u32);
+    let size = env("TIP_SIZE", "0.3").parse().unwrap_or(0.3f32);
+    let only = std::env::var("TIP_CASE").ok();
+    let unbounded = std::env::var_os("TIP_UNBOUNDED").is_some();
+    let without_stroke_limits = std::env::var_os("TIP_ONLY_CAP").is_some();
+    let pressure = env("TIP_PRESSURE", "0.6").parse().unwrap_or(0.6f32);
     let Some(s) = session(side, side) else { return };
+    if let Some(canvas) = s.shared.lock().canvas.as_mut().filter(|_| without_stroke_limits) {
+        canvas.set_in_place_paced(false);
+        canvas.set_dry_paced(false, None);
+        canvas.set_relay_paced(false);
+    }
     let zoom = s.shared.lock().view.map_or(1.0, |v| v.zoom());
     println!("zoom {zoom}, {speed} px/s, {rate} Hz, a frame every {frame_ms} ms");
     let y = side as f32 / 2.0;
@@ -1203,10 +1672,15 @@ fn heavy_tip_lag() {
             ("app stab 60%", [0.6, 0.0, 0.0]),
             ("app motion 30%", [0.0, 0.3, 0.0]),
             ("streamline 50%", [0.0, 0.0, 0.5]),
+            ("tablet", [0.50757045, 0.29438603, 0.0]),
         ] {
+            if only.as_deref().is_some_and(|only| only != label) {
+                continue;
+            }
             s.select_brush(set, index);
-            s.set_brush_size(0.3);
-            s.set_input_settings(smoothing[0], smoothing[1], 0.0, 0.0, true, Vec::new());
+            s.set_brush_size(size);
+            let expression = if label == "tablet" { 0.5703008 } else { 0.0 };
+            s.set_input_settings(smoothing[0], smoothing[1], expression, 0.0, true, Vec::new());
             if smoothing[2] > 0.0 {
                 s.studio_begin();
                 s.set_studio_setting("streamline".to_owned(), smoothing[2]);
@@ -1218,7 +1692,7 @@ fn heavy_tip_lag() {
                 PenSample {
                     x: x0 + speed * (t / 1000.0) as f32,
                     y,
-                    pressure: 0.6,
+                    pressure,
                     tilt: 0.0,
                     orientation: 0.0,
                     time_ms: t,
@@ -1237,6 +1711,9 @@ fn heavy_tip_lag() {
             s.stroke_begin(PointerKind::Stylus, vec![at(0)]);
             let mut gaps = Vec::new();
             let mut next_frame = frame_ms;
+            let mut last_tip = s.shared.lock().canvas.as_ref().unwrap().tip_work().1;
+            let mut cut_frames = (0, 0, 0);
+            let (mut last_reach, mut retreats, mut furthest_retreat) = (0, 0, 0);
             for k in 1..total {
                 s.stroke_add(vec![at(k)]);
                 let t = k as f64 * 1000.0 / rate;
@@ -1244,11 +1721,28 @@ fn heavy_tip_lag() {
                     continue;
                 }
                 next_frame += frame_ms;
+                if std::env::var_os("TIP_PREDICT").is_some() {
+                    s.stroke_predict(vec![at(k + 1), at(k + 2)]);
+                }
                 let pixels = {
                     let mut guard = s.shared.lock();
                     let st = &mut *guard;
-                    st.draw_frame(&view, format, (side, side), procraft_engine::profile::Profile::Srgb, started);
+                    if unbounded {
+                        st.draw_ahead();
+                        let (canvas, gpu) = (st.canvas.as_mut().unwrap(), st.gpu.as_ref().unwrap());
+                        canvas.render(gpu, &mut st.doc, None);
+                    } else {
+                        st.draw_frame(&view, format, (side, side), procraft_engine::profile::Profile::Srgb, started);
+                    }
                     let (canvas, gpu) = (st.canvas.as_mut().unwrap(), st.gpu.as_ref().unwrap());
+                    let (_, tip) = canvas.tip_work();
+                    let (given, laid) = (tip.0 - last_tip.0, tip.1 - last_tip.1);
+                    if k != 1 && given > 0 {
+                        cut_frames.0 += 1;
+                        cut_frames.1 += usize::from(laid == 0);
+                        cut_frames.2 += usize::from(laid < given);
+                    }
+                    last_tip = tip;
                     canvas.read_composite(gpu).unwrap()
                 };
                 // the furthest inked column within a band about the line (canvas pixels)
@@ -1267,6 +1761,11 @@ fn heavy_tip_lag() {
                 if t > 150.0 {
                     gaps.push((pen - reach as f32) * zoom);
                 }
+                if last_reach > reach + 4 {
+                    retreats += 1;
+                    furthest_retreat = furthest_retreat.max(last_reach - reach);
+                }
+                last_reach = reach;
             }
             s.stroke_end(vec![at(total)]);
             {
@@ -1284,6 +1783,9 @@ fn heavy_tip_lag() {
                 gaps.first().copied().unwrap_or(f32::NAN),
                 gaps.last().copied().unwrap_or(f32::NAN),
                 gaps.len()
+            );
+            println!(
+                "  {retreats} retreats (worst {furthest_retreat}px), {cut_frames:?} tip frames (total, omitted, trimmed)"
             );
         }
     }
@@ -1631,6 +2133,11 @@ fn heavy_tip_paced() {
     let names = env("TIP_BRUSHES", "Ibis,Pangolin,Highmoor,Copperwing,Garnet Rose");
     let sizes: Vec<f32> = env("TIP_SIZES", "0.1,0.3,1.0").split(',').filter_map(|s| s.parse().ok()).collect();
     let motions: Vec<f32> = env("TIP_MOTION", "0,0.3").split(',').filter_map(|s| s.parse().ok()).collect();
+    let stab: f32 = env("TIP_STAB", "0").parse().unwrap_or(0.0);
+    let expression: f32 = env("TIP_EXPRESSION", "0").parse().unwrap_or(0.0);
+    let pressure: f32 = env("TIP_PRESSURE", "0.6").parse().unwrap_or(0.6);
+    let prediction = std::env::var_os("TIP_PREDICT").is_some();
+    let samples: usize = env("TIP_SAMPLES", "4").parse().unwrap_or(4);
     let more: f64 = env("TIP_LATE_MORE", "5").parse().unwrap_or(5.0);
     let (side, width, height) = (2048u32, 2560u32, 1600u32);
     crate::big_pictures::ASIDE.with(|a| a.set(true));
@@ -1670,9 +2177,16 @@ fn heavy_tip_paced() {
         let left = (width as f32 - side as f32 * zoom) / 2.0 + 100.0;
         let x = if line.is_multiple_of(2) { left + into } else { left + span - into };
         let y = height as f32 / 2.0 + (along * 0.004).sin() * 300.0;
-        PenSample { x, y, pressure: 0.6, tilt: 0.0, orientation: 0.0, time_ms: t, roll: 0.0 }
+        PenSample { x, y, pressure, tilt: 0.0, orientation: 0.0, time_ms: t, roll: 0.0 }
     };
-    let period = Duration::from_micros(16_667);
+    let period = Duration::from_secs_f64(samples as f64 / rate);
+    let finished = || {
+        let (done, frame) = std::sync::mpsc::channel();
+        gpu.queue.on_submitted_work_done(move || {
+            let _ = done.send(());
+        });
+        frame
+    };
     let mut failed = Vec::new();
     for name in names.split(',') {
         let found = {
@@ -1691,7 +2205,7 @@ fn heavy_tip_paced() {
                     s.select_brush(set, index);
                     crate::big_pictures::wait_for_big_pictures(Duration::from_secs(60));
                     s.set_brush_size(size);
-                    s.set_input_settings(0.0, motion, 0.0, 0.0, true, Vec::new());
+                    s.set_input_settings(stab, motion, expression, 0.0, true, Vec::new());
                     if let Some(c) = s.shared.lock().canvas.as_mut() {
                         c.set_tips_ahead(tips);
                     }
@@ -1709,24 +2223,33 @@ fn heavy_tip_paced() {
                     draw();
                     gpu.flush();
                     let (_, (given0, laid0)) = work();
-                    let (mut late, mut frames) = (0usize, 0usize);
-                    let mut last = work().0;
+                    let (mut late, mut frames, mut omitted, mut cut) = (0usize, 0usize, 0usize, 0usize);
+                    let mut previous = (given0, laid0);
+                    let mut frame = finished();
                     let mut next = Instant::now() + period;
                     for f in 0..180usize {
-                        s.stroke_add((f * 4 + 1..=f * 4 + 4).map(at).collect());
+                        let _ = gpu.device.poll(wgpu::PollType::Poll);
+                        let on_time = frame.try_recv().is_ok();
+                        let k = f * samples;
+                        s.stroke_add((k + 1..=k + samples).map(at).collect());
+                        if prediction {
+                            s.stroke_predict(vec![at(k + samples + 1), at(k + samples + 2)]);
+                        }
                         draw();
-                        // (the work the tips are given halves where the frame before wasn't done)
-                        let now = work().0;
+                        frame = finished();
+                        let (_, tip) = work();
                         if f >= 10 {
                             frames += 1;
-                            late += usize::from(now < last);
+                            late += usize::from(!on_time);
+                            omitted += usize::from(tip.0 > previous.0 && tip.1 == previous.1);
+                            cut += usize::from(tip.0 - previous.0 > tip.1 - previous.1);
                         }
-                        last = now;
+                        previous = tip;
                         std::thread::sleep(next.saturating_duration_since(Instant::now()));
                         next += period;
                     }
                     let (_, (given1, laid1)) = work();
-                    s.stroke_end(vec![at(721)]);
+                    s.stroke_end(vec![at(180 * samples + 1)]);
                     draw();
                     gpu.flush();
                     s.undo();
@@ -1735,7 +2258,9 @@ fn heavy_tip_paced() {
                     let late_share = late as f64 * 100.0 / frames.max(1) as f64;
                     if tips {
                         let laid = (laid1 - laid0) as f64 * 100.0 / (given1 - given0).max(1) as f64;
-                        row += &format!("  tip: {late_share:4.1}% late, {laid:5.1}% of its stamps laid");
+                        row += &format!(
+                            "  tip: {late_share:4.1}% late, {laid:5.1}% of its stamps laid, {omitted} omitted, {cut} trimmed of {frames}"
+                        );
                         if late_share > late_without + more {
                             failed.push(format!("{name} {size} {motion}: {late_share:.1}% late with its tip"));
                         }

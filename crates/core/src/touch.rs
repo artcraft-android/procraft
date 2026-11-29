@@ -5414,6 +5414,22 @@ mod tests {
     }
 
     #[test]
+    fn pen_jitter_does_not_restart_the_quickshape_hold() {
+        let s = session();
+        let pt = per_point(&s);
+        s.touch_down(1, PointerKind::Stylus, at(100.0, 100.0, 100.0));
+        for k in 1..=50 {
+            s.touch_move(1, at(100.0 + 2.0 * pt * k as f32, 100.0, 100.0 + 8.0 * f64::from(k)));
+        }
+        for k in 1..=250 {
+            let y = 100.0 + 0.2 * pt * (k % 2) as f32;
+            s.touch_move(1, at(100.0 + 100.0 * pt, y, 500.0 + 2.0 * f64::from(k)));
+        }
+        let due = s.touches().quickshape_due.unwrap();
+        assert!(due < 1200.0, "the hold kept restarting until {due}");
+    }
+
+    #[test]
     fn three_fingers_scrubbed_clear_and_swiped_down_open_copy_and_paste() {
         let s = session();
         for (id, x) in [(1, 100.0), (2, 200.0), (3, 300.0)] {

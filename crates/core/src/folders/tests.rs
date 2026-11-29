@@ -952,8 +952,8 @@ fn opened_and_left(app: &App, dir: &Path) {
     s.use_plugins(Arc::clone(&app.plugins));
     Arc::clone(&s).start_autosave(at.clone());
     s.add_tracked_time(90_000);
-    s.stop_autosave();
-    s.save(at).unwrap();
+    assert_eq!(Arc::clone(&s).save_to_leave(at), crate::project::Leaving::Left);
+    s.release_canvas();
     assert!(app.folders().wait_done(Duration::from_secs(20)));
 }
 

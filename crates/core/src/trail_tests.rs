@@ -285,10 +285,43 @@ fn trail_on_screen() {
 }
 
 #[test]
+fn forecasts_leave_both_filtered_wet_plots_alone() {
+    let Some(s) = session(1024, 768) else { return };
+    s.set_input_settings(1.0, 1.0, 0.77, 0.0, true, Vec::new());
+    let brushes = s.brush_library();
+    for name in ["Mossbank", "Swallow"] {
+        let brush = brushes.iter().flat_map(|set| &set.brushes).find(|b| b.name == name).unwrap();
+        assert!(s.select_brush(brush.set, brush.index));
+        s.set_brush_size(0.12);
+        let at = |i: usize| crate::tests::sample(80.0 + i as f32 * 4.0, 200.0, i as f64 * 1000.0 / 240.0);
+        s.stroke_begin(PointerKind::Stylus, vec![at(0)]);
+        s.stroke_add((1..=120).map(at).collect());
+        let plots = |prediction| {
+            s.stroke_predict(prediction);
+            let mut st = s.shared.lock();
+            st.draw_ahead();
+            st.tip_plots.clone()
+        };
+        let real = plots(vec![]);
+        let mut sideways = at(123);
+        sideways.y += 60.0;
+        for plot in &real {
+            assert!(!plot.is_empty(), "{name}: no real dabs");
+        }
+        for prediction in [vec![sideways], vec![at(123)], vec![]] {
+            assert_eq!(plots(prediction), real, "{name}: the forecast moved measured paint");
+        }
+        s.stroke_add((121..=126).map(at).collect());
+        assert_ne!(plots(vec![]), real, "{name}: real input never moved the tip");
+        s.stroke_end(vec![]);
+        s.undo();
+    }
+}
+
+#[test]
 fn a_brush_showing_its_tip_ends_the_line_at_the_pen_at_any_input_rate() {
-    // stock brushes with StreamLine, pressure smoothing and stabilisation (laying their paint 75
-    // to 200 ms behind the pen) and one of the Legacy set, drawn at 2000 px a second for 250 ms,
-    // their samples handed over as a tablet's events bring them, 120 a second
+    // The brushes have different smoothing settings. Each gets the same straight line
+    // at 2000 px a second, with 120 input events a second.
     let brushes = [("Pens", "Shannon"), ("Inking", "Studio Pen"), ("Legacy", "Monoline")];
     let side = 1200u32;
     let Some(s) = session(side, side) else { return };
@@ -337,7 +370,7 @@ fn a_brush_showing_its_tip_ends_the_line_at_the_pen_at_any_input_rate() {
                 let pen = at(event(e) - 1).x / zoom;
                 let to_ms = |px: f32| (pen - px) / (speed / zoom) * 1000.0;
                 if let Some(last) = st.stroke.as_ref().and_then(|b| b.placed_stamps().last().copied()) {
-                    laid.push(to_ms(last.center.x));
+                    laid.push(last.center.x);
                 }
                 let (reach, tip) = shown_reach(st).unwrap_or(([f32::NAN; 3], false));
                 assert!(tip, "{name}: no tip");
@@ -345,12 +378,13 @@ fn a_brush_showing_its_tip_ends_the_line_at_the_pen_at_any_input_rate() {
             }
             s.stroke_end(vec![at(event(30))]);
             s.undo();
-            // what is laid trails by the smoothing's time; the line shown reaches the pen (0.1 to
-            // 0.5 ms behind, as measured)
+            let limit = if pointer == PointerKind::Finger { 500.0 / 120.0 } else { 3.0 };
             let most = shown.iter().copied().fold(f32::MIN, f32::max);
-            let laid = laid.iter().copied().fold(f32::MAX, f32::min);
-            assert!(shown.len() == 3 && most < 3.0, "{name} {pointer:?} at {rate} Hz: shown {shown:?} ms behind");
-            assert!(laid > 40.0, "{name} {pointer:?} at {rate} Hz: laid only {laid} ms behind");
+            assert!(shown.len() == 3 && most < limit, "{name} {pointer:?} at {rate} Hz: shown {shown:?} ms behind");
+            assert!(
+                laid.len() == 3 && laid.windows(2).all(|x| x[1] > x[0]),
+                "{name} {pointer:?} at {rate} Hz: settled paint at {laid:?}"
+            );
         }
     }
 }

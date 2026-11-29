@@ -27,14 +27,15 @@ fn cs_stamp_rule(@builtin(workgroup_id) tile: vec3<u32>, @builtin(local_invocati
     let corner = vec2<i32>(bitcast<i32>(rule_tiles[0]), bitcast<i32>(rule_tiles[1]));
     let at = tile.xy * RULE_TILE + local.xy;
     let px = corner + vec2<i32>(at);
+    let source = px - vec2<i32>(su.target_rect.xy);
     let size = vec2<i32>(textureDimensions(rule_before));
-    if (px.x >= size.x || px.y >= size.y) {
+    if (any(source < vec2<i32>(0)) || any(source >= size)) {
         return;
     }
     // rounded to half floats here, as they are kept: packing leaves the rounding to the GPU's API,
     // and Direct3D rounds otherwise than Vulkan, which a stroke built up frame by frame carried on
     // until a sharp edge or a grain cut it into specks
-    let paint = halves(rule_laid(textureLoad(rule_before, px, 0), px, at, RULE));
+    let paint = halves(rule_laid(textureLoad(rule_before, source, 0), px, at, RULE));
     let o = at.y * RULE_ROW + at.x;
     rule_out[o] = vec2<u32>(pack2x16float(paint.rg), pack2x16float(paint.ba));
 }

@@ -164,7 +164,7 @@ fn grown(rect: IRect, by: u32) -> IRect {
 }
 
 /// The parts of `outer` not in `inner` (which is inside it): up to four bands.
-fn around(outer: IRect, inner: IRect) -> Vec<IRect> {
+pub(super) fn around(outer: IRect, inner: IRect) -> Vec<IRect> {
     let bands = [
         IRect::new(outer.x0, outer.y0, outer.x1, inner.y0),
         IRect::new(outer.x0, inner.y1, outer.x1, outer.y1),

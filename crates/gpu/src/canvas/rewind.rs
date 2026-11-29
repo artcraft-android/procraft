@@ -30,7 +30,7 @@ pub(super) const MARKS_MOST: u64 = 160 << 20;
 const MARKS_MOST_LOW: u64 = 48 << 20;
 /// The bytes of the plots wet paint carries from one pass to the next (two, taking turns, at the
 /// start of the stroke's carry buffer; see `CARRIED` in the shader).
-const CARRIED_BYTES: u64 = 2 * (super::WET_PLOT_MOST as u64 * super::WET_PLOT_MOST as u64) * 16;
+pub(super) const CARRIED_BYTES: u64 = 2 * (super::WET_PLOT_MOST as u64 * super::WET_PLOT_MOST as u64) * 16;
 /// The most stamps a stroke keeps as they were given to go back over (past it, it can't).
 pub(super) const GIVEN_MOST: usize = 1 << 17;
 
@@ -128,6 +128,10 @@ pub(super) fn same((a, aw, ap): &PacedStamp, (b, bw, bp): &PacedStamp) -> bool {
 }
 
 impl Rewind {
+    pub(super) fn pending_under_tip(&self) -> Option<&[PacedStamp]> {
+        self.tip.as_ref().map(|tip| tip.pending.as_slice())
+    }
+
     /// Kept for a stroke beginning whose tiles are `side` pixels across, its marks' pictures within
     /// `most` bytes (none: as much as a device of little memory, or not, gives them); with marks
     /// for the stroke laid again as it ends if it `relays`, else only for its tip.
@@ -351,7 +355,9 @@ impl Canvas {
     /// Whether the open stroke painting in place into `target` keeps what its tip laid in place
     /// writes (see [`Canvas::save_in_place_tip`]): the tip's stamps are laid only then.
     pub(super) fn keeps_in_place_tip(&self, target: procraft_engine::document::LayerId) -> bool {
-        self.smudge.as_ref().is_some_and(|s| s.layer == target && s.rewind.as_ref().is_some_and(|r| r.tip.is_some()))
+        self.smudge.as_ref().is_some_and(|s| {
+            s.layer == target && (self.wet_preview_active() || s.rewind.as_ref().is_some_and(|r| r.tip.is_some()))
+        })
     }
 
     /// The open stroke painting in place begins its tip laid in place, which writes within `writes`
