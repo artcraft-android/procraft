@@ -196,6 +196,7 @@ fn recorded_wet_pixels() {
         }
     }
     let blank = read(full);
+    let background = blank.as_chunks::<4>().0;
     let ink = |p: &[u8], bg: &[u8]| p[..3].iter().zip(bg).any(|(a, b)| a.abs_diff(*b) > 6);
     s.touch_down(1, PointerKind::Stylus, vec![samples[0]]);
     let (mut frames, mut missing, mut gaps) = (0, 0, Vec::new());
@@ -215,7 +216,7 @@ fn recorded_wet_pixels() {
         }
         let pixels = read(patch);
         let mut nearest = f32::INFINITY;
-        for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+        for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
             let px = patch.x0 + (i % patch.width() as usize) as i32;
             let py = patch.y0 + (i / patch.width() as usize) as i32;
             let offset = (py as usize * width as usize + px as usize) * 4;
@@ -230,7 +231,7 @@ fn recorded_wet_pixels() {
         }
         if detail {
             let all = read(full);
-            let covered = all.chunks_exact(4).zip(blank.chunks_exact(4)).filter(|(p, bg)| ink(p, bg)).count();
+            let covered = all.as_chunks::<4>().0.iter().zip(background).filter(|(p, bg)| ink(p, bg)).count();
             let mut st = s.shared.lock();
             let tip = st.stroke.as_mut().and_then(|b| b.filtered_tip_position());
             let at = procraft_engine::geom::Vec2::new(pen.x, pen.y);
@@ -256,7 +257,7 @@ fn recorded_wet_pixels() {
             break;
         }
         let pixels = read(full);
-        let covered = pixels.chunks_exact(4).zip(blank.chunks_exact(4)).filter(|(p, bg)| ink(p, bg)).count();
+        let covered = pixels.as_chunks::<4>().0.iter().zip(background).filter(|(p, bg)| ink(p, bg)).count();
         lifting.push((covered, pixels == before));
     }
     assert!(!s.shared.lock().canvas.as_ref().unwrap().lays_over_frames());
@@ -266,7 +267,7 @@ fn recorded_wet_pixels() {
         std::fs::write(format!("{path}-saved.rgba"), &after).unwrap();
     }
     let (mut live_ink, mut final_ink, mut lost, mut gained, mut changed) = (0, 0, 0, 0, 0);
-    for ((a, b), bg) in before.chunks_exact(4).zip(after.chunks_exact(4)).zip(blank.chunks_exact(4)) {
+    for ((a, b), bg) in before.as_chunks::<4>().0.iter().zip(after.as_chunks::<4>().0).zip(background) {
         let (live, kept) = (ink(a, bg), ink(b, bg));
         live_ink += usize::from(live);
         final_ink += usize::from(kept);
@@ -1393,8 +1394,10 @@ fn heavy_realtime() {
                 }
                 let ink = blank.as_ref().and_then(|blank| {
                     read_strip()
-                        .chunks_exact(4)
-                        .zip(blank.chunks_exact(4))
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(blank.as_chunks::<4>().0)
                         .enumerate()
                         .filter(|(_, (pixel, background))| {
                             pixel[..3].iter().zip(&background[..3]).any(|(&c, &b)| c.abs_diff(b) > 6)

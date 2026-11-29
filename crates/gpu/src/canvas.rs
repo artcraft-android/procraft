@@ -8133,8 +8133,9 @@ impl Canvas {
         let pair = if can_preview && target_shown {
             smudge::WetTip::pair_start(&ops)
                 .and_then(|start| {
-                    let count = ops[start..]
+                    let count = ops
                         .iter()
+                        .skip(start)
                         .map(|op| match op {
                             Op::Stamps { instances, .. } => instances.len() as u64,
                             _ => 0,
@@ -16071,7 +16072,8 @@ impl Canvas {
                         count += 1;
                     }
                 }
-                let budget = &mut plots[usize::from(second)];
+                let [paint, mask] = &mut plots;
+                let budget = if second { mask } else { paint };
                 budget.0 += instances.len() as u64;
                 budget.1 += count as u64;
                 instances.truncate(count);
@@ -16374,13 +16376,12 @@ fn split_stamps(
         count += 1;
         work = work.saturating_add(more);
     }
-    if counts.is_empty() {
+    let Some(first_count) = counts.first().copied() else {
         return Op::Stamps { second, instances, wet, picks, times, style, clear, again, layer, pencil, carry, tip };
-    }
-    counts.push(count);
+    };
     let (mut instances, mut wet, mut times) = (instances.into_iter(), wet.into_iter(), times.into_iter());
     let mut picks = picks.into_iter();
-    let mut split = counts.into_iter().enumerate().map(|(i, count)| {
+    let mut take_piece = |i, count| {
         Op::Stamps {
             second,
             instances: instances.by_ref().take(count).collect(),
@@ -16396,9 +16397,9 @@ fn split_stamps(
             carry,
             tip,
         }
-    });
-    let first = split.next().unwrap();
-    pieces.extend(split);
+    };
+    let first = take_piece(0, first_count);
+    pieces.extend(counts.into_iter().skip(1).chain([count]).enumerate().map(|(i, count)| take_piece(i + 1, count)));
     first
 }
 

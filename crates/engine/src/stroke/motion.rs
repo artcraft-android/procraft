@@ -61,7 +61,7 @@ impl MotionFilter {
         }
         let half = self.weights.len() / 2;
         if half == 0 {
-            for p in &points[from..to] {
+            for p in points.iter().take(to).skip(from) {
                 self.follow(ready, control(p));
             }
             return;
@@ -78,10 +78,10 @@ impl MotionFilter {
                 let at = from + offset;
                 let rem = offset % stride;
                 let lo = at - rem;
-                let a = self.window_fold(points, at, lo, window, detached);
-                let b = self.window_fold(points, at, lo + stride, window, detached);
+                let [ax, ay, ap] = self.window_fold(points, at, lo, window, detached);
+                let [bx, by, bp] = self.window_fold(points, at, lo + stride, window, detached);
                 let t = rem as f64 / stride as f64;
-                let shift = std::array::from_fn::<_, 3, _>(|k| a[k] + (b[k] - a[k]) * t);
+                let shift = [ax + (bx - ax) * t, ay + (by - ay) * t, ap + (bp - ap) * t];
                 // A preview estimate is useful only while it meets the same path at lift.
                 if shift[0].hypot(shift[1]) <= PREVIEW_PIXEL && shift[2].abs() <= PREVIEW_PIXEL {
                     for (v, d) in value.iter_mut().zip(shift) {
@@ -100,25 +100,24 @@ impl MotionFilter {
             let scale = 1.0 / self.convolution.len() as f64;
             for start in (0..to - from).step_by(block_size) {
                 let count = block_size.min(to - from - start);
-                let input = &padded[start..start + count + overlap];
+                let input = padded.iter().skip(start).take(count + overlap);
                 // The real filter can run both position channels in one complex FFT.
-                for (bin, point) in scratch.iter_mut().zip(input) {
-                    *bin = [point[0], point[1]];
+                let xy = input.clone().map(|&[x, y, _]| [x, y]).chain(std::iter::repeat([0.0; 2]));
+                for (bin, p) in scratch.iter_mut().zip(xy) {
+                    *bin = p;
                 }
-                scratch[input.len()..].fill([0.0; 2]);
                 self.convolve(&mut scratch);
-                let xy = &scratch[overlap..overlap + count];
+                let xy = scratch.iter().skip(overlap).take(count);
                 for (value, &[x, y]) in values.iter_mut().zip(xy) {
                     *value = [x * scale, y * scale, 0.0];
                 }
-                for (bin, point) in scratch.iter_mut().zip(input) {
-                    *bin = [point[2], 0.0];
+                let pressure = input.map(|&[_, _, p]| [p, 0.0]).chain(std::iter::repeat([0.0; 2]));
+                for (bin, p) in scratch.iter_mut().zip(pressure) {
+                    *bin = p;
                 }
-                scratch[input.len()..].fill([0.0; 2]);
                 self.convolve(&mut scratch);
-                for (i, (&[x, y, _], &[pressure, _])) in
-                    values.iter().zip(&scratch[overlap..overlap + count]).enumerate()
-                {
+                let pressure = scratch.iter().skip(overlap).take(count);
+                for (i, (&[x, y, _], &[pressure, _])) in values.iter().zip(pressure).enumerate() {
                     follow(start + i, [x, y, pressure * scale]);
                 }
             }
@@ -126,9 +125,9 @@ impl MotionFilter {
         }
         for (i, window) in padded.windows(self.weights.len()).enumerate() {
             let mut value = [0.0; 3];
-            for (&w, p) in self.weights.iter().zip(window) {
-                for k in 0..3 {
-                    value[k] += w * p[k];
+            for (&w, &p) in self.weights.iter().zip(window) {
+                for (v, p) in value.iter_mut().zip(p) {
+                    *v += w * p;
                 }
             }
             follow(i, value);
@@ -144,13 +143,14 @@ impl MotionFilter {
         let start = (first - tap).clamp(0, self.weights.len() as isize) as usize;
         let end = (last - tap).clamp(0, self.weights.len() as isize) as usize;
         let mut shift = [0.0; 3];
-        for i in (0..start).chain(end..self.weights.len()) {
+        let weights = self.weights.iter().enumerate();
+        for (i, &weight) in weights.clone().take(start).chain(weights.skip(end)) {
             let pos = tap + i as isize;
             let wrap = first + (pos - first).rem_euclid(width);
             let a = mirrored(points, pos, detached, control);
             let b = mirrored(points, wrap, detached, control);
-            for k in 0..3 {
-                shift[k] += (b[k] - a[k]) * self.weights[i];
+            for (d, (a, b)) in shift.iter_mut().zip(a.into_iter().zip(b)) {
+                *d += (b - a) * weight;
             }
         }
         shift
@@ -166,8 +166,8 @@ impl MotionFilter {
 
     fn follow(&self, ready: &mut Vec<Control>, mut value: Control) {
         if let Some(last) = ready.last() {
-            for k in 0..3 {
-                value[k] = last[k] + (value[k] - last[k]) * self.gains[k];
+            for (v, (last, gain)) in value.iter_mut().zip(last.iter().copied().zip(self.gains)) {
+                *v = last + (*v - last) * gain;
             }
         }
         ready.push(value);
@@ -183,8 +183,8 @@ impl MotionFilter {
         let mut sum = [0.0; 3];
         for i in first - radius..=first + radius {
             let p = position(i);
-            for k in 0..3 {
-                sum[k] += p[k];
+            for (total, p) in sum.iter_mut().zip(p) {
+                *total += p;
             }
         }
         let n = (2 * self.radius + 1) as f64;
@@ -192,8 +192,8 @@ impl MotionFilter {
             .map(|i| {
                 let value = sum.map(|v| (v / n) as f32);
                 let (minus, plus) = (position(i - radius), position(i + radius + 1));
-                for k in 0..3 {
-                    sum[k] += plus[k] - minus[k];
+                for (total, (plus, minus)) in sum.iter_mut().zip(plus.into_iter().zip(minus)) {
+                    *total += plus - minus;
                 }
                 value
             })
@@ -220,7 +220,7 @@ impl MotionFilter {
             return Vec::new();
         }
         let start = from.saturating_sub(self.radius).min(ready.len().saturating_sub(1));
-        let mut live = ready[start..].to_vec();
+        let mut live = ready.get(start..).unwrap_or_default().to_vec();
         self.extend(points, &mut live, start, points.len(), detached, preview);
         self.settled(&live, from - start, points.len() - start)
     }
@@ -235,28 +235,30 @@ fn mirrored<T>(points: &[T], i: isize, detached: bool, control: impl Fn(&T) -> C
     if let Some(p) = points.get(i as usize) {
         return control(p);
     }
-    if len == 1 {
-        return control(&points[0]);
-    }
+    let [first, .., end] = points else {
+        return points.first().map(control).unwrap_or_default();
+    };
     let last = len - 1;
     if detached {
         let n = i.rem_euclid((2 * last) as isize) as usize;
-        return control(&points[n.min(2 * last - n)]);
+        return control(points.get(n.min(2 * last - n)).unwrap_or(first));
     }
     let n = i.unsigned_abs();
     let (turn, at) = (n / last, n % last);
-    let first = control(&points[0]);
-    let end = control(&points[last]);
-    let middle = control(&points[if turn.is_multiple_of(2) { at } else { last - at }]);
-    std::array::from_fn(|k| {
-        let slope = end[k] - first[k];
+    let middle = control(points.get(if turn.is_multiple_of(2) { at } else { last - at }).unwrap_or(first));
+    let [ax, ay, ap] = control(first);
+    let [bx, by, bp] = middle;
+    let [cx, cy, cp] = control(end);
+    let reflect = |first, middle, end| {
+        let slope = end - first;
         match (i < 0, turn.is_multiple_of(2)) {
-            (true, true) => 2.0 * first[k] - middle[k] - turn as f64 * slope,
-            (true, false) => middle[k] - (turn + 1) as f64 * slope,
-            (false, true) => middle[k] + turn as f64 * slope,
-            (false, false) => 2.0 * end[k] - middle[k] + (turn - 1) as f64 * slope,
+            (true, true) => 2.0 * first - middle - turn as f64 * slope,
+            (true, false) => middle - (turn + 1) as f64 * slope,
+            (false, true) => middle + turn as f64 * slope,
+            (false, false) => 2.0 * end - middle + (turn - 1) as f64 * slope,
         }
-    })
+    };
+    [reflect(ax, bx, cx), reflect(ay, by, cy), reflect(ap, bp, cp)]
 }
 
 fn motion_weights(amount: f32, expression: f32, rate: f64) -> Vec<f64> {
@@ -276,11 +278,12 @@ fn motion_weights(amount: f32, expression: f32, rate: f64) -> Vec<f64> {
     }
     fft(&mut spectrum, false);
     let half = size / 2;
-    for bin in &mut spectrum[..=half] {
+    let (positive, negative) = spectrum.split_at_mut(half + 1);
+    for bin in positive.iter_mut() {
         *bin = [bin[0].hypot(bin[1]), 0.0];
     }
-    for i in half + 1..size {
-        spectrum[i] = spectrum[size - i];
+    for (dst, src) in negative.iter_mut().zip(positive.iter().take(half).skip(1).rev()) {
+        *dst = *src;
     }
     let peak = spectrum.iter().map(|bin| bin[0]).fold(0.0, f64::max);
     if peak == 0.0 {
@@ -291,25 +294,36 @@ fn motion_weights(amount: f32, expression: f32, rate: f64) -> Vec<f64> {
     // At the edges of a Fourier window some input is folded back into it.
     // Fold those contributions into the weights before applying them.
     let mut weights = vec![0.0; size + 1];
-    for i in 0..size {
+    let bins = spectrum.iter().skip(half).chain(spectrum.iter().take(half));
+    for (i, &[bin, _]) in bins.enumerate() {
         let edge = i.abs_diff(i.clamp(size / 4, 3 * size / 4));
         let blend = (1.0 - (TAU * edge as f64 / size as f64).cos()) * 0.5;
-        let gain = spectrum[(i + half) % size][0] / (size as f64 * peak);
-        weights[i] += gain * (1.0 - blend);
-        weights[size - i] += gain * blend;
+        let gain = bin / (size as f64 * peak);
+        if let Some(w) = weights.get_mut(i) {
+            *w += gain * (1.0 - blend);
+        }
+        if let Some(w) = weights.get_mut(size - i) {
+            *w += gain * blend;
+        }
     }
     // Drop only the fringe of the kernel, before it is ever used on the path.
     let mut fringe = 0.0;
-    let trim = (0..half)
-        .take_while(|&i| {
-            fringe += weights[i].abs() + weights[size - i].abs();
+    let trim = weights
+        .iter()
+        .zip(weights.iter().rev())
+        .take(half)
+        .take_while(|(a, b)| {
+            fringe += a.abs() + b.abs();
             fringe <= MOTION_FRINGE
         })
         .count();
     weights.truncate(weights.len() - trim);
     weights.drain(..trim);
     let centre = weights.len() / 2;
-    weights[centre] += 1.0 - weights.iter().sum::<f64>();
+    let correction = 1.0 - weights.iter().sum::<f64>();
+    if let Some(w) = weights.get_mut(centre) {
+        *w += correction;
+    }
     weights
 }
 

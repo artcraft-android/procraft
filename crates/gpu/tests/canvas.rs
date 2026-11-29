@@ -7992,7 +7992,7 @@ fn a_visible_wet_tip_stays_on_screen_through_a_paced_commit() {
         held += 1;
     }
     assert!(held > 0 && !canvas.lays_over_frames());
-    assert!(canvas.read_layer(&gpu, doc.current()).unwrap().chunks_exact(4).any(|p| p[3] > 0));
+    assert!(canvas.read_layer(&gpu, doc.current()).unwrap().as_chunks::<4>().0.iter().any(|p| p[3] > 0));
 }
 
 /// A dual brush's second laid again from scratch twice, the second time before the first's going

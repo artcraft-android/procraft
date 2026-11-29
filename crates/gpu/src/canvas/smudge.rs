@@ -5,6 +5,7 @@
 //! layer's store (`store.rs`) also keeps the layer and height as they were.
 
 use std::collections::BTreeMap;
+use std::hash::{BuildHasher, RandomState};
 use std::num::NonZeroU64;
 
 use procraft_engine::document::LayerId;
@@ -140,36 +141,31 @@ impl HalfPipelines {
             label: Some("half resolution wet tip"),
             source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/wet_preview.wgsl").into()),
         });
-        let mut entries = vec![wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: true,
-                min_binding_size: NonZeroU64::new(size_of::<HalfPatch>() as u64),
-            },
-            count: None,
-        }];
-        for binding in 1..=8 {
-            entries.push(wgpu::BindGroupLayoutEntry {
+        let entries: [_; 9] = std::array::from_fn(|i| {
+            let binding = i as u32;
+            wgpu::BindGroupLayoutEntry {
                 binding,
                 visibility: wgpu::ShaderStages::COMPUTE,
-                ty: if binding <= 4 {
-                    wgpu::BindingType::Texture {
+                ty: match binding {
+                    0 => wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: NonZeroU64::new(size_of::<HalfPatch>() as u64),
+                    },
+                    1..=4 => wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: false },
                         view_dimension: wgpu::TextureViewDimension::D2,
                         multisampled: false,
-                    }
-                } else {
-                    wgpu::BindingType::StorageTexture {
+                    },
+                    _ => wgpu::BindingType::StorageTexture {
                         access: wgpu::StorageTextureAccess::WriteOnly,
                         format: wgpu::TextureFormat::Rgba8Unorm,
                         view_dimension: wgpu::TextureViewDimension::D2,
-                    }
+                    },
                 },
                 count: None,
-            });
-        }
+            }
+        });
         let make = |entry, entries: &[wgpu::BindGroupLayoutEntry]| {
             let layout =
                 device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(entry), entries });
@@ -189,7 +185,8 @@ impl HalfPipelines {
             (pipeline, layout)
         };
         let (copy, copy_layout) = make("copy_half", &entries);
-        let (expand, expand_layout) = make("expand_half", &[entries[0], entries[1], entries[2], entries[5]]);
+        let [uniform, before, grained, _, _, dest, ..] = entries;
+        let (expand, expand_layout) = make("expand_half", &[uniform, before, grained, dest]);
         let half = Self { copy, copy_layout, expand, expand_layout };
         if let Some(error) = pollster::block_on(invalid.pop()) {
             log::warn!("half resolution wet tip is unavailable: {error}");
@@ -216,7 +213,7 @@ struct PlotBuffers {
 
 impl PlotBuffers {
     fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, sizes: [u64; 2], render: u64) -> Self {
-        let limit = u64::from(device.limits().max_storage_buffer_binding_size);
+        let limit = device.limits().max_storage_buffer_binding_size;
         let [stamps, tiles] = sizes.map(|bytes| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("wet stroke plots"),
@@ -531,7 +528,8 @@ impl WetTip {
     pub(super) fn pair_start(ops: &[super::Op]) -> Option<usize> {
         use super::Op;
         let start = ops.len().checked_sub(4)?;
-        match &ops[start..] {
+        let (before, tip) = ops.split_at_checked(start)?;
+        match tip {
             [
                 Op::SaveSecondTip(_),
                 Op::Stamps { tip: true, second: true, clear: false, carry: false, times: mask, .. },
@@ -540,7 +538,7 @@ impl WetTip {
             ] if style.paints_in_place()
                 && style.store == 0
                 && mask.iter().chain(paint).all(|t| t.copy == 0)
-                && !ops[..start].iter().any(|op| matches!(op, Op::Stamps { tip: true, .. })) =>
+                && !before.iter().any(|op| matches!(op, Op::Stamps { tip: true, .. })) =>
             {
                 Some(start)
             }
@@ -693,8 +691,8 @@ impl PlotRows {
         }
         let x0 = rect.x0 / PREVIEW_TILE * PREVIEW_TILE;
         let x1 = (rect.x1 - 1) / PREVIEW_TILE * PREVIEW_TILE + PREVIEW_TILE;
-        for (row, spans) in self.spans[first..end].iter_mut().enumerate() {
-            let y = (first + row) as i32 * PREVIEW_TILE;
+        for (row, spans) in self.spans.iter_mut().enumerate().take(end).skip(first) {
+            let y = row as i32 * PREVIEW_TILE;
             let rect = IRect::new(x0, y, x1, y + PREVIEW_TILE);
             if let [span] = spans.as_mut_slice()
                 && span.x1 >= x0
@@ -707,8 +705,10 @@ impl PlotRows {
             let to = spans.partition_point(|span| span.x0 <= x1);
             if from == to {
                 spans.insert(from, rect);
-            } else {
-                spans[from] = rect.union(spans[from]).union(spans[to - 1]);
+            } else if let Some(&last) = spans.get(to - 1)
+                && let Some(first) = spans.get_mut(from)
+            {
+                *first = rect.union(*first).union(last);
                 spans.drain(from + 1..to);
             }
         }
@@ -720,9 +720,11 @@ impl PlotRows {
         for spans in &self.spans {
             let row = || spans.iter().map(|r| r.intersect(rect)).filter(|r| !r.is_empty());
             let together = row().count() == prev.len()
-                && row().zip(&runs[prev.clone()]).all(|(a, b)| a.x0 == b.x0 && a.x1 == b.x1 && a.y0 == b.y1);
+                && row()
+                    .zip(runs.iter().skip(prev.start).take(prev.len()))
+                    .all(|(a, b)| a.x0 == b.x0 && a.x1 == b.x1 && a.y0 == b.y1);
             if together {
-                for (span, last) in row().zip(&mut runs[prev.clone()]) {
+                for (span, last) in row().zip(runs.iter_mut().skip(prev.start).take(prev.len())) {
                     last.y1 = span.y1;
                 }
                 continue;
@@ -1106,39 +1108,36 @@ impl HalfCopy<'_> {
             super::buffer_init(device, "half resolution wet tiles", &uniforms.data, wgpu::BufferUsages::UNIFORM);
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
         pass.set_pipeline(&half.copy);
-        let mut sources = BTreeMap::new();
-        for (i, copy) in copies.iter().enumerate() {
-            let bind = sources.entry(copy.inputs).or_insert_with(|| {
-                let inputs = copy.inputs.map(|tex| tex.create_view(&Default::default()));
-                let entries = [
-                    &inputs[0],
-                    &inputs[1],
-                    &inputs[2],
-                    &inputs[3],
-                    &wet.before,
-                    &wet.grained,
-                    &wet.amount,
-                    &wet.shown,
-                ];
-                let mut bindings = Vec::with_capacity(9);
-                bindings.push(wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &buffer,
-                        offset: 0,
-                        size: NonZeroU64::new(size_of::<HalfPatch>() as u64),
-                    }),
-                });
-                bindings.extend(entries.into_iter().enumerate().map(|(i, view)| wgpu::BindGroupEntry {
-                    binding: i as u32 + 1,
-                    resource: wgpu::BindingResource::TextureView(view),
-                }));
-                device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("half resolution wet tiles"),
-                    layout: &half.copy_layout,
-                    entries: &bindings,
-                })
+        let make_bind = |inputs: [&wgpu::Texture; 4]| {
+            let [before, grained, amount, shown] = inputs.map(|tex| tex.create_view(&Default::default()));
+            let entries = [&before, &grained, &amount, &shown, &wet.before, &wet.grained, &wet.amount, &wet.shown];
+            let mut bindings = Vec::with_capacity(9);
+            bindings.push(wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &buffer,
+                    offset: 0,
+                    size: NonZeroU64::new(size_of::<HalfPatch>() as u64),
+                }),
             });
+            bindings.extend(entries.into_iter().enumerate().map(|(i, view)| wgpu::BindGroupEntry {
+                binding: i as u32 + 1,
+                resource: wgpu::BindingResource::TextureView(view),
+            }));
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("half resolution wet tiles"),
+                layout: &half.copy_layout,
+                entries: &bindings,
+            })
+        };
+        let mut sources = BTreeMap::new();
+        let hasher = RandomState::new();
+        for (i, copy) in copies.iter().enumerate() {
+            let (inputs, bind) =
+                sources.entry(hasher.hash_one(copy.inputs)).or_insert_with(|| (copy.inputs, make_bind(copy.inputs)));
+            if *inputs != copy.inputs {
+                (*inputs, *bind) = (copy.inputs, make_bind(copy.inputs));
+            }
             pass.set_bind_group(0, &*bind, &[i as u32 * SLOT as u32]);
             pass.dispatch_workgroups(copy.patch.size[0].div_ceil(8), copy.patch.size[1].div_ceil(8), 1);
         }
