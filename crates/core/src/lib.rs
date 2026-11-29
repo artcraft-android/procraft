@@ -1755,9 +1755,14 @@ impl State {
     /// newest prediction since says the input goes (see [`State::ahead`]): once a frame, however
     /// many pen events came, not on the thread the input comes on.
     pub(crate) fn draw_ahead(&mut self) {
-        if !std::mem::take(&mut self.ahead) {
+        if !self.ahead {
             return;
         }
+        if self.stroke.is_some() && self.canvas.as_mut().is_some_and(|canvas| canvas.defer_in_place_tip()) {
+            self.needs_frame = true;
+            return;
+        }
+        self.ahead = false;
         let predicted = std::mem::take(&mut self.ahead_of);
         let (Some(builder), Some(canvas)) = (self.stroke.as_mut(), self.canvas.as_mut()) else { return };
         let guide = self.doc.stroke_guide();

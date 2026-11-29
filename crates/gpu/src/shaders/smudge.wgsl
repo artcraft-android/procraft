@@ -843,13 +843,6 @@ fn deposit_turned(d: Dab, p: vec2<i32>, found: Found, selection: f32, turn: vec2
             out = moved * (m * g) + w * (1.0 - moved.a * m * g);
         }
     } else {
-        // wet: the stamp's plot mixed in, alpha and all (a stamp can lay bare paper), as far as
-        // its weight there
-        // the stamp's plot, or (dry paint laid in place, no plots) the paint itself
-        var laid = vec4<f32>(d.paint.rgb, 1.0);
-        if (st.count > 0u) {
-            laid = plot_at(PASS_PLOTS, d.index * st.plot * st.plot, st.plot, t);
-        }
         // (as far as the paper lets it through there, as dry paint is)
         let at = vec2<f32>(p) + 0.5;
         let coverage = wet_coverage(d, at, shape);
@@ -885,17 +878,26 @@ fn deposit_turned(d: Dab, p: vec2<i32>, found: Found, selection: f32, turn: vec2
             dep.shown_set = true;
         }
         dep.amount = kept_amount(dep.amount);
+        var share = weight;
         if (st.laid_apart == 2u) {
             // the stroke as laid goes `weight` of the way to what the stamp lays (in the mix's
             // space); the colour it holds at full strength, by that stamp's share of all the paint
             // shown there now
             let held = found.shown;
             let shown = held + weight * (1.0 - held);
-            let share = select(0.0, clamp(weight / shown, 0.0, 1.0), shown > 0.0);
-            out = from_mix(mix(to_mix(w), to_mix(laid), share));
-        } else {
-            out = from_mix(mix(to_mix(w), to_mix(laid), weight));
+            share = select(0.0, clamp(weight / shown, 0.0, 1.0), shown > 0.0);
         }
+        var mixed = to_mix(w);
+        // Bleed and grain can leave no paint even inside the shape. Keep rounding as usual
+        // there, but don't fetch the four pickup texels for a mix with zero weight.
+        if (share != 0.0) {
+            var laid = vec4<f32>(d.paint.rgb, 1.0);
+            if (st.count > 0u) {
+                laid = plot_at(PASS_PLOTS, d.index * st.plot * st.plot, st.plot, t);
+            }
+            mixed = mix(mixed, to_mix(laid), share);
+        }
+        out = from_mix(mixed);
     }
     // (the colour wet paint laid apart mixes is kept whole: the stroke's alpha lock and selection
     // are put to it once, as it is put together)

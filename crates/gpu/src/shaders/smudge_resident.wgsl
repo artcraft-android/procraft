@@ -51,13 +51,15 @@ fn put_shown(p: vec2<i32>, value: f32) {
 fn cs_paint_tiles(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) lane: vec3<u32>) {
     var pos = group.xy * 8u + lane.xy;
     let across = tiles[2];
-    let tile = pos / 16u;
+    let shift = st.run.w;
+    let tile = pos >> vec2<u32>(shift);
     var at = tile.y * across + tile.x;
     let occupied = tiles[3];
     if (occupied != 0u) {
         at = tiles[occupied + group.x];
-        let corner = vec2<u32>(at % across, at / across) * 16u;
-        pos = corner + vec2<u32>(group.y & 1u, group.y >> 1u) * 8u + lane.xy;
+        let corner = vec2<u32>(at % across, at / across) << vec2<u32>(shift);
+        let blocks = shift - 3u;
+        pos = corner + vec2<u32>(group.y & ((1u << blocks) - 1u), group.y >> blocks) * 8u + lane.xy;
     }
     let header = 4u + 2u * at;
     let first = tiles[header];

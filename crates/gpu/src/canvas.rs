@@ -174,6 +174,7 @@ const RECORD_MOST: std::time::Duration = std::time::Duration::from_millis(PACED_
 /// behind the pen wherever its work took a GPU longer than that, or the GPU seemed slower than it
 /// was, and caught up only once the pen lifted.
 const PACED_MOST_MS: f64 = 150.0;
+const WET_RECORD_MOST: std::time::Duration = std::time::Duration::from_millis(80);
 /// The least work of paint laid in place a render lays however slow the GPU seems (see
 /// [`WORK_AT_ONCE`]): a few stamps of a big wet brush (a GPU's speed seen late, or with other work,
 /// can seem slower than it is).
@@ -1139,15 +1140,7 @@ const SMUDGE_SLOTS_MADE: u64 = 64;
 const WET_PASSES_MADE: u64 = 4;
 const WET_PASSES_PER_PAGE: u64 = 512;
 
-/// The most wet passes, and smudge stamps' uniform slots, a render makes its buffers for them hold
-/// before it records its work: what a piece of it sent at once takes (each piece's are written as
-/// it is sent, from the buffer's start), at most [`WORK_AT_ONCE`] of work, so this many stamps
-/// painted in place with as many waiting for the rest of their display frame. More are made room
-/// for as they come (see [`Canvas::wet_pass_room`] and `smudge_uniform_room`). Made for all of a
-/// render's stamps instead, a pass of 8 KB each, a render laying a long wet stroke at once asked
-/// for a buffer of 4 GB, past the most a GPU makes, and every render laying wet paint after it
-/// failed (its bind groups invalid, the canvas flickering).
-const WET_PASSES_AT_ONCE: u64 = 2 * (WORK_AT_ONCE / IN_PLACE_STAMP_WORK);
+/// How many smudge uniform slots to reserve before recording work, enough for one piece.
 const SMUDGE_SLOTS_AT_ONCE: u64 = 4 * (WORK_AT_ONCE / IN_PLACE_STAMP_WORK);
 
 /// The most words a list of the rule's tiles holds (8 MB): a part of the canvas whose list would
@@ -1178,7 +1171,7 @@ fn rule_lists(bounds: &[IRect], first: u32, rect: IRect, rule: u32, most: usize)
     let mut lists = Vec::new();
     let mut todo = vec![rect];
     while let Some(r) = todo.pop() {
-        let Some(list) = stamp_tiles(bounds.iter().copied(), first, r, rule, u32::MAX) else { continue };
+        let Some(list) = stamp_tiles(bounds.iter().copied(), first, r, rule, RULE_TILE, u32::MAX) else { continue };
         let (wide, tall) = (r.width() > RULE_TILE, r.height() > RULE_TILE);
         if list.len() <= most || !(wide || tall) {
             lists.push((r, list));
@@ -1209,14 +1202,15 @@ fn stamp_tiles(
     first: u32,
     part: IRect,
     rule: u32,
+    tile_size: u32,
     max_words: u32,
 ) -> Option<Vec<u32>> {
-    let (across, down) = (part.width().div_ceil(RULE_TILE), part.height().div_ceil(RULE_TILE));
+    let (across, down) = (part.width().div_ceil(tile_size), part.height().div_ceil(tile_size));
     let tiles = (across * down) as usize;
     if tiles == 0 {
         return None;
     }
-    let tile = |v: i32, from: i32| (v - from).max(0) as u32 / RULE_TILE;
+    let tile = |v: i32, from: i32| (v - from).max(0) as u32 / tile_size;
     // each stamp's tiles: first and last across and down
     let reaches: Vec<Option<[u32; 4]>> = bounds
         .map(|b| {
@@ -3610,6 +3604,7 @@ pub struct Canvas {
     // Stroke number and whether the displayed tip has a separate image from the wet layer.
     visible_tip_stroke: Option<(u64, bool)>,
     waiting_for_tip: bool,
+    deferred_wet_tip: Option<u64>,
     /// The work a render that shows the canvas gives the tips (see [`TIP_WORK_FIRST`]), and the last
     /// such render's work sent, to see whether it was done as the next began.
     tip_budget: TipBudget,
@@ -3922,7 +3917,7 @@ pub struct Canvas {
     wet_params: wgpu::Buffer,
     wet_capacity: u64,
     /// How many buffers have been made for wet passes past the first (see
-    /// [`Canvas::wet_pass_room`]): for tests.
+    /// [`Canvas::lay_wet_pieces`]): for tests.
     wet_buffers_made: u64,
     /// The most bytes the buffers of a render's uniforms, smudge stamps' and wet passes may take
     /// here, below what the device makes (see [`Canvas::buffer_most`]): for tests.
@@ -4245,6 +4240,7 @@ impl Canvas {
             wet_preview: None,
             visible_tip_stroke: None,
             waiting_for_tip: false,
+            deferred_wet_tip: None,
             tip_budget: TipBudget::new(TIP_WORK_FIRST),
             paired_tip_budget: TipBudget::new(TIP_PAIR_WORK_FIRST),
             tip_stamps: (0, 0),
@@ -5472,7 +5468,7 @@ impl Canvas {
         let cap = if self.measuring || within.is_some() { 0 } else { stamps.len() };
         let mut instances = Vec::with_capacity(cap);
         let mut wet = Vec::with_capacity(cap);
-        let mut picks = Vec::with_capacity(cap);
+        let mut picks = Vec::new();
         let mut times = Vec::with_capacity(cap);
         let mut bounds = IRect::EMPTY;
         let per_pixel = !style.in_place() && by_rule_here;
@@ -5506,7 +5502,13 @@ impl Canvas {
                 threshold: s.threshold.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }),
             });
             wet.push(s.wet.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 }));
-            picks.push(s.pick_up);
+            if !picks.is_empty() {
+                picks.push(s.pick_up);
+            } else if let Some(pick) = s.pick_up {
+                picks.reserve(cap);
+                picks.resize(instances.len() - 1, None);
+                picks.push(Some(pick));
+            }
             times.push(Paced {
                 time_ms: if s.time_ms.is_finite() { s.time_ms } else { 0.0 },
                 distance: if s.distance.is_finite() { s.distance } else { 0.0 },
@@ -6105,6 +6107,22 @@ impl Canvas {
     /// [`PACED_MOST_MS`]): the stroke shown so far as laid, and more laid at each render.
     pub fn catching_up(&self) -> bool {
         self.catching_up
+    }
+
+    /// Skip plotting a replacement while there's already more settled paint waiting than the next
+    /// render can lay. The frame keeps the preview it has until there's room for a new one.
+    pub fn defer_in_place_tip(&mut self) -> bool {
+        let number = self.strokes_ended + 1;
+        let defer = self.catching_up
+            && self.separate_wet_previews
+            && self.visible_tip_stroke == Some((number, true))
+            && self.shows_in_place_tip()
+            && self.active.is_some_and(|stroke| stroke.second.is_some())
+            && self.in_place_rate.is_some_and(|rate| {
+                self.in_place_held > ((rate * PACED_MOST_MS) as u64).max(IN_PLACE_LEAST).saturating_mul(2)
+            });
+        self.deferred_wet_tip = defer.then_some(number);
+        defer
     }
 
     /// Whether renders that show the canvas have work to lay a share at a time, or work queued
@@ -8089,6 +8107,14 @@ impl Canvas {
             && self.in_place_rate_set.is_none()
             && self.pipelines.compute.as_ref().is_some_and(|p| p.wet_textures.is_some());
         let (queued_in_place, queued_dry) = paced_work(&ops, self.full(), batched_wet);
+        let pace_wet = target_shown
+            && batched_wet
+            && !relays
+            && self.in_place_paced
+            && queued_in_place > 0
+            && ops
+                .iter()
+                .any(|op| matches!(op, Op::Stamps { style, second: false, tip: false, .. } if style.paints_in_place()));
         let dry_most = self.dry_most(gpu, target_shown, queued_dry);
         let most = self.work_at_once.min(relay_most);
         if target_shown {
@@ -8155,8 +8181,6 @@ impl Canvas {
         );
         let mut wet_cut =
             can_hold_tip && wet_budgeted && self.tip_stamps.0 - tips_before.0 > self.tip_stamps.1 - tips_before.1;
-        let mut ops = in_pieces(ops, full, (self.work_at_once, most, most.min(dry_most)), most_stamps);
-        ops.append(&mut tip_ops);
         // paint laid in place, in a render that shows the canvas: what came since the last and some
         // of what waits, within what the GPU gets through in a while (see `PACED_MOST_MS`), the rest
         // left to the renders after
@@ -8169,7 +8193,7 @@ impl Canvas {
         let tip_slots = if can_preview || self.has_separate_wet_preview() { 4 * (doc.layers().len() + 4) } else { 0 };
         let fixed = doc.layers().len() + 4 + veiled + frosted + cached + tip_slots;
         let uniforms_most = usize::try_from(self.slots_most(device)).unwrap_or(usize::MAX);
-        let op_slots: Vec<usize> = ops.iter().map(|op| self.slots_for(op, &ops)).collect();
+        let transforms_added = ops.iter().filter(|op| matches!(op, Op::TransformAlso(_))).count();
         // what this render may lay: no more stamps than one upload takes, nor (showing the canvas)
         // more of either kind than its share of the GPU (see `in_place_most`, `dry_most`), nor more
         // uniforms than a buffer holds, the rest left as it is. Taken whole, a big shape's every
@@ -8179,13 +8203,20 @@ impl Canvas {
             let (mut taken, mut count) = (Vec::with_capacity(ops.len()), 0u64);
             let (mut in_place_taken, mut dry_taken) = (0u64, 0u64);
             let mut in_place_stamps = 0u64;
-            let mut ops = ops.into_iter();
-            let mut op_slots = op_slots.into_iter();
             let mut worked = fixed;
+            let mut waiting = ops.into_iter();
+            let mut pieces = VecDeque::new();
+            let mut tips = tip_ops.into_iter();
+            let limits = (self.work_at_once, most, most.min(dry_most));
             let mut held_back = false;
-            while let Some(op) = ops.next() {
+            while let Some(op) = pieces.pop_front().or_else(|| {
+                waiting
+                    .next()
+                    .map(|op| split_stamps(op, full, limits, most_stamps, &mut pieces))
+                    .or_else(|| tips.next())
+            }) {
                 let n = if let Op::Stamps { instances, .. } = &op { instances.len() as u64 } else { 0 };
-                let slots = op_slots.next().unwrap_or(0);
+                let slots = self.slots_for(&op, transforms_added);
                 let past_slots = matches!(op, Op::Stamps { .. })
                     && !taken.is_empty()
                     && worked.saturating_add(slots) > uniforms_most;
@@ -8220,7 +8251,7 @@ impl Canvas {
                     _ => false,
                 };
                 if past_share || past_slots || past_in_place || (count > 0 && count.saturating_add(n) > most_stamps) {
-                    let rest: Vec<Op> = std::iter::once(op).chain(ops.by_ref()).collect();
+                    let rest: Vec<Op> = std::iter::once(op).chain(pieces).chain(waiting).chain(tips).collect();
                     self.ops.splice(0..0, rest);
                     held_back = true;
                     break;
@@ -8235,7 +8266,7 @@ impl Canvas {
         let mut paired_step = None;
         let mut paired_laid = 0;
         if let Some((pair, pair_count)) = pair {
-            let pair_slots = pair.iter().map(|op| self.slots_for(op, &pair)).sum::<usize>();
+            let pair_slots = pair.iter().map(|op| self.slots_for(op, 0)).sum::<usize>();
             if held_back || stamp_count.saturating_add(pair_count) > most_stamps || worked + pair_slots > uniforms_most
             {
                 self.ops.extend(pair);
@@ -8288,7 +8319,7 @@ impl Canvas {
             gpu.queue.write_buffer(&self.stamp_buffer, 0, bytemuck::cast_slice(&instances));
         }
 
-        let worked: usize = ops.iter().map(|op| self.slots_for(op, &ops)).sum();
+        let worked: usize = ops.iter().map(|op| self.slots_for(op, transforms_added)).sum();
         // (as many as a buffer holds at most: the work taken above comes to no more)
         let slots_most = self.slots_most(device);
         let slots = ((worked + fixed) as u64).min(slots_most);
@@ -8298,21 +8329,13 @@ impl Canvas {
             self.uniform_buffer = buffer;
             self.uniform_bind = bind;
         }
-        // the uniforms stamps painted in place take: a stamp's own and, for wet paint, its pass's
-        // (at most one a stamp, the stamps held back from before among them). Paint laid apart is
-        // put together after each lot of stamps, each lot of its second's, and twice as a stroke
-        // ends. Made ahead for no more than a piece of the work sent at once takes (see
-        // `WET_PASSES_AT_ONCE`), nor than a buffer holds: each piece's are written as it is sent,
-        // and more are made room for as they come (`wet_pass_room`, `smudge_uniform_room`)
+        // Wet passes reserve their own space once their stamps have been grouped.
         let held = self.smudge.as_ref().map_or(0, |s| s.pending.len() as u64);
-        let (smudge_count, wet_count) = ops.iter().fold((2 * held + 1, held + 1), |(slots, passes), op| match op {
-            Op::Stamps { second: true, .. } => (slots + 1, passes),
-            Op::Stamps { instances, style, .. } if style.in_place() => {
-                let stamps = instances.len() as u64;
-                (slots + 2 * stamps + 1, passes + stamps)
-            }
-            Op::Commit(stroke) if stroke.style.in_place() => (slots + 2, passes),
-            _ => (slots, passes),
+        let smudge_count = ops.iter().fold(2 * held + 1, |slots, op| match op {
+            Op::Stamps { second: true, .. } => slots + 1,
+            Op::Stamps { instances, style, .. } if style.in_place() => slots + 2 * instances.len() as u64 + 1,
+            Op::Commit(stroke) if stroke.style.in_place() => slots + 2,
+            _ => slots,
         });
         let smudge_most = self.slots_most(device);
         let smudge_count =
@@ -8320,12 +8343,6 @@ impl Canvas {
         if smudge_count > self.smudge_capacity {
             self.smudge_capacity = smudge_count.next_power_of_two().min(smudge_most);
             self.smudge_params = smudge_params(device, self.smudge_capacity);
-        }
-        let wet_most = self.wet_passes_most(device);
-        let wet_count = wet_count.min(WET_PASSES_AT_ONCE).min(wet_most);
-        if wet_count > self.wet_capacity {
-            self.wet_capacity = wet_count.next_power_of_two().min(wet_most);
-            self.wet_params = wet_params(device, self.wet_capacity);
         }
         let mut uniforms = UniformData::default();
         let mut smudge_uniforms = UniformData::default();
@@ -8366,6 +8383,7 @@ impl Canvas {
         let mut spent_ms = 0.0f64;
         // whether a stroke's stamps (not a tip's) have been recorded yet (see `RECORD_MOST`)
         let mut recorded_stamps = false;
+        let record_most = if pace_wet { self.record_most.min(WET_RECORD_MOST) } else { self.record_most };
         self.catching_up = false;
         let mut ops = ops.into_iter().peekable();
         let mut settled = None;
@@ -8392,11 +8410,9 @@ impl Canvas {
                 }
                 relay_laid = relay_laid.saturating_add(work);
             }
-            if target_shown
-                && recorded_stamps
-                && matches!(&op, Op::Stamps { tip: false, .. })
-                && started.elapsed() >= self.record_most
-            {
+            let settled_op = matches!(&op, Op::Stamps { tip: false, .. });
+            let wet_lift = pace_wet && matches!(&op, Op::Commit(stroke) if stroke.style.paints_in_place());
+            if target_shown && recorded_stamps && (settled_op || wet_lift) && started.elapsed() >= record_most {
                 let rest: Vec<Op> = std::iter::once(op).chain(ops.by_ref()).collect();
                 self.hold_or_catch_up(&rest, relay_until.is_some());
                 self.ops.splice(0..0, rest);
@@ -8600,11 +8616,11 @@ impl Canvas {
                         (clear, tip, last_tip, defer_synthesis),
                     );
                     if tip
-                        && settled.is_some()
+                        && let Some(settled) = &settled
                         && let Some(preview) = self.wet_preview.as_mut()
                     {
                         let carry = self.smudge.as_ref().and_then(|s| s.carries.first());
-                        preview.remember_paint(instances, wet, times, style, carry);
+                        preview.remember_paint(instances, wet, times, style, carry, &settled.pending);
                     }
                 }
                 // (not `on`: its tip isn't laid, nor its second's put together)
@@ -8779,7 +8795,9 @@ impl Canvas {
                             rule.is_some() || in_fragments,
                         );
                     }
-                    if in_fragments {
+                    if repaint.as_ref().is_some_and(Vec::is_empty) {
+                        // All mask tiles are still in the preview texture.
+                    } else if in_fragments {
                         if clear {
                             drop(render_pass(&mut encoder, "stamps clear", &target, load));
                             self.clear_built_up(&mut encoder, &texture);
@@ -9772,7 +9790,9 @@ impl Canvas {
             self.ops.iter().any(|op| matches!(op, Op::SaveInPlaceTip { .. } | Op::Stamps { tip: true, .. }));
         // The last picture already shows this stroke to its tip. Keep it while
         // the layer catches up, even if putting the pen down again queued another stroke.
-        let keep_tip = paired_step.is_some() && rejected_tip && can_hold_tip
+        let deferred_tip = target_shown && self.deferred_wet_tip.take() == Some(self.strokes_ended + 1);
+        let keep_tip = (deferred_tip && can_hold_tip)
+            || (paired_step.is_some() && rejected_tip && can_hold_tip)
             || self.visible_tip_stroke.is_some_and(|(number, separate)| {
                 self.ops
                     .iter()
@@ -10464,32 +10484,6 @@ impl Canvas {
         }
     }
 
-    /// Room for `count` more wet passes in the buffer they go in, `passes` those it holds so far
-    /// (written to it as the work they go with is sent): where it hasn't that much left, those are
-    /// written to it now (the passes laid with it read them, as they are when it is sent) and the
-    /// rest go in another, as big as they take as far as a buffer may be (see
-    /// [`Canvas::buffer_most`]). Whether all of them fit in it: past that, said once.
-    fn wet_pass_room(&mut self, gpu: &Gpu, passes: &mut UniformData, count: u64) -> bool {
-        if passes.data.len() as u64 / WET_PASS_SLOT + count <= self.wet_capacity {
-            return true;
-        }
-        if !passes.data.is_empty() {
-            gpu.queue.write_buffer(&self.wet_params, 0, &passes.data);
-        }
-        *passes = UniformData::default();
-        let most = self.wet_passes_most(&gpu.device);
-        self.wet_capacity = self.wet_capacity.max(count).next_power_of_two().min(most);
-        self.wet_params = wet_params(&gpu.device, self.wet_capacity);
-        self.wet_buffers_made = self.wet_buffers_made.saturating_add(1);
-        if count > most {
-            self.tell_buffer_most(format_args!(
-                "wet paint: {count} passes at once, past the {most} a buffer holds here: laid a buffer of them at a \
-                 time"
-            ));
-        }
-        count <= most
-    }
-
     /// Lays wet paint, a pass a display frame (see [`wet_pass`]; at most [`WET_PASS_MOST`] stamps):
     /// `stamps` in order, with their wet-mix scaling and places in the stroke. Each pass works out
     /// what each of its stamps lays down from the layer as the pass finds it (see the shader's
@@ -10533,15 +10527,6 @@ impl Canvas {
         let defer_synthesis = defer_synthesis && laid_apart == 1;
         let mut pieces = if defer_synthesis { Vec::new() } else { self.due_synthesis() };
         let groups = |r: IRect| [r.width().div_ceil(8), r.height().div_ceil(8)];
-        // room for its passes in the buffer they go in: a pass a stamp at most (dry, a pass a lot
-        // of them). Where they come to more than a buffer holds, the pieces listed so far are laid
-        // as it fills, with the passes it holds, and the rest listed in another
-        let passes_at_most = match style.wet_pull {
-            None if self.stamp_by_stamp => 0,
-            None => stamps.len().div_ceil(WET_PASS_MOST) as u64,
-            Some(_) => stamps.len() as u64,
-        };
-        let fits = self.wet_pass_room(gpu, passes, passes_at_most);
         if style.wet_pull.is_none() {
             // dry paint laid in place: each stamp lays the paint itself, no pass of plots; listed a
             // lot at a time as a pass's stamps are, and laid in runs at once (each rounding as the
@@ -10611,10 +10596,6 @@ impl Canvas {
                 if self.stamp_by_stamp {
                     pieces.extend(one_by_one(self, &own, 0));
                     continue;
-                }
-                if !fits && passes.data.len() as u64 / WET_PASS_SLOT >= self.wet_capacity {
-                    self.lay_pieces(gpu, encoder, params, &std::mem::take(&mut pieces), (&brush, second.as_ref()));
-                    self.wet_pass_room(gpu, passes, 1);
                 }
                 let listed = passes.push(&list);
                 let boxes: Vec<(usize, IRect)> = own.iter().map(|(_, b)| *b).enumerate().collect();
@@ -10746,10 +10727,6 @@ impl Canvas {
                     {
                         preview.last_wet_batch = n;
                     }
-                    if !fits && passes.data.len() as u64 / WET_PASS_SLOT >= self.wet_capacity {
-                        self.lay_pieces(gpu, encoder, params, &std::mem::take(&mut pieces), (&brush, second.as_ref()));
-                        self.wet_pass_room(gpu, passes, 1);
-                    }
                     let Some(carry) = self.smudge.as_mut().and_then(|s| s.carries.get_mut(*copy)) else { continue };
                     let first = carry.passes == 0;
                     // each plot as many texels a side as the pass's largest stamp is pixels across,
@@ -10878,19 +10855,23 @@ impl Canvas {
             self.lay_pieces(gpu, encoder, params, pieces, brush);
             return;
         }
-        let stride = WET_PASS_SIZE.div_ceil(SLOT) * SLOT;
-        let limit = (gpu.device.limits().max_buffer_size / stride).min(WET_PASSES_PER_PAGE);
-        let page_bytes = (limit * stride) as usize;
-        let needed = (passes.data.len() as u64).div_ceil(stride);
+        let most = self.wet_passes_most(&gpu.device);
+        let limit = most.min(WET_PASSES_PER_PAGE);
+        let page_bytes = (limit * WET_PASS_SLOT) as usize;
+        let needed = (passes.data.len() as u64).div_ceil(WET_PASS_SLOT);
+        if needed > most {
+            self.tell_buffer_most(format_args!("wet paint: {needed} passes at once, past the {most} a buffer holds"));
+        }
         let next = passes.data.split_off(from);
         if !passes.data.is_empty() {
             gpu.queue.write_buffer(&self.wet_params, 0, &passes.data);
         }
-        self.wet_capacity = needed.next_power_of_two().min(limit).max(self.wet_capacity);
+        self.wet_capacity = needed.next_power_of_two().max(self.wet_capacity).min(limit);
         // A bind group can still point at a page earlier in this command buffer.
         let mut start = from;
         for data in next.chunks(page_bytes) {
             self.wet_params = wet_params(&gpu.device, self.wet_capacity);
+            self.wet_buffers_made = self.wet_buffers_made.saturating_add(1);
             passes.data.clear();
             passes.data.extend_from_slice(data);
             let end = start + data.len();
@@ -13015,16 +12996,13 @@ impl Canvas {
         self.invalidate();
     }
 
-    /// The most uniform slots `op` takes in a render (among `ops`, the render's work): a liquify
+    /// The most uniform slots `op` takes in a render: a liquify
     /// drag's stamps one each, a transform one for each layer it moves (those the same render adds
     /// too), a filter one for each halving of a wide blur and its passes; the rest one or none.
-    fn slots_for(&self, op: &Op, ops: &[Op]) -> usize {
+    fn slots_for(&self, op: &Op, transforms_added: usize) -> usize {
         match op {
             Op::LiquifyStamps(stamps) => stamps.len() + 1,
-            Op::TransformSet { .. } | Op::TransformMesh { .. } => {
-                let added = ops.iter().filter(|o| matches!(o, Op::TransformAlso(_))).count();
-                1 + self.transform_more.len() + added
-            }
+            Op::TransformSet { .. } | Op::TransformMesh { .. } => 1 + self.transform_more.len() + transforms_added,
             Op::FilterSet(_) | Op::PluginFilter(_) => FILTER_SLOTS,
             _ => 2,
         }
@@ -16248,7 +16226,8 @@ fn without_passing_tips(ops: Vec<Op>) -> Vec<Op> {
                 kept.pop();
             }
             let saved = match (&op, kept.as_slice()) {
-                (Op::UntipInPlace(r), [.., Op::SaveInPlaceTip { writes, .. }]) if r == writes => 1,
+                // The budget can shrink the saved rectangle while the restore is still queued.
+                (Op::UntipInPlace(r), [.., Op::SaveInPlaceTip { writes, .. }]) if r.intersect(*writes) == *writes => 1,
                 (Op::UntipSecond(rect), [.., Op::SaveSecondTip(saved)]) if rect == saved => 1,
                 (Op::Untip(rect), [.., Op::SaveTip(saved)]) if rect == saved => 1,
                 (Op::Untip(rect), [.., Op::SaveTip(saved), Op::Stamps { second: false, .. }]) if rect == saved => 2,
@@ -16365,71 +16344,71 @@ fn stamps_work(stamps: &[StampInstance], full: IRect, in_place: bool) -> u64 {
 /// each other or kept strongest, or carried from lot to lot), or more than `most_stamps` of them,
 /// as several in a row of no more (a stamp is never cut in two): a stroke redrawn whole would
 /// otherwise reach the GPU as one piece.
-fn in_pieces(ops: Vec<Op>, full: IRect, (in_place_most, most, cut_most): (u64, u64, u64), most_stamps: u64) -> Vec<Op> {
+fn split_stamps(
+    op: Op,
+    full: IRect,
+    (in_place_most, most, cut_most): (u64, u64, u64),
+    most_stamps: u64,
+    pieces: &mut VecDeque<Op>,
+) -> Op {
+    let Op::Stamps { second, instances, wet, picks, times, style, clear, again, layer, pencil, carry, tip } = op else {
+        return op;
+    };
+    let in_place = style.in_place() && !second;
+    let cut_alike = by_rule(style.rendering).is_none() || carry;
+    let most = match (in_place, cut_alike) {
+        (true, _) => in_place_most,
+        (false, true) => cut_most,
+        (false, false) => most,
+    };
+    let most_stamps = if in_place { most_stamps.min(IN_PLACE_STAMPS_AT_ONCE) } else { most_stamps };
+    // how many stamps go in each
+    let mut counts = Vec::new();
+    let (mut count, mut work) = (0usize, 0u64);
+    for s in &instances {
+        let more = stamp_work(s, full, in_place);
+        if count > 0 && (work.saturating_add(more) > most || count as u64 >= most_stamps) {
+            counts.push(count);
+            (count, work) = (0, 0);
+        }
+        count += 1;
+        work = work.saturating_add(more);
+    }
+    if counts.is_empty() {
+        return Op::Stamps { second, instances, wet, picks, times, style, clear, again, layer, pencil, carry, tip };
+    }
+    counts.push(count);
+    let (mut instances, mut wet, mut times) = (instances.into_iter(), wet.into_iter(), times.into_iter());
+    let mut picks = picks.into_iter();
+    let mut split = counts.into_iter().enumerate().map(|(i, count)| {
+        Op::Stamps {
+            second,
+            instances: instances.by_ref().take(count).collect(),
+            wet: wet.by_ref().take(count).collect(),
+            picks: picks.by_ref().take(count).collect(),
+            times: times.by_ref().take(count).collect(),
+            style,
+            // from scratch the first time only, the rest of it after
+            clear: clear && i == 0,
+            again: again || (clear && i > 0),
+            layer,
+            pencil,
+            carry,
+            tip,
+        }
+    });
+    let first = split.next().unwrap();
+    pieces.extend(split);
+    first
+}
+
+#[cfg(test)]
+fn in_pieces(ops: Vec<Op>, full: IRect, limits: (u64, u64, u64), most_stamps: u64) -> Vec<Op> {
+    let mut rest = VecDeque::new();
     let mut pieces = Vec::with_capacity(ops.len());
     for op in ops {
-        let Op::Stamps { second, instances, wet, picks, times, style, clear, again, layer, pencil, carry, tip } = op
-        else {
-            pieces.push(op);
-            continue;
-        };
-        let in_place = style.in_place() && !second;
-        let cut_alike = by_rule(style.rendering).is_none() || carry;
-        let most = match (in_place, cut_alike) {
-            (true, _) => in_place_most,
-            (false, true) => cut_most,
-            (false, false) => most,
-        };
-        let most_stamps = if in_place { most_stamps.min(IN_PLACE_STAMPS_AT_ONCE) } else { most_stamps };
-        // how many stamps go in each
-        let mut counts = Vec::new();
-        let (mut count, mut work) = (0usize, 0u64);
-        for s in &instances {
-            let more = stamp_work(s, full, in_place);
-            if count > 0 && (work.saturating_add(more) > most || count as u64 >= most_stamps) {
-                counts.push(count);
-                (count, work) = (0, 0);
-            }
-            count += 1;
-            work = work.saturating_add(more);
-        }
-        if counts.is_empty() {
-            pieces.push(Op::Stamps {
-                second,
-                instances,
-                wet,
-                picks,
-                times,
-                style,
-                clear,
-                again,
-                layer,
-                pencil,
-                carry,
-                tip,
-            });
-            continue;
-        }
-        counts.push(count);
-        let (mut instances, mut wet, mut times) = (instances.into_iter(), wet.into_iter(), times.into_iter());
-        let mut picks = picks.into_iter();
-        for (i, count) in counts.into_iter().enumerate() {
-            pieces.push(Op::Stamps {
-                second,
-                instances: instances.by_ref().take(count).collect(),
-                wet: wet.by_ref().take(count).collect(),
-                picks: picks.by_ref().take(count).collect(),
-                times: times.by_ref().take(count).collect(),
-                style,
-                // from scratch the first time only, the rest of it after
-                clear: clear && i == 0,
-                again: again || (clear && i > 0),
-                layer,
-                pencil,
-                carry,
-                tip,
-            });
-        }
+        pieces.push(split_stamps(op, full, limits, most_stamps, &mut rest));
+        pieces.extend(rest.drain(..));
     }
     pieces
 }
@@ -18779,6 +18758,103 @@ mod tests {
     }
 
     #[test]
+    fn a_packed_wet_tip_keeps_paint_and_mask_until_their_inputs_change() {
+        use procraft_engine::geom::{Affine, Vec2};
+
+        let Ok(gpu) = Gpu::headless() else { return };
+        let size = (768, 768);
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let window = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("wet tip window"),
+            size: extent(size.0, size.1),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = window.create_view(&Default::default());
+        let target = || Target {
+            view: &view,
+            format,
+            size,
+            to_screen: Affine::IDENTITY,
+            surround: [0.15; 3],
+            grid: None,
+            selection: None,
+            backdrop: None,
+            convert: None,
+            lut: None,
+            crisp_from: f32::INFINITY,
+            look: None,
+            traced: true,
+        };
+        let paint = StrokeStyle {
+            wet_pull: Some(0.6),
+            load: 0.65,
+            dilution: 0.5,
+            ..StrokeStyle::new(StrokeTool::Paint, [0.21, 0.4, 0.8], 0.8)
+        };
+        let second =
+            SecondStroke { style: StrokeStyle { wet_pull: None, ..paint }, mode: 0, threshold: -1.0, classic: false };
+        let dab = |x, y| Stamp::round(Vec2::new(x, y), 26.0, 0.4);
+        let draw = |reuse: bool| {
+            let mut doc = Document::new(size.0, size.1);
+            let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+            if canvas.pipelines.compute.as_ref().is_none_or(|p| p.wet_textures.is_none()) {
+                return None;
+            }
+            let layer = doc.current();
+            canvas.upload_layer(&gpu, layer, &patches(size.0, size.1)).unwrap();
+            canvas.render(&gpu, &mut doc, Some(target()));
+            let base = canvas.read_composite(&gpu).unwrap();
+            canvas.begin_dual_stroke(layer, paint, second);
+            let mut plots: Vec<_> = (0..1100)
+                .map(|i| {
+                    let x = 80.0 + (i / 550) as f32 * 590.0;
+                    let y = 80.0 + (i % 550) as f32;
+                    dab(x, y)
+                })
+                .collect();
+            let mut masks = [dab(80.0, 160.0), dab(670.0, 520.0)];
+            let mut frames = Vec::new();
+            for i in 0..5 {
+                if i == 2 {
+                    masks[1].center.x -= 12.0;
+                }
+                if i == 3 {
+                    plots[1099].center.x -= 12.0;
+                }
+                if i == 4 {
+                    canvas.add_second_stamps(&[dab(80.0, 180.0)]);
+                }
+                if !reuse && let Some(preview) = &mut canvas.wet_preview {
+                    preview.invalidate_tiles();
+                }
+                canvas.set_in_place_tip(&plots, &masks);
+                canvas.render(&gpu, &mut doc, Some(target()));
+                assert!(canvas.has_half_wet_preview());
+                assert!(canvas.wet_preview.as_ref().is_some_and(|p| p.packed_pickup));
+                let (kept_paint, kept_mask) = canvas.wet_preview_reuse();
+                if i < 4 {
+                    assert_eq!(kept_paint, if reuse && matches!(i, 1 | 2) { plots.len() } else { 0 });
+                }
+                assert_eq!(kept_mask > 0, reuse && i > 0);
+                let frame = canvas.read_composite(&gpu).unwrap();
+                let gap = (384 * size.0 as usize + 384) * 4;
+                assert_eq!(frame[gap..gap + 4], base[gap..gap + 4]);
+                frames.push(frame);
+            }
+            assert_eq!(frames[0], frames[1]);
+            assert_ne!(frames[1], frames[2]);
+            Some(frames)
+        };
+        assert_eq!(draw(true), draw(false));
+        assert_eq!(gpu.errors(), 0);
+    }
+
+    #[test]
     fn growing_wet_uniforms_keeps_earlier_passes() {
         use procraft_engine::geom::Vec2;
 
@@ -19790,7 +19866,7 @@ mod tests {
         // one over the first tile, one over the first two across and down, one past the part
         let stamps = [stamp(5.0, 5.0, 2.0), stamp(16.0, 14.0, 3.0), stamp(500.0, 500.0, 2.0)];
         let part = IRect { x0: 0, y0: 0, x1: 40, y1: 20 };
-        let t = stamp_tiles(stamps.iter().map(rule_stamp_bounds), 7, part, 2, u32::MAX).unwrap();
+        let t = stamp_tiles(stamps.iter().map(rule_stamp_bounds), 7, part, 2, RULE_TILE, u32::MAX).unwrap();
         // the corner, three tiles across (40 px), the rule
         assert_eq!(t[..4], [0, 0, 3, 2]);
         let tile = |i: usize| {
@@ -19805,7 +19881,7 @@ mod tests {
         assert_eq!(tile(4), [8]);
         assert!(tile(5).is_empty());
         // and none reaching the part: nothing to lay
-        assert!(stamp_tiles(stamps[2..].iter().map(rule_stamp_bounds), 0, part, 1, u32::MAX).is_none());
+        assert!(stamp_tiles(stamps[2..].iter().map(rule_stamp_bounds), 0, part, 1, RULE_TILE, u32::MAX).is_none());
         // the strokes that take their rule this way
         assert_eq!(by_rule(Rendering::Gradual), Some(1));
         assert_eq!(by_rule(Rendering::Capped), Some(2));

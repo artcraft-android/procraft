@@ -296,6 +296,30 @@ struct StampSize {
 }
 
 #[derive(Clone, Copy, Debug)]
+struct SizeLimits {
+    least: f32,
+    most: f32,
+    grown: f32,
+    shape_share: f32,
+    least_radius: f32,
+}
+
+impl SizeLimits {
+    fn of(brush: &Brush, scale: f32, diameter: f32) -> Self {
+        let grown = brush.most_size() * brush.size_unit();
+        let most = brush.max_size.min(grown);
+        let round = brush.round_tip();
+        Self {
+            least: (brush.min_size.min(most) * scale).min(diameter),
+            most: (most * scale).max(diameter),
+            grown: grown * scale,
+            shape_share: if round { crate::brushfile::ROUND_TIP_SHARE } else { 1.0 },
+            least_radius: if round { 0.25 } else { 0.01 },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
 struct PathPoint {
     pos: Vec2,
     pressure: f32,
@@ -400,6 +424,7 @@ pub const MOST_JITTER: f32 = 2.0;
 #[derive(Clone, Copy, Debug, Default)]
 struct Extras {
     flow: f32,
+    orient_to_screen: bool,
     gradual: bool,
     jittered: bool,
     spacing_jitter: f32,
@@ -513,6 +538,7 @@ impl Extras {
         let jitter = |k: &str| JITTER_FILE_SCALE * b.setting(k).clamp(0.0, MOST_JITTER).powf(2.2);
         Extras {
             flow: b.flow.clamp(0.0, 1.0).powf(1.0 / FLOW_POWER),
+            orient_to_screen: b.setting("orient_to_screen") >= 0.5,
             gradual: b.rendering == Rendering::Gradual && !b.mixes_wet() && !b.laid_in_place(),
             jittered: b.setting("jitter_lateral") > 0.0 || b.setting("jitter_linear") > 0.0,
             spacing_jitter: unit("spacing_jitter"),
@@ -755,8 +781,9 @@ impl StampCurves {
     // Brush controls often share a pressure curve. Sample each distinct curve once per position.
     fn values(&self, pressure: f32) -> [f32; CURVE_COUNT + 1] {
         let mut values = [1.0; CURVE_COUNT + 1];
+        let at = Curve::position(pressure);
         for (v, curve) in values[1..].iter_mut().zip(&self.tables) {
-            *v = curve.eval(pressure);
+            *v = curve.eval_at(at);
         }
         values
     }
@@ -942,6 +969,7 @@ pub struct StrokeBuilder {
     steps_settled: usize,
     steps_at: Option<Vec2>,
     direction: f32,
+    axes: Option<(u32, f32, f32)>,
     /// The direction a dab has, the path not having gone anywhere (see
     /// [`StrokeBuilder::dab_way`]).
     dab_direction: f32,
@@ -953,6 +981,7 @@ pub struct StrokeBuilder {
     /// How much the brush is scaled on this canvas (the size the stroke was asked for over the
     /// brush's own), which leaning's growth takes too.
     scale: f32,
+    size_limits: SizeLimits,
     carry: f32,
     length: f32,
     placed: Vec<Placed>,
@@ -1194,11 +1223,7 @@ impl StrokeBuilder {
     /// it was made on (see [`StrokeBuilder::on_canvas_made_turned`]), none for a brush oriented to
     /// the screen.
     fn made_turn(&self) -> f32 {
-        if self.brush.setting("orient_to_screen") >= 0.5 {
-            0.0
-        } else {
-            f32::from(self.made_turns) * std::f32::consts::FRAC_PI_2
-        }
+        if self.extras.orient_to_screen { 0.0 } else { f32::from(self.made_turns) * std::f32::consts::FRAC_PI_2 }
     }
 
     /// The stroke drawn with the canvas shown at `points_per_pixel` screen points a canvas pixel:
@@ -1262,6 +1287,7 @@ impl StrokeBuilder {
     pub fn scaled(mut self, scale: f32) -> StrokeBuilder {
         if scale.is_finite() && scale > 0.0 {
             self.scale = scale;
+            self.size_limits = SizeLimits::of(&self.brush, scale, self.diameter);
         }
         self
     }
@@ -1513,6 +1539,7 @@ impl StrokeBuilder {
             roll_relative,
             roll_from: None,
             stamp_curves: Arc::new(StampCurves::of(&brush)),
+            size_limits: SizeLimits::of(&brush, 1.0, diameter),
             brush: Arc::new(brush),
             diameter,
             pointer,
@@ -1525,6 +1552,7 @@ impl StrokeBuilder {
             now_ms: 0.0,
             head: None,
             direction: 0.0,
+            axes: None,
             dab_direction: 0.0,
             heading: Vec2::ZERO,
             last_seg: 0.0,
@@ -1814,7 +1842,7 @@ impl StrokeBuilder {
                     .iter()
                     .zip(&y.points)
                     .all(|(p, q)| p.pos == q.pos && p.ms == q.ms && p.pressure == q.pressure);
-            same.then(|| filter.tip(&x.points, &x.ready, start, x.detached))
+            same.then(|| filter.preview(&x.points, &x.ready, start, x.detached))
         });
         let finish = |open: &mut Self, stamps: &mut Vec<Stamp>| {
             open.preview_controls(samples, shared.as_deref(), stamps);
@@ -1902,7 +1930,12 @@ impl StrokeBuilder {
             self.apply_motion_tip(tip, out);
         } else {
             self.add_motion_prediction(samples);
-            self.drain_motion(out);
+            self.averaged.close();
+            if let Some(filter) = &self.motion {
+                let a = &self.averaged;
+                let tip = filter.preview(&a.points, &a.ready, a.place(a.settled), a.detached);
+                self.apply_motion_tip(&tip, out);
+            }
         }
     }
 
@@ -2213,6 +2246,7 @@ impl StrokeBuilder {
         let mut line = self.clone();
         line.outside = OutsideSlot(None);
         Arc::make_mut(&mut line.brush).spacing = 0.0;
+        line.size_limits = SizeLimits::of(&line.brush, line.scale, line.diameter);
         line.quiet = true;
         line
     }
@@ -2395,12 +2429,10 @@ impl StrokeBuilder {
         let times = self.history.iter().rev().map(|h| h.0);
         let gap = times.clone().next().zip(times.clone().nth(1)).map_or(0.0, |(now, before)| now - before);
         let samples = if batched { 1.0 } else { (gap / interval).min(MOST_STEPS) };
-        if let Some(filter) = &self.motion {
-            let reach = filter.reach();
+        if self.motion.is_some() {
             self.averaged.add(target, samples);
             if !self.previewing {
-                self.average_to(self.averaged.count().saturating_sub(reach), out);
-                self.averaged.forget(reach);
+                self.settle_motion(out);
             }
         } else {
             self.go_on(target, dt, batched, out);
@@ -2581,9 +2613,11 @@ impl StrokeBuilder {
         PathPoint { soft, speed: self.speed, ..p }
     }
 
-    fn average_to(&mut self, to: usize, out: &mut Vec<Stamp>) {
+    fn settle_motion(&mut self, out: &mut Vec<Stamp>) {
         let Some(filter) = self.motion.clone() else { return };
+        let reach = filter.reach();
         let from = self.averaged.settled;
+        let to = self.averaged.count().saturating_sub(reach);
         if from >= to {
             return;
         }
@@ -2591,6 +2625,7 @@ impl StrokeBuilder {
         filter.advance(&a.points, &mut a.ready, a.detached);
         let values = filter.settled(&a.ready, a.place(from), a.place(to));
         self.apply_motion_tip(&values, out);
+        self.averaged.forget(reach);
     }
 
     fn drain_motion(&mut self, out: &mut Vec<Stamp>) {
@@ -3117,10 +3152,9 @@ impl StrokeBuilder {
     /// The stamp's size with `by` of it left (0..1, what the pressure and the speed leave): they
     /// take it down to the brush's least, not to nothing.
     fn sized(&self, by: f32) -> f32 {
-        let least = (self.brush.min_size.min(self.brush.biggest()) * self.scale).min(self.diameter);
+        let least = self.size_limits.least;
         // pressed past full, it grows towards the brush's most size and no further
-        let most = (self.brush.biggest() * self.scale).max(self.diameter);
-        (least + (self.diameter - least) * by.max(0.0)).min(most)
+        (least + (self.diameter - least) * by.max(0.0)).min(self.size_limits.most)
     }
 
     /// What faster input leaves of the size at a point (an amount below 0: slower input).
@@ -3136,10 +3170,10 @@ impl StrokeBuilder {
         // leaning adds to it past the brush's own most size, up to the most any size of the brush
         // may be (the size controls' end, which its spacing sets): a pencil of a few pixels goes
         // broad as it lies down
-        let most = (self.brush.most_size() * self.brush.size_unit() * self.scale).max(drawn);
+        let most = self.size_limits.grown.max(drawn);
         let grown = self.tilt_growth(p);
         let diameter = (drawn + grown).min(most);
-        let square = diameter / if self.brush.round_tip() { crate::brushfile::ROUND_TIP_SHARE } else { 1.0 };
+        let square = diameter / self.size_limits.shape_share;
         let drawn = (diameter - grown).max(1e-3);
         StampSize { diameter, square, share: drawn / (drawn + grown), speed, left, opacity }
     }
@@ -3497,7 +3531,14 @@ impl StrokeBuilder {
         let beyond = (count.clamp(1, 16) - 1) as f32 * leaning * count_by;
         let beyond = beyond * (1.0 - self.random.next() * x.count_jitter * count_jitter_by);
         let count = 1 + beyond.clamp(0.0, 15.0).floor() as u32;
-        let (sin, cos) = (self.direction.sin(), self.direction.cos());
+        let bits = self.direction.to_bits();
+        let (sin, cos) = if let Some((_, sin, cos)) = self.axes.filter(|&(angle, _, _)| angle == bits) {
+            (sin, cos)
+        } else {
+            let (sin, cos) = (self.direction.sin(), self.direction.cos());
+            self.axes = Some((bits, sin, cos));
+            (sin, cos)
+        };
         let (along, across) = (Vec2::new(cos, sin), Vec2::new(-sin, cos));
         // the jitter reaches half the stamp's diagonal (its square as round as it is here), and a
         // pixel more
@@ -3818,7 +3859,7 @@ impl StrokeBuilder {
         Stamp {
             center,
             // a shape goes on showing on the quad that reaches past it however small it gets
-            radius: (p.diameter * thinned * 0.5).max(if self.brush.round_tip() { 0.25 } else { 0.01 }),
+            radius: (p.diameter * thinned * 0.5).max(self.size_limits.least_radius),
             alpha: (p.alpha * alpha).clamp(0.0, 1.0),
             angle: p.angle,
             roundness,
@@ -3896,14 +3937,15 @@ impl StrokeBuilder {
         let [mut size, mut alpha, kept] = if flat && no_span { tapered(at) } else { self.eased(at, tapered) };
         let mut grain_press = None;
         let [s, o, b, r, _] = pressed;
-        let size_left = if self.pressure_counts() { self.brush.factors(s, o).0 } else { 1.0 } * speed_size;
+        let size_left = || (if self.pressure_counts() { self.brush.factors(s, o).0 } else { 1.0 }) * speed_size;
         if kept == 1.0 && size == 1.0 && alpha == 1.0 {
             let round = (fading || share < 1.0)
-                .then(|| self.pressed_roundness(share, r, size_left))
+                .then(|| self.pressed_roundness(share, r, size_left()))
                 .filter(|v| *v > 0.0)
                 .map(|v| (v, v));
             return Tapered { size, alpha, thinned: 1.0, round, grain_press: fading.then(|| b.clamp(0.0, 1.0)) };
         }
+        let size_left = size_left();
         let (mut faded_left, mut faded_round) = (size_left, r);
         if fading {
             let (_, o0) = self.brush.factors(s, o);
@@ -7288,9 +7330,34 @@ mod tests {
     #[test]
     fn motion_filtering_is_a_low_pass_that_moves_nothing_along() {
         let window = |amount, expression| MotionFilter::new(0.0, amount, expression, PEN_RATE, [1.0; 2]);
-        assert_eq!(window(0.5, 0.0).reach(), 128);
-        assert_eq!(window(0.5, 1.0).reach(), 512);
+        let plain_reach = window(0.5, 0.0).reach();
+        assert!((1..128).contains(&plain_reach));
+        assert!((plain_reach..512).contains(&window(0.5, 1.0).reach()));
         assert_eq!(window(1.0, 0.0), window(1.0, 1.0));
+        let alternating: Vec<_> = (0..400)
+            .map(|i| PathPoint {
+                pos: Vec2::new(i as f32, if i % 2 == 0 { 1.0 } else { -1.0 }),
+                pressure: 1.0,
+                soft: [1.0; 5],
+                tilt: 0.0,
+                azimuth: 0.0,
+                roll: 0.0,
+                speed: 0.0,
+                ms: f64::from(i) * 1000.0 / PEN_RATE,
+            })
+            .collect();
+        let mut filtered = Vec::new();
+        let filter = window(0.5, 0.0);
+        filter.advance(&alternating, &mut filtered, false);
+        assert!(filtered[150..250].iter().all(|p| p[1].abs() < 0.002));
+        let mut incremental = Vec::new();
+        for end in 1..=alternating.len() {
+            filter.advance(&alternating[..end], &mut incremental, false);
+        }
+        assert_eq!(incremental.len(), filtered.len());
+        for (a, b) in incremental.iter().zip(filtered) {
+            assert!(a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9));
+        }
         // a slow circle keeps its size, where following behind the pen would cut inside it; both
         // ends stay where the input's are
         let circle: Vec<Sample> = (0..=480)

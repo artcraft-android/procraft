@@ -3,6 +3,9 @@ use std::f64::consts::{PI, TAU};
 
 pub(super) const TIP_MS: f64 = 25.0;
 const MAX_FFT: usize = 1024;
+const MOTION_FRINGE: f64 = 0.001;
+const FFT_BLOCK_MIN: usize = 64;
+const PREVIEW_PIXEL: f64 = 1.0 / 1024.0;
 
 pub(super) type Control = [f64; 3];
 
@@ -20,7 +23,8 @@ impl MotionFilter {
         let weights = if motion > 0.0 { motion_weights(motion, expression, rate) } else { Vec::new() };
         let mut convolution = Vec::new();
         if weights.len() > 128 {
-            convolution.resize(2 * (weights.len() - 1), [0.0; 2]);
+            let size = (weights.len() - 1 + FFT_BLOCK_MIN).next_power_of_two();
+            convolution.resize(size, [0.0; 2]);
             for (bin, weight) in convolution.iter_mut().zip(weights.iter().rev()) {
                 bin[0] = *weight;
             }
@@ -39,11 +43,19 @@ impl MotionFilter {
     }
 
     pub fn advance(&self, points: &[PathPoint], ready: &mut Vec<Control>, detached: bool) {
-        self.extend(points, ready, points.len().saturating_sub(self.weights.len() / 2), detached);
+        self.extend(points, ready, 0, points.len().saturating_sub(self.weights.len() / 2), detached, false);
     }
 
-    fn extend(&self, points: &[PathPoint], ready: &mut Vec<Control>, to: usize, detached: bool) {
-        let from = ready.len();
+    fn extend(
+        &self,
+        points: &[PathPoint],
+        ready: &mut Vec<Control>,
+        start: usize,
+        to: usize,
+        detached: bool,
+        preview: bool,
+    ) {
+        let from = start + ready.len();
         if from >= to {
             return;
         }
@@ -55,44 +67,101 @@ impl MotionFilter {
             return;
         }
 
-        // Padding and the filter's impulse response only need to be worked out once
-        // for the whole range. Each filtered point then takes one dot product.
         let padded: Vec<_> = (from as isize - half as isize..(to + half) as isize)
             .map(|i| mirrored(points, i, detached, control))
             .collect();
-        if to - from >= 64 && !self.convolution.is_empty() && padded.len() <= self.convolution.len() {
-            let mut scratch = vec![[0.0; 2]; self.convolution.len()];
-            let mut values = vec![[0.0; 3]; to - from];
-            let scale = 1.0 / scratch.len() as f64;
-            for channel in 0..3 {
-                scratch.fill([0.0; 2]);
-                for (bin, point) in scratch.iter_mut().zip(&padded) {
-                    bin[0] = point[channel];
-                }
-                fft(&mut scratch, false);
-                for ([re, im], &[kr, ki]) in scratch.iter_mut().zip(&self.convolution) {
-                    (*re, *im) = (*re * kr - *im * ki, *re * ki + *im * kr);
-                }
-                fft(&mut scratch, true);
-                // Circular wrap only touches the samples before the first full window.
-                for (value, bin) in values.iter_mut().zip(&scratch[self.weights.len() - 1..]) {
-                    value[channel] = bin[0] * scale;
+        let window = (self.weights.len() - 1).next_power_of_two();
+        let stride = (window / 16).max(1);
+        let folds = preview && half + stride >= window / 2;
+        let mut follow = |offset: usize, mut value: Control| {
+            if folds {
+                let at = from + offset;
+                let rem = offset % stride;
+                let lo = at - rem;
+                let a = self.window_fold(points, at, lo, window, detached);
+                let b = self.window_fold(points, at, lo + stride, window, detached);
+                let t = rem as f64 / stride as f64;
+                let shift = std::array::from_fn::<_, 3, _>(|k| a[k] + (b[k] - a[k]) * t);
+                // A preview estimate is useful only while it meets the same path at lift.
+                if shift[0].hypot(shift[1]) <= PREVIEW_PIXEL && shift[2].abs() <= PREVIEW_PIXEL {
+                    for (v, d) in value.iter_mut().zip(shift) {
+                        *v += d;
+                    }
                 }
             }
-            for value in values {
-                self.follow(ready, value);
+            self.follow(ready, value);
+        };
+        if to - from >= FFT_BLOCK_MIN && !self.convolution.is_empty() {
+            // Each block overlaps its predecessor by the width of the filter minus one.
+            let overlap = self.weights.len() - 1;
+            let block_size = self.convolution.len() - overlap;
+            let mut scratch = vec![[0.0; 2]; self.convolution.len()];
+            let mut values = vec![[0.0; 3]; block_size.min(to - from)];
+            let scale = 1.0 / self.convolution.len() as f64;
+            for start in (0..to - from).step_by(block_size) {
+                let count = block_size.min(to - from - start);
+                let input = &padded[start..start + count + overlap];
+                // The real filter can run both position channels in one complex FFT.
+                for (bin, point) in scratch.iter_mut().zip(input) {
+                    *bin = [point[0], point[1]];
+                }
+                scratch[input.len()..].fill([0.0; 2]);
+                self.convolve(&mut scratch);
+                let xy = &scratch[overlap..overlap + count];
+                for (value, &[x, y]) in values.iter_mut().zip(xy) {
+                    *value = [x * scale, y * scale, 0.0];
+                }
+                for (bin, point) in scratch.iter_mut().zip(input) {
+                    *bin = [point[2], 0.0];
+                }
+                scratch[input.len()..].fill([0.0; 2]);
+                self.convolve(&mut scratch);
+                for (i, (&[x, y, _], &[pressure, _])) in
+                    values.iter().zip(&scratch[overlap..overlap + count]).enumerate()
+                {
+                    follow(start + i, [x, y, pressure * scale]);
+                }
             }
             return;
         }
-        for window in padded.windows(self.weights.len()) {
+        for (i, window) in padded.windows(self.weights.len()).enumerate() {
             let mut value = [0.0; 3];
             for (&w, p) in self.weights.iter().zip(window) {
                 for k in 0..3 {
                     value[k] += w * p[k];
                 }
             }
-            self.follow(ready, value);
+            follow(i, value);
         }
+    }
+
+    // Samples inside both windows already have their exact convolution above.
+    fn window_fold(&self, points: &[PathPoint], at: usize, centre: usize, width: usize, detached: bool) -> Control {
+        let width = width as isize;
+        let first = centre as isize - width / 2;
+        let last = first + width;
+        let tap = at as isize - (self.weights.len() / 2) as isize;
+        let start = (first - tap).clamp(0, self.weights.len() as isize) as usize;
+        let end = (last - tap).clamp(0, self.weights.len() as isize) as usize;
+        let mut shift = [0.0; 3];
+        for i in (0..start).chain(end..self.weights.len()) {
+            let pos = tap + i as isize;
+            let wrap = first + (pos - first).rem_euclid(width);
+            let a = mirrored(points, pos, detached, control);
+            let b = mirrored(points, wrap, detached, control);
+            for k in 0..3 {
+                shift[k] += (b[k] - a[k]) * self.weights[i];
+            }
+        }
+        shift
+    }
+
+    fn convolve(&self, block: &mut [[f64; 2]]) {
+        fft(block, false);
+        for ([re, im], &[kr, ki]) in block.iter_mut().zip(&self.convolution) {
+            (*re, *im) = (*re * kr - *im * ki, *re * ki + *im * kr);
+        }
+        fft(block, true);
     }
 
     fn follow(&self, ready: &mut Vec<Control>, mut value: Control) {
@@ -132,12 +201,28 @@ impl MotionFilter {
     }
 
     pub fn tip(&self, points: &[PathPoint], ready: &[Control], from: usize, detached: bool) -> Vec<[f32; 3]> {
+        self.tail(points, ready, from, detached, false)
+    }
+
+    pub fn preview(&self, points: &[PathPoint], ready: &[Control], from: usize, detached: bool) -> Vec<[f32; 3]> {
+        self.tail(points, ready, from, detached, true)
+    }
+
+    fn tail(
+        &self,
+        points: &[PathPoint],
+        ready: &[Control],
+        from: usize,
+        detached: bool,
+        preview: bool,
+    ) -> Vec<[f32; 3]> {
         if from == points.len() {
             return Vec::new();
         }
-        let mut live = ready.to_vec();
-        self.extend(points, &mut live, points.len(), detached);
-        self.settled(&live, from, points.len())
+        let start = from.saturating_sub(self.radius).min(ready.len().saturating_sub(1));
+        let mut live = ready[start..].to_vec();
+        self.extend(points, &mut live, start, points.len(), detached, preview);
+        self.settled(&live, from - start, points.len() - start)
     }
 }
 
@@ -190,12 +275,8 @@ fn motion_weights(amount: f32, expression: f32, rate: f64) -> Vec<f64> {
         bin[0] = band * sinc * window;
     }
     fft(&mut spectrum, false);
-    // In the packed real transform DC and Nyquist share the first gain.
     let half = size / 2;
-    let first = spectrum[0][0].hypot(spectrum[half][0]);
-    spectrum[0] = [first, 0.0];
-    spectrum[half] = [first, 0.0];
-    for bin in &mut spectrum[1..half] {
+    for bin in &mut spectrum[..=half] {
         *bin = [bin[0].hypot(bin[1]), 0.0];
     }
     for i in half + 1..size {
@@ -217,6 +298,18 @@ fn motion_weights(amount: f32, expression: f32, rate: f64) -> Vec<f64> {
         weights[i] += gain * (1.0 - blend);
         weights[size - i] += gain * blend;
     }
+    // Drop only the fringe of the kernel, before it is ever used on the path.
+    let mut fringe = 0.0;
+    let trim = (0..half)
+        .take_while(|&i| {
+            fringe += weights[i].abs() + weights[size - i].abs();
+            fringe <= MOTION_FRINGE
+        })
+        .count();
+    weights.truncate(weights.len() - trim);
+    weights.drain(..trim);
+    let centre = weights.len() / 2;
+    weights[centre] += 1.0 - weights.iter().sum::<f64>();
     weights
 }
 
@@ -250,5 +343,46 @@ fn fft(data: &mut [[f64; 2]], inverse: bool) {
             }
         }
         width *= 2;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geom::Vec2;
+
+    #[test]
+    fn live_windows_meet_the_settled_path_at_lift() {
+        let mut weights = vec![0.0; 17];
+        weights[0] = 0.0001;
+        weights[8] = 0.9998;
+        weights[16] = 0.0001;
+        let filter = MotionFilter { weights, convolution: Vec::new(), radius: 4, gains: [0.7; 3] };
+        let points: Vec<_> = (0..73)
+            .map(|i| PathPoint {
+                pos: Vec2::new(i as f32 * 0.1, (i as f32 * 0.13).sin()),
+                pressure: 0.5,
+                soft: [1.0; 5],
+                tilt: 0.0,
+                azimuth: 0.0,
+                roll: 0.0,
+                speed: 0.0,
+                ms: i as f64,
+            })
+            .collect();
+        for detached in [false, true] {
+            let mut ready = Vec::new();
+            filter.advance(&points, &mut ready, detached);
+            let from = points.len() - 10;
+            let live = filter.preview(&points, &ready, from, detached);
+            let whole = filter.tip(&points, &ready, 0, detached);
+            let end = filter.tip(&points, &ready, from, detached);
+            assert_eq!(end, whole[from..]);
+            assert_ne!(live, end);
+            for (&[x, y, p], [a, b, q]) in live.iter().zip(end) {
+                assert!(f64::from((x - a).hypot(y - b)) <= PREVIEW_PIXEL);
+                assert!(f64::from((p - q).abs()) <= PREVIEW_PIXEL);
+            }
+        }
     }
 }

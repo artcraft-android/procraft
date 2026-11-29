@@ -128,7 +128,9 @@ pub(super) struct WetPipelines {
 
 struct HalfPipelines {
     copy: wgpu::ComputePipeline,
+    copy_layout: wgpu::BindGroupLayout,
     expand: wgpu::ComputePipeline,
+    expand_layout: wgpu::BindGroupLayout,
 }
 
 impl HalfPipelines {
@@ -138,17 +140,57 @@ impl HalfPipelines {
             label: Some("half resolution wet tip"),
             source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/wet_preview.wgsl").into()),
         });
-        let make = |entry| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let mut entries = vec![wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: true,
+                min_binding_size: NonZeroU64::new(size_of::<HalfPatch>() as u64),
+            },
+            count: None,
+        }];
+        for binding in 1..=8 {
+            entries.push(wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: if binding <= 4 {
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    }
+                } else {
+                    wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    }
+                },
+                count: None,
+            });
+        }
+        let make = |entry, entries: &[wgpu::BindGroupLayoutEntry]| {
+            let layout =
+                device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(entry), entries });
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(entry),
-                layout: None,
+                bind_group_layouts: &[Some(&layout)],
+                immediate_size: 0,
+            });
+            let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pipeline_layout),
                 module: &module,
                 entry_point: Some(entry),
                 compilation_options: Default::default(),
                 cache,
-            })
+            });
+            (pipeline, layout)
         };
-        let half = Self { copy: make("copy_half"), expand: make("expand_half") };
+        let (copy, copy_layout) = make("copy_half", &entries);
+        let (expand, expand_layout) = make("expand_half", &[entries[0], entries[1], entries[2], entries[5]]);
+        let half = Self { copy, copy_layout, expand, expand_layout };
         if let Some(error) = pollster::block_on(invalid.pop()) {
             log::warn!("half resolution wet tip is unavailable: {error}");
             return None;
@@ -462,6 +504,7 @@ pub(super) struct WetTip {
     style: super::StrokeStyle,
     reach: IRect,
     footprint: PlotRows,
+    damage: PlotRows,
     mask: IRect,
     mask_plot: Option<MaskPlot>,
     paint_prefix: usize,
@@ -539,6 +582,7 @@ impl WetTip {
         }
         let mut reach = writes;
         let mut footprint = PlotRows::default();
+        let mut damage = PlotRows::default();
         let mut mask = IRect::EMPTY;
         let mut plots = 0;
         let mut largest = 0.0f32;
@@ -561,6 +605,7 @@ impl WetTip {
                         super::in_place_writes(std::slice::from_ref(stamp), full)
                     };
                     footprint.include(write);
+                    damage.include(tip_halo(write, full));
                     let rect = if second {
                         mask = mask.union(write);
                         write
@@ -590,6 +635,7 @@ impl WetTip {
             style,
             reach,
             footprint,
+            damage,
             mask,
             mask_plot,
             paint_prefix,
@@ -623,9 +669,16 @@ fn sampled_rect(rect: IRect, step: u32) -> IRect {
     IRect::new(ceil(rect.x0), ceil(rect.y0), ceil(rect.x1), ceil(rect.y1))
 }
 
+fn tip_halo(rect: IRect, full: IRect) -> IRect {
+    if rect.is_empty() {
+        return rect;
+    }
+    IRect::new(rect.x0 - 2, rect.y0 - 2, rect.x1 + 2, rect.y1 + 2).intersect(full)
+}
+
 #[derive(Default)]
 struct PlotRows {
-    spans: Vec<IRect>,
+    spans: Vec<Vec<IRect>>,
 }
 
 impl PlotRows {
@@ -636,28 +689,47 @@ impl PlotRows {
         let first = (rect.y0 / PREVIEW_TILE) as usize;
         let end = ((rect.y1 - 1) / PREVIEW_TILE + 1) as usize;
         if self.spans.len() < end {
-            self.spans.resize(end, IRect::EMPTY);
+            self.spans.resize_with(end, Vec::new);
         }
         let x0 = rect.x0 / PREVIEW_TILE * PREVIEW_TILE;
         let x1 = (rect.x1 - 1) / PREVIEW_TILE * PREVIEW_TILE + PREVIEW_TILE;
-        for (row, span) in self.spans[first..end].iter_mut().enumerate() {
+        for (row, spans) in self.spans[first..end].iter_mut().enumerate() {
             let y = (first + row) as i32 * PREVIEW_TILE;
-            *span = span.union(IRect::new(x0, y, x1, y + PREVIEW_TILE));
+            let rect = IRect::new(x0, y, x1, y + PREVIEW_TILE);
+            if let [span] = spans.as_mut_slice()
+                && span.x1 >= x0
+                && span.x0 <= x1
+            {
+                *span = span.union(rect);
+                continue;
+            }
+            let from = spans.partition_point(|span| span.x1 < x0);
+            let to = spans.partition_point(|span| span.x0 <= x1);
+            if from == to {
+                spans.insert(from, rect);
+            } else {
+                spans[from] = rect.union(spans[from]).union(spans[to - 1]);
+                spans.drain(from + 1..to);
+            }
         }
     }
 
     fn in_rect(&self, rect: IRect) -> Vec<IRect> {
         let mut runs: Vec<IRect> = Vec::new();
-        for span in self.spans.iter().map(|r| r.intersect(rect)).filter(|r| !r.is_empty()) {
-            if let Some(last) = runs.last_mut()
-                && last.x0 == span.x0
-                && last.x1 == span.x1
-                && last.y1 == span.y0
-            {
-                last.y1 = span.y1;
-            } else {
-                runs.push(span);
+        let mut prev = 0..0;
+        for spans in &self.spans {
+            let row = || spans.iter().map(|r| r.intersect(rect)).filter(|r| !r.is_empty());
+            let together = row().count() == prev.len()
+                && row().zip(&runs[prev.clone()]).all(|(a, b)| a.x0 == b.x0 && a.x1 == b.x1 && a.y0 == b.y1);
+            if together {
+                for (span, last) in row().zip(&mut runs[prev.clone()]) {
+                    last.y1 = span.y1;
+                }
+                continue;
             }
+            let start = runs.len();
+            runs.extend(row());
+            prev = start..runs.len();
         }
         runs
     }
@@ -670,6 +742,14 @@ impl PlotRows {
         let mut updates = super::filter_layers::around(reach, kept);
         updates.extend(self.in_rect(kept));
         updates
+    }
+
+    fn overlaps(&self, rect: IRect) -> bool {
+        let first = (rect.y0 / PREVIEW_TILE) as usize;
+        let end = ((rect.y1 - 1) / PREVIEW_TILE + 1) as usize;
+        self.spans
+            .get(first..end.min(self.spans.len()))
+            .is_some_and(|rows| rows.iter().flatten().any(|span| !span.intersect(rect).is_empty()))
     }
 }
 
@@ -684,12 +764,24 @@ struct PaintPlot {
     instances: Vec<StampInstance>,
     wet: Vec<[f32; 8]>,
     times: Vec<super::Paced>,
+    pending: Vec<super::PacedStamp>,
     style: super::StrokeStyle,
     carry: super::Carry,
     sealed: bool,
 }
 
 impl PaintPlot {
+    fn same_pending(&self, pending: &[super::PacedStamp]) -> bool {
+        self.pending.len() == pending.len()
+            && self.pending.iter().zip(pending).all(|((a, aw, at), (b, bw, bt))| {
+                bytemuck::bytes_of(a) == bytemuck::bytes_of(b)
+                    && bytemuck::bytes_of(aw) == bytemuck::bytes_of(bw)
+                    && at.time_ms.to_bits() == bt.time_ms.to_bits()
+                    && at.distance.to_bits() == bt.distance.to_bits()
+                    && at.copy == bt.copy
+            })
+    }
+
     fn prefix(&self, ops: &[super::Op]) -> usize {
         let [super::Op::Stamps { instances, wet, times, style, .. }] = ops else { return 0 };
         let n = self.instances.len();
@@ -704,12 +796,15 @@ impl PaintPlot {
         let (Some(instances), Some(wet), Some(times)) = (instances.get(..n), wet.get(..n), times.get(..n)) else {
             return 0;
         };
-        let same_pass = |[a, b]: &[super::Paced; 2]| {
-            super::wet_pass(a.time_ms, style.preview) == super::wet_pass(b.time_ms, style.preview)
+        let pass = |t: &super::Paced| super::wet_pass(t.time_ms, style.preview);
+        let same_pass = |[a, b]: &[super::Paced; 2]| pass(a) == pass(b);
+        let joins_pending = |times: &[super::Paced]| {
+            self.pending.last().zip(times.first()).is_some_and(|((_, _, pending), first)| pass(pending) == pass(first))
         };
         if bytemuck::cast_slice::<_, u8>(instances) == bytemuck::cast_slice::<_, u8>(&self.instances)
             && bytemuck::cast_slice::<_, u8>(wet) == bytemuck::cast_slice::<_, u8>(&self.wet)
             && times.iter().zip(&self.times).all(|(a, b)| a.distance.to_bits() == b.distance.to_bits())
+            && joins_pending(times) == joins_pending(&self.times)
             && times.array_windows().map(same_pass).eq(self.times.array_windows().map(same_pass))
         {
             n
@@ -736,7 +831,13 @@ impl MaskPlot {
         Self { stamps: stamps.to_vec(), style, tiles }
     }
 
-    fn changes(&self, old: &Self, reach: IRect, prepared: IRect, damage: IRect) -> Option<(Vec<IRect>, Vec<IRect>)> {
+    fn changes(
+        &self,
+        old: &Self,
+        reach: IRect,
+        prepared: IRect,
+        damage: &PlotRows,
+    ) -> Option<(Vec<IRect>, Vec<IRect>)> {
         if self.style != old.style || prepared.is_empty() {
             return None;
         }
@@ -745,7 +846,7 @@ impl MaskPlot {
         for (at, next) in &self.tiles {
             let rect = tile_rect(*at, PREVIEW_TILE as u32).intersect(reach);
             let same = rect.intersect(prepared) == rect
-                && rect.intersect(damage).is_empty()
+                && !damage.overlaps(rect)
                 && old.tiles.get(at).is_some_and(|old_list| {
                     next.len() == old_list.len()
                         && next.iter().zip(old_list).all(|(&a, &b)| {
@@ -779,10 +880,11 @@ pub(super) struct WetPreview {
     layer_id: Option<LayerId>,
     prepared: IRect,
     footprint: PlotRows,
+    damage: PlotRows,
     buffers: Option<PlotBuffers>,
     paint_damage: PlotRows,
     mask_damage: IRect,
-    mask_base_damage: IRect,
+    mask_base_damage: PlotRows,
     mask_plot: Option<MaskPlot>,
     mask_brush: Option<BrushViews>,
     pub(super) mask_repaint: Option<Vec<IRect>>,
@@ -872,10 +974,11 @@ impl WetPreview {
             layer_id: None,
             prepared: IRect::EMPTY,
             footprint: PlotRows::default(),
+            damage: PlotRows::default(),
             buffers: None,
             paint_damage: PlotRows::default(),
             mask_damage: IRect::EMPTY,
-            mask_base_damage: IRect::EMPTY,
+            mask_base_damage: PlotRows::default(),
             mask_plot: None,
             mask_brush: None,
             mask_repaint: None,
@@ -911,14 +1014,15 @@ impl WetPreview {
 
     pub(super) fn base_op(&mut self, op: &super::Op, full: IRect) {
         match op {
-            super::Op::UntipInPlace(_) | super::Op::UntipSecond(_) => {}
+            // The mask's draws already record their damage. This op only schedules synthesis.
+            super::Op::UntipInPlace(_) | super::Op::UntipSecond(_) | super::Op::SecondReached(_) => {}
             super::Op::Stamps { layer, instances, style, second, clear: false, again: false, tip: false, .. }
                 if Some(*layer) == self.layer_id && (*second || style.paints_in_place()) =>
             {
                 if *second {
-                    let rect =
-                        instances.iter().fold(IRect::EMPTY, |r, s| r.union(super::quad_reach(s))).intersect(full);
-                    self.mask_base_damage = self.mask_base_damage.union(rect);
+                    for stamp in instances {
+                        self.mask_base_damage.include(super::quad_reach(stamp).intersect(full));
+                    }
                 } else {
                     self.paint_base_dirty |= !instances.is_empty();
                 }
@@ -934,29 +1038,21 @@ impl WetPreview {
         times: Vec<super::Paced>,
         style: super::StrokeStyle,
         carry: Option<&super::Carry>,
+        pending: &[super::PacedStamp],
     ) {
+        if self.paint_prefix == instances.len() && self.paint_plot.is_some() {
+            return;
+        }
         self.paint_plot = carry.filter(|_| self.keep_paint_plot).map(|carry| PaintPlot {
             instances,
             wet,
             times,
+            pending: pending.to_vec(),
             style,
             carry: carry.plain(),
             sealed: self.last_wet_batch == super::WET_PASS_MOST,
         });
     }
-}
-
-fn preview_updates(reach: IRect, prepared: IRect, damage: IRect) -> Vec<IRect> {
-    let kept = reach.intersect(prepared);
-    if kept.is_empty() || kept.intersect(damage) == kept {
-        return vec![reach];
-    }
-    let mut updates = super::filter_layers::around(reach, kept);
-    let damaged = damage.intersect(kept);
-    if !damaged.is_empty() {
-        updates.push(damaged);
-    }
-    updates
 }
 
 fn wet_plot_limit(count: usize, low_memory: bool) -> u32 {
@@ -1008,40 +1104,42 @@ impl HalfCopy<'_> {
         let device = &gpu.device;
         let buffer =
             super::buffer_init(device, "half resolution wet tiles", &uniforms.data, wgpu::BufferUsages::UNIFORM);
-        let layout = half.copy.get_bind_group_layout(0);
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
         pass.set_pipeline(&half.copy);
+        let mut sources = BTreeMap::new();
         for (i, copy) in copies.iter().enumerate() {
-            let inputs = copy.inputs.map(|tex| tex.create_view(&Default::default()));
-            let entries = [
-                (&inputs[0], 1),
-                (&inputs[1], 2),
-                (&inputs[2], 3),
-                (&inputs[3], 4),
-                (&wet.before, 5),
-                (&wet.grained, 6),
-                (&wet.amount, 7),
-                (&wet.shown, 8),
-            ];
-            let mut bindings = Vec::with_capacity(9);
-            bindings.push(wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: &buffer,
-                    offset: i as u64 * SLOT,
-                    size: NonZeroU64::new(size_of::<HalfPatch>() as u64),
-                }),
+            let bind = sources.entry(copy.inputs).or_insert_with(|| {
+                let inputs = copy.inputs.map(|tex| tex.create_view(&Default::default()));
+                let entries = [
+                    &inputs[0],
+                    &inputs[1],
+                    &inputs[2],
+                    &inputs[3],
+                    &wet.before,
+                    &wet.grained,
+                    &wet.amount,
+                    &wet.shown,
+                ];
+                let mut bindings = Vec::with_capacity(9);
+                bindings.push(wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &buffer,
+                        offset: 0,
+                        size: NonZeroU64::new(size_of::<HalfPatch>() as u64),
+                    }),
+                });
+                bindings.extend(entries.into_iter().enumerate().map(|(i, view)| wgpu::BindGroupEntry {
+                    binding: i as u32 + 1,
+                    resource: wgpu::BindingResource::TextureView(view),
+                }));
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("half resolution wet tiles"),
+                    layout: &half.copy_layout,
+                    entries: &bindings,
+                })
             });
-            bindings.extend(entries.map(|(view, binding)| wgpu::BindGroupEntry {
-                binding,
-                resource: wgpu::BindingResource::TextureView(view),
-            }));
-            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("half resolution wet tiles"),
-                layout: &layout,
-                entries: &bindings,
-            });
-            pass.set_bind_group(0, &bind, &[]);
+            pass.set_bind_group(0, &*bind, &[i as u32 * SLOT as u32]);
             pass.dispatch_workgroups(copy.patch.size[0].div_ceil(8), copy.patch.size[1].div_ceil(8), 1);
         }
     }
@@ -1137,6 +1235,7 @@ impl Canvas {
         for (stamp, ..) in &settled.pending {
             let rect = super::in_place_writes(std::slice::from_ref(stamp), full);
             tip.footprint.include(rect);
+            tip.damage.include(tip_halo(rect, full));
             reach = reach.union(rect);
             if pulls {
                 largest = largest.max(stamp.radius);
@@ -1183,8 +1282,7 @@ impl Canvas {
             self.wet_preview = Some(preview);
         }
         let brush = tip.mask_plot.as_ref().map(|plot| self.wet_brush_views(&plot.style));
-        let keep_paint_plot =
-            step == 1 && tip.keep_paint_plot && settled.pending.is_empty() && self.selection.is_none();
+        let keep_paint_plot = tip.keep_paint_plot && self.selection.is_none();
         let paint_brush = keep_paint_plot.then(|| self.wet_brush_views(&tip.style));
         let half = self.pipelines.compute.as_ref()?.wet_textures.as_ref()?.half.as_ref().filter(|_| step == 2);
         let preview = self.wet_preview.as_mut()?;
@@ -1233,22 +1331,27 @@ impl Canvas {
         tip.footprint.include(self.synthesis_due.intersect(full));
         tip.footprint.include(self.tip_synthesis.intersect(full));
         preview.footprint = tip.footprint;
+        preview.damage = tip.damage;
         let prepared = preview.prepared;
         let diameter = (2.0 * largest).ceil().max(4.0) as u32;
         let plot_limit = wet_plot_limit(tip.plots + settled.pending.len(), low_memory).min(diameter);
         let packed_pickup = plot_limit < diameter.min(super::WET_PLOT_MOST);
+        // Packed pickup mixes against the length of the whole pass, even for its first dab.
+        let same_pass = tip.paint_prefix == tip.plots;
         let keep_prefix = keep_paint_plot
             && tip.paint_prefix > 0
             && !prepared.is_empty()
             && plot_limit == preview.plot_limit
-            && !packed_pickup
-            && !preview.packed_pickup
+            && packed_pickup == preview.packed_pickup
+            && (same_pass || (!packed_pickup && step == 1 && settled.pending.is_empty()))
+            && !preview.sparse_wet
             && !preview.paint_base_dirty
-            && paint_brush == preview.paint_brush;
+            && paint_brush == preview.paint_brush
+            && preview.paint_plot.as_ref().is_some_and(|old| old.same_pending(&settled.pending));
         preview.paint_prefix = if keep_prefix { tip.paint_prefix } else { 0 };
         preview.plot_limit = plot_limit;
         preview.packed_pickup = packed_pickup;
-        preview.keep_paint_plot = keep_paint_plot && !packed_pickup;
+        preview.keep_paint_plot = keep_paint_plot;
         preview.paint_brush = paint_brush;
         preview.paint_base_dirty = false;
         preview.last_wet_batch =
@@ -1262,22 +1365,18 @@ impl Canvas {
             );
         };
         let paint_damage = std::mem::take(&mut preview.paint_damage);
-        if half.is_none() {
-            for rect in paint_damage.updates(reach, prepared) {
-                copy(encoder, layer, &preview.layer.texture, rect);
-            }
+        for rect in paint_damage.updates(reach, prepared) {
+            copy(encoder, layer, &preview.layer.texture, rect);
         }
+        let mut mask_damage = std::mem::take(&mut preview.mask_base_damage);
         let mask_changes = match (&tip.mask_plot, &preview.mask_plot) {
-            (Some(next), Some(old)) if brush == preview.mask_brush => {
-                next.changes(old, reach, prepared, preview.mask_base_damage)
-            }
+            (Some(next), Some(old)) if brush == preview.mask_brush => next.changes(old, reach, prepared, &mask_damage),
             _ => None,
         };
-        let mask_damage = match &mask_changes {
-            Some(_) => preview.mask_base_damage,
-            None => preview.mask_damage.union(preview.mask_base_damage),
-        };
-        for rect in preview_updates(reach, prepared, mask_damage) {
+        if mask_changes.is_none() {
+            mask_damage.include(preview.mask_damage);
+        }
+        for rect in mask_damage.updates(reach, prepared) {
             copy(encoder, second, &preview.second.texture, rect);
         }
         let mask_tiles = tip.mask_plot.as_ref().map_or(0, |plot| plot.tiles.len());
@@ -1305,9 +1404,7 @@ impl Canvas {
         let prepared_wet = if preview.sparse_wet { IRect::EMPTY } else { prepared };
         let mut updates = wet_damage.updates(reach, prepared_wet);
         preview.sparse_wet = false;
-        if half.is_some() {
-            updates = vec![reach];
-        } else if packed_pickup {
+        if half.is_none() && packed_pickup {
             let rows = preview.footprint.in_rect(reach);
             let pixels =
                 |rects: &[IRect]| rects.iter().map(|r| u64::from(r.width()) * u64::from(r.height())).sum::<u64>();
@@ -1408,7 +1505,6 @@ impl Canvas {
         let tiles = tiles_of(reach, side).map(|at| (at, wet.tile(tile_rect(at, side).intersect(reach)))).collect();
         preview.prepared = reach;
         preview.mask_damage = tip.mask;
-        preview.mask_base_damage = IRect::EMPTY;
         preview.second_tip = tip.second;
         preview.active = true;
         let scratch = Smudge {
@@ -1426,7 +1522,7 @@ impl Canvas {
             wet: settled.wet,
             keeps: settled.keeps,
             apart: settled.apart,
-            pending: settled.pending.clone(),
+            pending: if keep_prefix { Vec::new() } else { settled.pending.clone() },
             pass: None,
             passed: None,
             tiles,
@@ -1467,26 +1563,45 @@ impl Canvas {
                 return false;
             };
             let Some(layer) = self.layers.get(&scratch.into) else { return false };
-            rect = IRect::new(rect.x0 - 2, rect.y0 - 2, rect.x1 + 2, rect.y1 + 2).intersect(preview.prepared);
+            rect = tip_halo(rect, preview.prepared);
             if rect.is_empty() {
                 return false;
             }
             let bounds = preview.bounds;
             let last = sampled_rect(preview.prepared, 2);
-            let patch = HalfPatch {
-                source: [bounds.x0, bounds.y0],
-                dest: [rect.x0 - bounds.x0, rect.y0 - bounds.y0],
-                size: [rect.width(), rect.height()],
-                details: [(last.x1 - bounds.x0 / 2 - 1) as u32, (last.y1 - bounds.y0 / 2 - 1) as u32],
-            };
+            let mut uniforms = UniformData::default();
+            let regions: Vec<_> = preview
+                .damage
+                .in_rect(rect)
+                .into_iter()
+                .map(|r| {
+                    preview.paint_damage.include(r);
+                    let offset = uniforms.push(&HalfPatch {
+                        source: [bounds.x0, bounds.y0],
+                        dest: [r.x0 - bounds.x0, r.y0 - bounds.y0],
+                        size: [r.width(), r.height()],
+                        details: [(last.x1 - bounds.x0 / 2 - 1) as u32, (last.y1 - bounds.y0 / 2 - 1) as u32],
+                    });
+                    (offset, r)
+                })
+                .collect();
+            if regions.is_empty() {
+                return true;
+            }
             let device = &gpu.device;
-            let params =
-                super::buffer_init(device, "expand wet tip", bytemuck::bytes_of(&patch), wgpu::BufferUsages::UNIFORM);
+            let params = super::buffer_init(device, "expand wet tip", &uniforms.data, wgpu::BufferUsages::UNIFORM);
             let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("expand wet tip"),
-                layout: &half.expand.get_bind_group_layout(0),
+                layout: &half.expand_layout,
                 entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &params,
+                            offset: 0,
+                            size: NonZeroU64::new(size_of::<HalfPatch>() as u64),
+                        }),
+                    },
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&layer.view) },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(sampled) },
                     wgpu::BindGroupEntry {
@@ -1497,8 +1612,10 @@ impl Canvas {
             });
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
             pass.set_pipeline(&half.expand);
-            pass.set_bind_group(0, &bind, &[]);
-            pass.dispatch_workgroups(rect.width().div_ceil(8), rect.height().div_ceil(8), 1);
+            for (offset, r) in regions {
+                pass.set_bind_group(0, &bind, &[offset]);
+                pass.dispatch_workgroups(r.width().div_ceil(8), r.height().div_ceil(8), 1);
+            }
         }
         if !scratch.stalled && !rect.is_empty() {
             preview.shown = Some((scratch.layer, rect));
@@ -1514,7 +1631,7 @@ impl Canvas {
     pub(super) fn wet_synthesis_rows(&self, rect: IRect) -> Option<Vec<IRect>> {
         let preview = self.wet_preview.as_ref().filter(|p| p.active)?;
         if preview.half_layer.is_some() {
-            return None;
+            return Some(preview.damage.in_rect(rect).into_iter().map(|r| tip_halo(r, rect)).collect());
         }
         let rows = preview.footprint.in_rect(rect);
         let area = |r: IRect| u64::from(r.width()) * u64::from(r.height());
@@ -1994,12 +2111,18 @@ impl Canvas {
         }
         let max_words = u32::try_from(limit / 4).unwrap_or(u32::MAX);
         let grid = sampled_rect(reach, step);
-        let mut words = super::stamp_tiles(boxes.into_iter().map(|r| sampled_rect(r, step)), 0, grid, 0, max_words)?;
+        let list = |side| super::stamp_tiles(boxes.iter().map(|&r| sampled_rect(r, step)), 0, grid, 0, side, max_words);
+        // Small tiles let the live, sampled preview skip dabs outside its workgroup.
+        let (side, mut words) = (step == 2)
+            .then(|| list(8).map(|words| (8, words)))
+            .flatten()
+            .or_else(|| list(super::RULE_TILE).map(|words| (super::RULE_TILE, words)))?;
         let mut groups = [grid.width().div_ceil(8), grid.height().div_ceil(8)];
-        let tiles = grid.width().div_ceil(super::RULE_TILE) * grid.height().div_ceil(super::RULE_TILE);
+        let tiles = grid.width().div_ceil(side) * grid.height().div_ceil(side);
         let counts = words.get(4..4 + 2 * tiles as usize)?.as_chunks::<2>().0.iter();
         let occupied = counts.clone().filter(|[_, count]| *count > 0).count() as u32;
-        if occupied * 4 < groups[0] * groups[1]
+        let groups_per_tile = (side / 8).pow(2);
+        if occupied * groups_per_tile < groups[0] * groups[1]
             && occupied <= gpu.device.limits().max_compute_workgroups_per_dimension
             && words.len() + occupied as usize <= max_words as usize
         {
@@ -2007,7 +2130,7 @@ impl Canvas {
             let offset = words.len() as u32;
             *words.get_mut(3)? = offset;
             words.extend(list);
-            groups = [occupied, 4];
+            groups = [occupied, groups_per_tile];
         }
         let stamps: &[u8] = bytemuck::cast_slice(&packed);
         let tiles: &[u8] = bytemuck::cast_slice(&words);
@@ -2029,7 +2152,11 @@ impl Canvas {
         gpu.queue.write_buffer(&buffers.tiles, 0, tiles);
         let bind = buffers.bind.clone();
         let piece = Piece {
-            uniforms: vec![SmudgeUniform { bbox: [reach.x0, reach.y0, reach.x1, reach.y1], ..head }],
+            uniforms: vec![SmudgeUniform {
+                bbox: [reach.x0, reach.y0, reach.x1, reach.y1],
+                run: [0, 0, 0, side.trailing_zeros()],
+                ..head
+            }],
             dispatches: vec![(Pipe::DepositRun, 0, groups)],
             listed: 0,
             reach,
