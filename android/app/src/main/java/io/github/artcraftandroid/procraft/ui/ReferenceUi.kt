@@ -129,6 +129,10 @@ private fun ReferenceWindowContent(vm: CanvasViewModel, w: CanvasViewModel.Refer
         with(density) { w.place(config.screenWidthDp.dp.toPx(), config.screenHeightDp.dp.toPx(), (TopBarHeight + BottomBarHeight).toPx()) }
     }
     val at = w.offset.takeIf { it != Offset.Unspecified } ?: Offset.Zero
+    SideEffect {
+        with(density) { vm.covers(w, androidx.compose.ui.geometry.Rect(at, androidx.compose.ui.geometry.Size(picture.width.toPx(), tall.toPx()))) }
+    }
+    androidx.compose.runtime.DisposableEffect(w) { onDispose { vm.covers(w, null) } }
     // the artwork's own window, for the floating panels to snap against while a plugin lays them out
     if (w.index == 0) {
         val rect = io.github.artcraftandroid.procraft.core.LayoutRect(at.x / density.density, at.y / density.density, picture.width.value, tall.value)

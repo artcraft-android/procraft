@@ -747,6 +747,7 @@ struct ReferenceWindow: View {
             handle(left: false, width: width, tall: tall)
         }
         .frame(width: width, height: tall, alignment: .topLeading)
+        .quickShapeObstacle()
         .offset(x: at.x, y: at.y)
         .onAppear { tool.place(on: screen) }
         .onChange(of: screen) { _, screen in tool.place(on: screen) }

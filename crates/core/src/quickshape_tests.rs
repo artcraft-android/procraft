@@ -9,6 +9,53 @@ use procraft_engine::geom::Vec2;
 use crate::tests::session;
 use crate::{CanvasSession, PenSample, PointerKind, QuickShapeInfo, QuickShapeKind, TouchCommand};
 
+#[test]
+fn quickshape_helper_moves_away_from_chrome_and_window_edges() {
+    use crate::{LayoutRect, QuickShapeCorner, quickshape_control_placement};
+
+    let rect = |x, y, width, height| LayoutRect { x, y, width, height };
+    let window = rect(0.0, 0.0, 700.0, 500.0);
+    let place = |bounds, avoid| {
+        quickshape_control_placement(bounds, 2.0, window, avoid, QuickShapeCorner::TopLeft, Some(true), 36.0, 36.0)
+            .map(|place| place.rect)
+    };
+    let shape = rect(200.0, 260.0, 440.0, 340.0);
+    assert_eq!(place(shape, vec![]), Some(rect(64.0, 86.0, 36.0, 36.0)));
+    let panel = rect(20.0, 60.0, 145.0, 82.0);
+    assert_eq!(place(shape, vec![panel]), Some(rect(284.0, 86.0, 36.0, 36.0)));
+    let high = rect(200.0, 40.0, 440.0, 340.0);
+    assert_eq!(place(high, vec![]), Some(rect(64.0, 198.0, 36.0, 36.0)));
+}
+
+#[test]
+fn quickshape_helper_centres_only_when_handed_alignment_will_not_fit() {
+    use crate::{LayoutRect, QuickShapeAlignment, QuickShapeCorner, quickshape_control_placement};
+
+    let rect = |x, y, width, height| LayoutRect { x, y, width, height };
+    let window = rect(0.0, 0.0, 700.0, 500.0);
+    let place = |x, right| {
+        let place = quickshape_control_placement(
+            rect(x, 130.0, 250.0, 120.0),
+            1.0,
+            window,
+            vec![],
+            if right { QuickShapeCorner::TopLeft } else { QuickShapeCorner::TopRight },
+            Some(right),
+            80.0,
+            36.0,
+        )
+        .unwrap();
+        (place.rect, place.anchor.alignment)
+    };
+    use QuickShapeAlignment::*;
+    assert_eq!(place(150.0, true), (rect(70.0, 86.0, 80.0, 36.0), Right));
+    assert_eq!(place(50.0, true), (rect(10.0, 86.0, 80.0, 36.0), Center));
+    assert_eq!(place(30.0, true), (rect(30.0, 86.0, 80.0, 36.0), Left));
+    assert_eq!(place(300.0, false), (rect(550.0, 86.0, 80.0, 36.0), Left));
+    assert_eq!(place(400.0, false), (rect(610.0, 86.0, 80.0, 36.0), Center));
+    assert_eq!(place(420.0, false), (rect(590.0, 86.0, 80.0, 36.0), Right));
+}
+
 /// A loop as a hand draws it, in window points.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Hand {

@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "id": "io.github.artcraftandroid.quickshape-edit",
+  "name": "QuickShape edit helper",
+  "version": "1.0.0",
+  "holds": ["hooks"],
+  "publisher": {"name": "ProCraft"},
+  "description": "Puts an edit button beside a snapped shape. Choose which corner it tries first.",
+  "compat": {"procraft": {"interface": 24}},
+  "permissions": [],
+  "hooks": ["quickshape_edit"],
+  "controls": [
+    {"key": "corner", "type": "slider", "label": "Preferred corner", "least": 0, "most": 4, "step": 1, "starts": 1, "names": ["Automatic", "Top left", "Top right", "Bottom left", "Bottom right"]}
+  ]
+}

@@ -601,7 +601,7 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
             CopyPastePanel(vm)
             QuickMenu(vm)
             LayerChoice(vm)
-            if (!vm.barsHidden) QuickShapeBar(vm, Modifier.offset(y = Pc.barShown))
+            QuickShapeControls(vm, maxWidth, maxHeight)
             if (vm.opacityLayer != null && !vm.barsHidden) LayerOpacityBar(vm, Modifier.offset(y = Pc.barShown))
             if (vm.adjustment != null && !vm.barsHidden) {
                 AdjustmentBar(vm, Modifier.offset(y = Pc.barShown))

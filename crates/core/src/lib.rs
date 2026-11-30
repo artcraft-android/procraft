@@ -320,7 +320,10 @@ pub use quick_menu::{
     quick_actions_listed, quick_adjustments_listed, quick_menu_active_after, quick_menu_added, quick_menu_aim,
     quick_menu_hold_ms, quick_menu_renamed, quick_menu_saved, quick_menu_slots, quick_menus, quick_menus_saved,
 };
-pub use quickshape::{QuickShapeAnchor, QuickShapeInfo, QuickShapeKind};
+pub use quickshape::{
+    QuickShapeAlignment, QuickShapeAnchor, QuickShapeControlAnchor, QuickShapeCorner, QuickShapeInfo, QuickShapeKind,
+    QuickShapePlacement, quickshape_control_placement,
+};
 pub use reference_view::{
     REFERENCE_CANVAS_FIRST, ReferenceSizes, ReferenceView, reference_canvas_side, reference_picture_point,
     reference_picture_rect, reference_view_pinched,
