@@ -31,13 +31,20 @@ targets:
     platform: iOS
     sources:
       - path: RecentWidget
+      - path: Generated/Localizations/Widget
+        buildPhase: resources
       # the app's mark, shown while there is no artwork yet
       - path: ../android/app/src/main/res/drawable-nodpi/procraft_mark.png
         buildPhase: resources
+    preBuildScripts:
+      - name: Widget localizations
+        script: bash "$PROJECT_DIR/localize.sh" "$PROJECT_DIR/Generated/Localizations" widget
+        basedOnDependencyAnalysis: false
     info:
       path: Generated/RecentWidget-Info.plist
       properties:
         CFBundleDisplayName: Recent artwork
+        CFBundleLocalizations: [en, ar, bn, de, es, fil, fr, hi, id, it, ja, ko, mr, ms, pa-Guru, pl, pt-BR, ru, sw, ta, te, th, tr, uk, ur, vi, zh-Hans, zh-Hant]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:

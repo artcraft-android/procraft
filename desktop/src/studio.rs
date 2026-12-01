@@ -3,6 +3,8 @@
 //! pad, a canvas of its own painting with the brush as it is being edited. Cancel puts the brush
 //! back as it was; Done keeps the edits.
 
+use procraft_core::tr;
+
 use crate::scroll::ScrollArea;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -157,7 +159,11 @@ const fn toggle(key: &'static str, label: &'static str) -> Control {
     Control::Toggle(key, label, None)
 }
 
-const FILTERING: &[&str] = &["No filtering", "Classic filtering", "Improved filtering"];
+const FILTERING: &[&str] = &[
+    procraft_core::message!("No filtering"),
+    procraft_core::message!("Classic filtering"),
+    procraft_core::message!("Improved filtering"),
+];
 
 /// The pages a dual brush's second has: the first alone has the rest, which go for the pair.
 const SECOND_PAGES: &[&str] =
@@ -183,378 +189,443 @@ const CALLOUT_INK: u32 = 0xFF1C1C1C;
 
 const PAGES: &[Page] = &[
     Page {
-        name: "Stroke path",
+        name: procraft_core::message!("Stroke path"),
         icon: &icons::STUDIO_STROKE,
         icon_size: 33.0,
         sections: &[Section {
-            title: Some("Stroke properties"),
+            title: Some(procraft_core::message!("Stroke properties")),
             controls: &[
-                slider("spacing", "Spacing"),
-                slider("spacing_jitter", "Spacing Jitter"),
-                slider("jitter_lateral", "Jitter Lateral"),
-                slider("jitter_linear", "Jitter Linear"),
-                slider("falloff", "Fall off"),
+                slider("spacing", procraft_core::message!("Spacing")),
+                slider("spacing_jitter", procraft_core::message!("Spacing Jitter")),
+                slider("jitter_lateral", procraft_core::message!("Jitter Lateral")),
+                slider("jitter_linear", procraft_core::message!("Jitter Linear")),
+                slider("falloff", procraft_core::message!("Fall off")),
             ],
         }],
     },
     Page {
-        name: "Stabilization",
+        name: procraft_core::message!("Stabilization"),
         icon: &icons::STUDIO_STABILIZE,
         icon_size: 45.0,
         sections: &[
             Section {
-                title: Some("StreamLine"),
-                controls: &[slider("streamline", "Amount"), slider("streamline_pressure", "Pressure")],
+                title: Some(procraft_core::message!("StreamLine")),
+                controls: &[
+                    slider("streamline", procraft_core::message!("Amount")),
+                    slider("streamline_pressure", procraft_core::message!("Pressure")),
+                ],
             },
-            Section { title: Some("Stabilization"), controls: &[slider("stabilization", "Amount")] },
             Section {
-                title: Some("Motion filtering"),
-                controls: &[slider("motion_filtering", "Amount"), slider("motion_expression", "Expression")],
+                title: Some(procraft_core::message!("Stabilization")),
+                controls: &[slider("stabilization", procraft_core::message!("Amount"))],
+            },
+            Section {
+                title: Some(procraft_core::message!("Motion filtering")),
+                controls: &[
+                    slider("motion_filtering", procraft_core::message!("Amount")),
+                    slider("motion_expression", procraft_core::message!("Expression")),
+                ],
             },
         ],
     },
     Page {
-        name: "Taper",
+        name: procraft_core::message!("Taper"),
         icon: &icons::STUDIO_TAPER,
         icon_size: 41.0,
         sections: &[
             Section {
-                title: Some("Pressure taper"),
+                title: Some(procraft_core::message!("Pressure taper")),
                 controls: &[
                     Control::TaperBar("pen_taper_start", "pen_taper_end", "pen_taper_link"),
-                    slider("pen_taper_size", "Size"),
-                    slider("pen_taper_opacity", "Opacity"),
-                    slider("pen_taper_pressure", "Pressure"),
-                    shown("pen_taper_tip", "Tip", Shown::Tip),
-                    toggle("pen_tip_animation", "Tip animation"),
+                    slider("pen_taper_size", procraft_core::message!("Size")),
+                    slider("pen_taper_opacity", procraft_core::message!("Opacity")),
+                    slider("pen_taper_pressure", procraft_core::message!("Pressure")),
+                    shown("pen_taper_tip", procraft_core::message!("Tip"), Shown::Tip),
+                    toggle("pen_tip_animation", procraft_core::message!("Tip animation")),
                 ],
             },
             Section {
-                title: Some("Touch taper"),
+                title: Some(procraft_core::message!("Touch taper")),
                 controls: &[
                     Control::TaperBar("touch_taper_start", "touch_taper_end", "touch_taper_link"),
-                    slider("touch_taper_size", "Size"),
-                    slider("touch_taper_opacity", "Opacity"),
-                    shown("touch_taper_tip", "Tip", Shown::Tip),
+                    slider("touch_taper_size", procraft_core::message!("Size")),
+                    slider("touch_taper_opacity", procraft_core::message!("Opacity")),
+                    shown("touch_taper_tip", procraft_core::message!("Tip"), Shown::Tip),
                 ],
             },
-            Section { title: Some("Taper properties"), controls: &[toggle("classic_taper", "Classic taper")] },
+            Section {
+                title: Some(procraft_core::message!("Taper properties")),
+                controls: &[toggle("classic_taper", procraft_core::message!("Classic taper"))],
+            },
         ],
     },
     Page {
-        name: "Shape",
+        name: procraft_core::message!("Shape"),
         icon: &icons::STUDIO_SHAPE,
         icon_size: 45.0,
         sections: &[
-            Section { title: None, controls: &[Control::Source("Shape Source", SourceKind::Shape)] },
             Section {
-                title: Some("Input style"),
+                title: None,
+                controls: &[Control::Source(procraft_core::message!("Shape Source"), SourceKind::Shape)],
+            },
+            Section {
+                title: Some(procraft_core::message!("Input style")),
                 controls: &[
-                    Control::Choice("input_style", &["Touch only", "Azimuth", "Azimuth and barrel roll"]),
+                    Control::Choice(
+                        "input_style",
+                        &[
+                            procraft_core::message!("Touch only"),
+                            procraft_core::message!("Azimuth"),
+                            procraft_core::message!("Azimuth and barrel roll"),
+                        ],
+                    ),
                     // only with the barrel roll to follow
-                    Control::Toggle("relative_to_stroke", "Relative to stroke", Some(("input_style", 2))),
+                    Control::Toggle(
+                        "relative_to_stroke",
+                        procraft_core::message!("Relative to stroke"),
+                        Some(("input_style", 2)),
+                    ),
                 ],
             },
             Section {
-                title: Some("Touch properties"),
-                controls: &[shown("shape_rotation", "Rotation", Shown::Follow)],
+                title: Some(procraft_core::message!("Touch properties")),
+                controls: &[shown("shape_rotation", procraft_core::message!("Rotation"), Shown::Follow)],
             },
             Section {
-                title: Some("Shape properties"),
+                title: Some(procraft_core::message!("Shape properties")),
                 controls: &[
-                    shown("scatter", "Scatter", Shown::Twice),
-                    shown("count", "Count", Shown::Count),
-                    slider("count_jitter", "Count jitter"),
-                    toggle("randomized", "Randomized"),
-                    toggle("flip_x", "Flip X"),
-                    toggle("flip_y", "Flip Y"),
+                    shown("scatter", procraft_core::message!("Scatter"), Shown::Twice),
+                    shown("count", procraft_core::message!("Count"), Shown::Count),
+                    slider("count_jitter", procraft_core::message!("Count jitter")),
+                    toggle("randomized", procraft_core::message!("Randomized")),
+                    toggle("flip_x", procraft_core::message!("Flip X")),
+                    toggle("flip_y", procraft_core::message!("Flip Y")),
                     Control::Roundness,
-                    shown("pressure_roundness", "Pressure Roundness", Shown::Both),
-                    shown("tilt_roundness", "Tilt roundness", Shown::Both),
-                    slider("roundness_jitter_y", "Roundness Vertical Jitter"),
-                    slider("roundness_jitter_x", "Roundness Horizontal Jitter"),
+                    shown("pressure_roundness", procraft_core::message!("Pressure Roundness"), Shown::Both),
+                    shown("tilt_roundness", procraft_core::message!("Tilt roundness"), Shown::Both),
+                    slider("roundness_jitter_y", procraft_core::message!("Roundness Vertical Jitter")),
+                    slider("roundness_jitter_x", procraft_core::message!("Roundness Horizontal Jitter")),
                 ],
             },
-            Section { title: Some("Shape filtering"), controls: &[Control::Choice("shape_filtering", FILTERING)] },
+            Section {
+                title: Some(procraft_core::message!("Shape filtering")),
+                controls: &[Control::Choice("shape_filtering", FILTERING)],
+            },
         ],
     },
     Page {
-        name: "Grain",
+        name: procraft_core::message!("Grain"),
         icon: &icons::STUDIO_GRAIN,
         icon_size: 45.0,
         sections: &[
-            Section { title: None, controls: &[Control::Source("Grain Source", SourceKind::Grain)] },
             Section {
-                title: Some("Grain behavior"),
+                title: None,
+                controls: &[Control::Source(procraft_core::message!("Grain Source"), SourceKind::Grain)],
+            },
+            Section {
+                title: Some(procraft_core::message!("Grain behavior")),
                 controls: &[
                     Control::Kinds(
                         "grain_behavior",
-                        &[(&icons::GRAIN_MOVING, "Moving"), (&icons::GRAIN_TEXTURIZED, "Texturized")],
+                        &[
+                            (&icons::GRAIN_MOVING, procraft_core::message!("Moving")),
+                            (&icons::GRAIN_TEXTURIZED, procraft_core::message!("Texturized")),
+                        ],
                     ),
-                    shown("grain_movement", "Movement", Shown::Movement),
-                    slider("grain_scale", "Scale"),
-                    shown("grain_zoom", "Zoom", Shown::Zoom),
-                    shown("grain_rotation", "Rotation", Shown::Follow),
-                    slider("grain_depth", "Depth"),
-                    slider("grain_depth_min", "Depth minimum"),
-                    slider("grain_depth_jitter", "Depth jitter"),
-                    toggle("grain_offset_jitter", "Offset jitter"),
-                    Control::Picker("grain_blend", "Blend mode"),
-                    shown("grain_brightness", "Brightness", Shown::Both),
-                    shown("grain_contrast", "Contrast", Shown::Both),
+                    shown("grain_movement", procraft_core::message!("Movement"), Shown::Movement),
+                    slider("grain_scale", procraft_core::message!("Scale")),
+                    shown("grain_zoom", procraft_core::message!("Zoom"), Shown::Zoom),
+                    shown("grain_rotation", procraft_core::message!("Rotation"), Shown::Follow),
+                    slider("grain_depth", procraft_core::message!("Depth")),
+                    slider("grain_depth_min", procraft_core::message!("Depth minimum")),
+                    slider("grain_depth_jitter", procraft_core::message!("Depth jitter")),
+                    toggle("grain_offset_jitter", procraft_core::message!("Offset jitter")),
+                    Control::Picker("grain_blend", procraft_core::message!("Blend mode")),
+                    shown("grain_brightness", procraft_core::message!("Brightness"), Shown::Both),
+                    shown("grain_contrast", procraft_core::message!("Contrast"), Shown::Both),
                 ],
             },
-            Section { title: Some("Grain filtering"), controls: &[Control::Choice("grain_filtering", FILTERING)] },
             Section {
-                title: Some("3D grain behaviour"),
-                controls: &[toggle("grain_follows_camera", "Grain follows camera")],
+                title: Some(procraft_core::message!("Grain filtering")),
+                controls: &[Control::Choice("grain_filtering", FILTERING)],
+            },
+            Section {
+                title: Some(procraft_core::message!("3D grain behaviour")),
+                controls: &[toggle("grain_follows_camera", procraft_core::message!("Grain follows camera"))],
             },
         ],
     },
     Page {
-        name: "Rendering",
+        name: procraft_core::message!("Rendering"),
         icon: &icons::STUDIO_RENDERING,
         icon_size: 37.0,
         sections: &[
             Section {
-                title: Some("Rendering mode"),
+                title: Some(procraft_core::message!("Rendering mode")),
                 controls: &[Control::Choice(
                     "rendering_mode",
                     &[
-                        "Light Glaze",
-                        "Uniformed Glaze",
-                        "Intense Glaze",
-                        "Heavy Glaze",
-                        "Uniform Blending",
-                        "Intense Blending",
+                        procraft_core::message!("Light Glaze"),
+                        procraft_core::message!("Uniformed Glaze"),
+                        procraft_core::message!("Intense Glaze"),
+                        procraft_core::message!("Heavy Glaze"),
+                        procraft_core::message!("Uniform Blending"),
+                        procraft_core::message!("Intense Blending"),
                     ],
                 )],
             },
             Section {
-                title: Some("Blending"),
+                title: Some(procraft_core::message!("Blending")),
                 controls: &[
-                    slider("flow", "Flow"),
-                    slider("wet_edges", "Wet edges"),
-                    slider("burnt_edges", "Burnt edges"),
-                    Control::Picker("burnt_blend", "Burnt edges mode"),
-                    Control::Picker("blend_mode", "Blend mode"),
-                    toggle("luminance_blending", "Luminance blending"),
-                    toggle("alpha_threshold", "Alpha Threshold"),
+                    slider("flow", procraft_core::message!("Flow")),
+                    slider("wet_edges", procraft_core::message!("Wet edges")),
+                    slider("burnt_edges", procraft_core::message!("Burnt edges")),
+                    Control::Picker("burnt_blend", procraft_core::message!("Burnt edges mode")),
+                    Control::Picker("blend_mode", procraft_core::message!("Blend mode")),
+                    toggle("luminance_blending", procraft_core::message!("Luminance blending")),
+                    toggle("alpha_threshold", procraft_core::message!("Alpha Threshold")),
                     Control::Slider(
                         "alpha_threshold_amount",
-                        "Threshold Amount",
+                        procraft_core::message!("Threshold Amount"),
                         Shown::Percent,
                         Some(("alpha_threshold", 1)),
                     ),
                     // only for a brush paired with another, which none are yet
-                    Control::Toggle("classic_combine", "Classic Normal Combine mode", Some(("dual_brush", 1))),
+                    Control::Toggle(
+                        "classic_combine",
+                        procraft_core::message!("Classic Normal Combine mode"),
+                        Some(("dual_brush", 1)),
+                    ),
                 ],
             },
         ],
     },
     Page {
-        name: "Wet Mix",
+        name: procraft_core::message!("Wet Mix"),
         icon: &icons::STUDIO_WET,
         icon_size: 45.0,
         sections: &[Section {
-            title: Some("Wet mix"),
+            title: Some(procraft_core::message!("Wet mix")),
             controls: &[
-                slider("wet_dilution", "Dilution"),
-                shown("wet_charge", "Charge", Shown::Charge),
-                slider("wet_attack", "Attack"),
-                slider("wet_pull", "Pull"),
-                shown("wet_grade", "Grade", Shown::Grade),
-                slider("wet_blur", "Blur"),
-                slider("wet_blur_jitter", "Blur jitter"),
-                slider("wet_jitter", "Wetness jitter"),
+                slider("wet_dilution", procraft_core::message!("Dilution")),
+                shown("wet_charge", procraft_core::message!("Charge"), Shown::Charge),
+                slider("wet_attack", procraft_core::message!("Attack")),
+                slider("wet_pull", procraft_core::message!("Pull")),
+                shown("wet_grade", procraft_core::message!("Grade"), Shown::Grade),
+                slider("wet_blur", procraft_core::message!("Blur")),
+                slider("wet_blur_jitter", procraft_core::message!("Blur jitter")),
+                slider("wet_jitter", procraft_core::message!("Wetness jitter")),
             ],
         }],
     },
     Page {
-        name: "Color dynamics",
+        name: procraft_core::message!("Color dynamics"),
         icon: &icons::STUDIO_COLOR,
         icon_size: 41.0,
         sections: &[
             Section {
-                title: Some("Stamp color jitter"),
+                title: Some(procraft_core::message!("Stamp color jitter")),
                 controls: &[
-                    slider("stamp_hue", "Hue"),
-                    slider("stamp_saturation", "Saturation"),
-                    slider("stamp_lightness", "Lightness"),
-                    slider("stamp_darkness", "Darkness"),
-                    slider("stamp_secondary", "Secondary color"),
+                    slider("stamp_hue", procraft_core::message!("Hue")),
+                    slider("stamp_saturation", procraft_core::message!("Saturation")),
+                    slider("stamp_lightness", procraft_core::message!("Lightness")),
+                    slider("stamp_darkness", procraft_core::message!("Darkness")),
+                    slider("stamp_secondary", procraft_core::message!("Secondary color")),
                 ],
             },
             Section {
-                title: Some("Stroke color jitter"),
+                title: Some(procraft_core::message!("Stroke color jitter")),
                 controls: &[
-                    slider("stroke_hue", "Hue"),
-                    slider("stroke_saturation", "Saturation"),
-                    slider("stroke_lightness", "Lightness"),
-                    slider("stroke_darkness", "Darkness"),
-                    slider("stroke_secondary", "Secondary color"),
+                    slider("stroke_hue", procraft_core::message!("Hue")),
+                    slider("stroke_saturation", procraft_core::message!("Saturation")),
+                    slider("stroke_lightness", procraft_core::message!("Lightness")),
+                    slider("stroke_darkness", procraft_core::message!("Darkness")),
+                    slider("stroke_secondary", procraft_core::message!("Secondary color")),
                 ],
             },
             Section {
-                title: Some("Color pressure"),
+                title: Some(procraft_core::message!("Color pressure")),
                 controls: &[
-                    shown("pressure_hue", "Hue", Shown::Both),
-                    shown("pressure_saturation", "Saturation", Shown::Both),
-                    shown("pressure_brightness", "Brightness", Shown::Both),
-                    slider("pressure_secondary", "Secondary Color"),
+                    shown("pressure_hue", procraft_core::message!("Hue"), Shown::Both),
+                    shown("pressure_saturation", procraft_core::message!("Saturation"), Shown::Both),
+                    shown("pressure_brightness", procraft_core::message!("Brightness"), Shown::Both),
+                    slider("pressure_secondary", procraft_core::message!("Secondary Color")),
                 ],
             },
             Section {
-                title: Some("Color tilt"),
+                title: Some(procraft_core::message!("Color tilt")),
                 controls: &[
-                    shown("tilt_hue", "Hue", Shown::Both),
-                    shown("tilt_saturation", "Saturation", Shown::Both),
-                    shown("tilt_brightness", "Brightness", Shown::Both),
-                    slider("tilt_secondary", "Secondary Color"),
+                    shown("tilt_hue", procraft_core::message!("Hue"), Shown::Both),
+                    shown("tilt_saturation", procraft_core::message!("Saturation"), Shown::Both),
+                    shown("tilt_brightness", procraft_core::message!("Brightness"), Shown::Both),
+                    slider("tilt_secondary", procraft_core::message!("Secondary Color")),
                 ],
             },
             Section {
-                title: Some("Color barrel roll"),
+                title: Some(procraft_core::message!("Color barrel roll")),
                 controls: &[
-                    slider("roll_hue", "Hue"),
-                    slider("roll_saturation", "Saturation"),
-                    slider("roll_brightness", "Brightness"),
-                    slider("roll_secondary", "Secondary Color"),
+                    slider("roll_hue", procraft_core::message!("Hue")),
+                    slider("roll_saturation", procraft_core::message!("Saturation")),
+                    slider("roll_brightness", procraft_core::message!("Brightness")),
+                    slider("roll_secondary", procraft_core::message!("Secondary Color")),
                 ],
             },
         ],
     },
     Page {
-        name: "Dynamics",
+        name: procraft_core::message!("Dynamics"),
         icon: &icons::STUDIO_DYNAMICS,
         icon_size: 37.0,
         sections: &[
             Section {
-                title: Some("Speed"),
+                title: Some(procraft_core::message!("Speed")),
                 controls: &[
-                    shown("speed_size", "Size", Shown::Both),
-                    shown("speed_opacity", "Opacity", Shown::Both),
-                    slider("speed_spacing", "Spacing"),
+                    shown("speed_size", procraft_core::message!("Size"), Shown::Both),
+                    shown("speed_opacity", procraft_core::message!("Opacity"), Shown::Both),
+                    slider("speed_spacing", procraft_core::message!("Spacing")),
                 ],
             },
             Section {
-                title: Some("Jitter"),
-                controls: &[slider("jitter_size", "Size"), slider("jitter_opacity", "Opacity")],
+                title: Some(procraft_core::message!("Jitter")),
+                controls: &[
+                    slider("jitter_size", procraft_core::message!("Size")),
+                    slider("jitter_opacity", procraft_core::message!("Opacity")),
+                ],
             },
         ],
     },
     Page {
-        name: "Stylus",
+        name: procraft_core::message!("Stylus"),
         icon: &icons::STUDIO_STYLUS,
         icon_size: 43.0,
         sections: &[
             Section {
-                title: Some("Pressure"),
+                title: Some(procraft_core::message!("Pressure")),
                 controls: &[
                     Control::PressureCurve,
-                    shown("pressure_size", "Size", Shown::Both),
-                    slider("pressure_flow", "Opacity"),
-                    shown("pressure_opacity", "Flow", Shown::Both),
-                    slider("pressure_bleed", "Bleed"),
+                    shown("pressure_size", procraft_core::message!("Size"), Shown::Both),
+                    slider("pressure_flow", procraft_core::message!("Opacity")),
+                    shown("pressure_opacity", procraft_core::message!("Flow"), Shown::Both),
+                    slider("pressure_bleed", procraft_core::message!("Bleed")),
                 ],
             },
             Section {
-                title: Some("Tilt"),
+                title: Some(procraft_core::message!("Tilt")),
                 controls: &[
                     Control::TiltAngle,
-                    slider("tilt_opacity", "Opacity"),
-                    slider("tilt_gradation", "Gradation"),
-                    slider("tilt_bleed", "Bleed"),
-                    slider("tilt_size", "Size"),
-                    toggle("tilt_size_compression", "Size compression"),
+                    slider("tilt_opacity", procraft_core::message!("Opacity")),
+                    slider("tilt_gradation", procraft_core::message!("Gradation")),
+                    slider("tilt_bleed", procraft_core::message!("Bleed")),
+                    slider("tilt_size", procraft_core::message!("Size")),
+                    toggle("tilt_size_compression", procraft_core::message!("Size compression")),
                 ],
             },
             Section {
-                title: Some("Barrel roll"),
+                title: Some(procraft_core::message!("Barrel roll")),
                 controls: &[
-                    shown("roll_size", "Size", Shown::Both),
-                    slider("roll_opacity", "Opacity"),
-                    slider("roll_bleed", "Bleed"),
+                    shown("roll_size", procraft_core::message!("Size"), Shown::Both),
+                    slider("roll_opacity", procraft_core::message!("Opacity")),
+                    slider("roll_bleed", procraft_core::message!("Bleed")),
                 ],
             },
             Section {
-                title: Some("Cursor outline"),
-                controls: &[Control::Choice("cursor_outline", &["None", "Contrast", "Active color"])],
+                title: Some(procraft_core::message!("Cursor outline")),
+                controls: &[Control::Choice(
+                    "cursor_outline",
+                    &[
+                        procraft_core::message!("None"),
+                        procraft_core::message!("Contrast"),
+                        procraft_core::message!("Active color"),
+                    ],
+                )],
             },
-            Section { title: Some("Hover"), controls: &[slider("hover_pressure", "Estimated pressure")] },
             Section {
-                title: Some("Hover fill"),
-                controls: &[Control::Choice("hover_fill", &["None", "Shape", "All"])],
+                title: Some(procraft_core::message!("Hover")),
+                controls: &[slider("hover_pressure", procraft_core::message!("Estimated pressure"))],
+            },
+            Section {
+                title: Some(procraft_core::message!("Hover fill")),
+                controls: &[Control::Choice(
+                    "hover_fill",
+                    &[
+                        procraft_core::message!("None"),
+                        procraft_core::message!("Shape"),
+                        procraft_core::message!("All"),
+                    ],
+                )],
             },
         ],
     },
     Page {
-        name: "Properties",
+        name: procraft_core::message!("Properties"),
         icon: &icons::STUDIO_PROPERTIES,
         icon_size: 49.0,
         sections: &[
             Section {
-                title: Some("Brush properties"),
-                controls: &[toggle("orient_to_screen", "Orient to screen"), slider("smudge_pull", "Smudge Pull")],
+                title: Some(procraft_core::message!("Brush properties")),
+                controls: &[
+                    toggle("orient_to_screen", procraft_core::message!("Orient to screen")),
+                    slider("smudge_pull", procraft_core::message!("Smudge Pull")),
+                ],
             },
             Section {
-                title: Some("Brush behavior"),
+                title: Some(procraft_core::message!("Brush behavior")),
                 controls: &[
-                    shown("max_size", "Maximum size", Shown::Size),
-                    shown("min_size", "Minimum size", Shown::Size),
-                    slider("max_opacity", "Maximum opacity"),
-                    slider("min_opacity", "Minimum opacity"),
+                    shown("max_size", procraft_core::message!("Maximum size"), Shown::Size),
+                    shown("min_size", procraft_core::message!("Minimum size"), Shown::Size),
+                    slider("max_opacity", procraft_core::message!("Maximum opacity")),
+                    slider("min_opacity", procraft_core::message!("Minimum opacity")),
                 ],
             },
         ],
     },
     Page {
-        name: "Materials",
+        name: procraft_core::message!("Materials"),
         icon: &icons::STUDIO_MATERIALS,
         icon_size: 29.0,
         sections: &[Section {
             title: Some("3D Materials"),
             controls: &[
                 Control::Disclosure(
-                    "Metallic",
+                    procraft_core::message!("Metallic"),
                     &[
-                        shown("metallic_amount", "Amount", Shown::Metal),
-                        Control::Source("Metallic Source", SourceKind::Metallic),
-                        slider("metallic_scale", "Scale"),
+                        shown("metallic_amount", procraft_core::message!("Amount"), Shown::Metal),
+                        Control::Source(procraft_core::message!("Metallic Source"), SourceKind::Metallic),
+                        slider("metallic_scale", procraft_core::message!("Scale")),
                     ],
                 ),
                 Control::Disclosure(
-                    "Roughness",
+                    procraft_core::message!("Roughness"),
                     &[
-                        shown("roughness_amount", "Amount", Shown::Gloss),
-                        Control::Source("Roughness Source", SourceKind::Roughness),
-                        slider("roughness_scale", "Scale"),
+                        shown("roughness_amount", procraft_core::message!("Amount"), Shown::Gloss),
+                        Control::Source(procraft_core::message!("Roughness Source"), SourceKind::Roughness),
+                        slider("roughness_scale", procraft_core::message!("Scale")),
                     ],
                 ),
             ],
         }],
     },
     Page {
-        name: "Preview",
+        name: procraft_core::message!("Preview"),
         icon: &icons::STUDIO_PREVIEW,
         icon_size: 45.0,
         sections: &[
-            Section { title: Some("Preview render"), controls: &[Control::PreviewCard] },
+            Section { title: Some(procraft_core::message!("Preview render")), controls: &[Control::PreviewCard] },
             Section {
-                title: Some("Preview properties"),
+                title: Some(procraft_core::message!("Preview properties")),
                 controls: &[
-                    toggle("preview_stamp", "Use stamp preview"),
-                    slider("preview_size", "Size"),
-                    slider("preview_pressure_min", "Pressure Minimum"),
-                    shown("preview_pressure_scale", "Pressure Scale", Shown::Double),
-                    toggle("preview_wet_mix", "Wet Mix"),
-                    shown("preview_tilt_offset", "Tilt angle", Shown::Both),
+                    toggle("preview_stamp", procraft_core::message!("Use stamp preview")),
+                    slider("preview_size", procraft_core::message!("Size")),
+                    slider("preview_pressure_min", procraft_core::message!("Pressure Minimum")),
+                    shown("preview_pressure_scale", procraft_core::message!("Pressure Scale"), Shown::Double),
+                    toggle("preview_wet_mix", procraft_core::message!("Wet Mix")),
+                    shown("preview_tilt_offset", procraft_core::message!("Tilt angle"), Shown::Both),
                 ],
             },
         ],
     },
     Page {
-        name: "About this brush",
+        name: procraft_core::message!("About this brush"),
         icon: &icons::STUDIO_ABOUT,
         icon_size: 45.0,
         sections: &[Section { title: None, controls: &[Control::About] }],
@@ -661,17 +732,17 @@ fn shown_value(v: f32, shown: Shown, most: f32) -> String {
         }
     };
     match shown {
-        Shown::Percent => named("None", "Max"),
+        Shown::Percent => named(tr("None"), tr("Max")),
         Shown::Both => {
             if v >= 1.0 {
-                "Max".into()
+                tr("Max").into()
             } else {
                 below_top
             }
         }
         Shown::Grade => {
             if v >= 1.0 {
-                "Smooth".into()
+                tr("Smooth").into()
             } else {
                 below_top
             }
@@ -679,34 +750,34 @@ fn shown_value(v: f32, shown: Shown, most: f32) -> String {
         Shown::Double => format!("{}%", (v * 200.0).round() as i32),
         Shown::Twice => {
             if v <= 0.0 {
-                "None".into()
+                tr("None").into()
             } else if v >= 1.0 {
-                "Max".into()
+                tr("Max").into()
             } else {
                 format!("{}%", ((v * 200.0).round() as i32).clamp(1, 199))
             }
         }
         Shown::Follow => {
             if v >= 1.0 {
-                "Follow stroke".into()
+                tr("Follow stroke").into()
             } else {
                 below_top
             }
         }
         Shown::Count => format!("{}", 1 + (v * 15.0).round() as i32),
-        Shown::Tip => named("Sharp", "Blunt"),
-        Shown::Movement => named("Stamp", "Rolling"),
-        Shown::Zoom => named("Follow size", "Cropped"),
-        Shown::Charge => named("Disabled", "Max"),
+        Shown::Tip => named(tr("Sharp"), tr("Blunt")),
+        Shown::Movement => named(tr("Stamp"), tr("Rolling")),
+        Shown::Zoom => named(tr("Follow size"), tr("Cropped")),
+        Shown::Charge => named(tr("Disabled"), tr("Max")),
         Shown::Metal => named("Non-Metallic", "Metallic"),
         Shown::Gloss => named("Glossy", "Matte"),
         Shown::Size => {
             let size = most * v.clamp(0.0, 1.0).powf(2.2);
             // Max only at the control's end: a size of more than a unit reads as its percent
             if v >= 1.0 {
-                "Max".into()
+                tr("Max").into()
             } else if size <= 0.0 {
-                "None".into()
+                tr("None").into()
             } else {
                 format!("{}%", (size * 100.0).round() as i32)
             }
@@ -920,7 +991,8 @@ impl Studio {
         egui::Area::new(Id::unique("studio parts")).fixed_pos(at).order(Order::Foreground).show(ctx, |ui| {
             ui.allocate_rect(whole, Sense::click());
             ui.painter().rect_filled(whole, 12, argb(TABS_FILL));
-            for (i, (second, name, top)) in [(false, "Primary", at), (true, "Secondary", below)].into_iter().enumerate()
+            for (i, (second, name, top)) in
+                [(false, tr("Primary"), at), (true, tr("Secondary"), below)].into_iter().enumerate()
             {
                 let card = Rect::from_min_size(top, PART_CARD);
                 let on = second == self.second;
@@ -953,9 +1025,9 @@ impl Studio {
             let name = procraft_core::combine_blend_modes()
                 .into_iter()
                 .find(|m| m.id == mode)
-                .map_or(String::new(), |m| m.name);
+                .map_or_else(String::new, |m| m.label);
             let left = pos2(row.left() + 11.0, row.center().y);
-            text(ui.painter(), left, Align2::LEFT_CENTER, "Combine Mode", 17.0, Weight::Regular, argb(DIM));
+            text(ui.painter(), left, Align2::LEFT_CENTER, tr("Combine Mode"), 17.0, Weight::Regular, argb(DIM));
             let right = pos2(row.right() - 42.0, row.center().y);
             text(ui.painter(), right, Align2::RIGHT_CENTER, &name, 15.0, Weight::Regular, argb(pc::ACCENT));
             look.icon(ui, &icons::CHEVRON_RIGHT, pos2(row.right() - 18.0, row.center().y), 24.0, argb(DIM));
@@ -971,7 +1043,7 @@ impl Studio {
                     ui.painter(),
                     rect.center(),
                     Align2::CENTER_CENTER,
-                    "Uncombine",
+                    tr("Uncombine"),
                     15.0,
                     Weight::Regular,
                     argb(CALLOUT_INK),
@@ -981,10 +1053,10 @@ impl Studio {
                     self.part_callout = None;
                     self.part_press = None;
                     self.uncombine_alert.ask(crate::alert::Asking {
-                        title: "Uncombine these brushes?".into(),
-                        message: "The pair becomes two brushes again, side by side in the set. It can't be undone."
+                        title: tr("Uncombine these brushes?").into(),
+                        message: tr("The pair becomes two brushes again, side by side in the set. It can't be undone.")
                             .into(),
-                        action: "Uncombine".into(),
+                        action: tr("Uncombine").into(),
                         icon: Some(&icons::ALERT_QUESTION),
                         destructive: false,
                         extra: None,
@@ -1201,7 +1273,7 @@ impl Studio {
         ui.painter().rect_filled(card, 20, argb(TABS_FILL));
         ui.painter().rect_stroke(card, 20, Stroke::new(1.0, argb(CARD_EDGE)), egui::StrokeKind::Inside);
         let at = pos2(card.left() + 24.0, card.top() + 19.0);
-        text(ui.painter(), at, Align2::LEFT_TOP, "Brush Studio", 23.0, Weight::Bold, argb(CARD_TITLE));
+        text(ui.painter(), at, Align2::LEFT_TOP, tr("Brush Studio"), 23.0, Weight::Bold, argb(CARD_TITLE));
         let mut y = card.top() + 19.0 + 29.0 + 17.0;
         if self.dual {
             self.parts(ui, session, card, y);
@@ -1220,7 +1292,7 @@ impl Studio {
             look.icon(ui, page.icon, pos2(row.left() + 26.0, row.center().y), page.icon_size, ink);
             let ink = if on { Color32::WHITE } else { argb(PAGE_INK) };
             let at = pos2(row.left() + 52.0, row.center().y);
-            text(ui.painter(), at, Align2::LEFT_CENTER, page.name, 15.5, Weight::Regular, ink);
+            text(ui.painter(), at, Align2::LEFT_CENTER, tr(page.name), 15.5, Weight::Regular, ink);
             if ui.interact(row, ui.scope_id().with(("page", i)), Sense::click()).clicked() {
                 self.tab = i;
             }
@@ -1266,7 +1338,10 @@ impl Studio {
                     for (k, section) in page.sections.iter().enumerate() {
                         // the About page is headed by the brush's name
                         let about = matches!(section.controls.first(), Some(Control::About));
-                        let title = section.title.map(str::to_owned).or_else(|| about.then(|| self.name.clone()));
+                        let title = section
+                            .title
+                            .map(|title| tr(title).to_owned())
+                            .or_else(|| about.then(|| self.name.clone()));
                         if let Some(title) = title {
                             ui.add_space(if k == 0 { 25.0 } else { gap(above, None) });
                             let (row, _) = ui.allocate_exact_size(vec2(width, 23.0), Sense::hover());
@@ -1385,7 +1460,7 @@ impl Studio {
                 ui.painter(),
                 pos2(row.left() + 16.0, row.center().y),
                 Align2::LEFT_CENTER,
-                label,
+                tr(label),
                 17.0,
                 Weight::Regular,
                 ink,
@@ -1404,12 +1479,12 @@ impl Studio {
                 let most = if *how == Shown::Size { self.value("most_size") } else { 16.0 };
                 let (row, _) = ui.allocate_exact_size(vec2(width, 55.0), Sense::hover());
                 let typing = self.keypad.as_ref().is_some_and(|k| k.key == *key);
-                let hit = studio_slider(ui, row, label, self.value(key), *how, most, enabled, key, typing);
+                let hit = studio_slider(ui, row, tr(label), self.value(key), *how, most, enabled, key, typing);
                 if let Some(v) = hit.set {
                     self.set(session, key, v);
                 }
                 if let Some(pill) = hit.pill {
-                    self.keypad = Some(Keypad::open(ui.ctx(), session, key, label, *how, most, pill));
+                    self.keypad = Some(Keypad::open(ui.ctx(), session, key, tr(label), *how, most, pill));
                 }
             }
             Control::Toggle(key, label, by) => {
@@ -1420,7 +1495,7 @@ impl Studio {
                     ui.painter(),
                     pos2(row.left() + 8.0, row.center().y),
                     Align2::LEFT_CENTER,
-                    label,
+                    tr(label),
                     17.0,
                     Weight::Regular,
                     ink,
@@ -1456,10 +1531,20 @@ impl Studio {
                         ui.painter().rect_filled(cell, 15, argb(pc::ACCENT));
                     }
                     let ink = if on { Color32::WHITE } else { argb(DIM) };
-                    let galley = ui.painter().layout_no_wrap((*label).to_owned(), Weight::Regular.font(13.0), ink);
+                    let galley = crate::look::layout_no_wrap(
+                        ui.painter(),
+                        tr(label).to_owned(),
+                        Weight::Regular.font(13.0),
+                        ink,
+                    );
                     let left = cell.center().x - (30.0 + 2.0 + galley.size().x) / 2.0;
                     look.icon(ui, icon, pos2(left + 15.0, cell.center().y), 30.0, ink);
-                    ui.painter().galley(pos2(left + 32.0, cell.center().y - galley.size().y / 2.0), galley, ink);
+                    crate::look::draw_layout(
+                        ui.painter(),
+                        pos2(left + 32.0, cell.center().y - galley.size().y / 2.0),
+                        galley,
+                        ink,
+                    );
                     if ui.interact(cell, ui.scope_id().with(("kind", key, i)), Sense::click()).clicked() {
                         self.set(session, key, i as f32);
                     }
@@ -1472,7 +1557,7 @@ impl Studio {
                     // a title with an Edit button over a square of its image as wide as the rows
                     let (head, _) = ui.allocate_exact_size(vec2(width, 8.5 + 45.0), Sense::hover());
                     let at = pos2(head.left() + 8.0, head.top() + 8.5 + 9.5);
-                    text(ui.painter(), at, Align2::LEFT_TOP, label, 21.0, Weight::Bold, argb(HEADER));
+                    text(ui.painter(), at, Align2::LEFT_TOP, tr(label), 21.0, Weight::Bold, argb(HEADER));
                     let edit = Rect::from_min_size(pos2(head.right() + 4.0 - 54.0, head.top() + 8.5), vec2(54.0, 45.0));
                     let mut open =
                         ui.interact(edit, ui.scope_id().with(("edit source", label)), Sense::click()).clicked();
@@ -1481,7 +1566,7 @@ impl Studio {
                         ui.painter(),
                         edit.center(),
                         Align2::CENTER_CENTER,
-                        "Edit",
+                        tr("Edit"),
                         17.0,
                         Weight::Regular,
                         argb(BUTTON_INK),
@@ -1510,7 +1595,7 @@ impl Studio {
                     }
                     ui.painter().rect_filled(row, 12, argb(CARD));
                     let at = pos2(row.left() + 16.0, row.center().y);
-                    text(ui.painter(), at, Align2::LEFT_CENTER, label, 21.0, Weight::Bold, argb(HEADER));
+                    text(ui.painter(), at, Align2::LEFT_CENTER, tr(label), 21.0, Weight::Bold, argb(HEADER));
                     let picture =
                         Rect::from_min_size(pos2(row.right() - 8.0 - 44.0, row.center().y - 22.0), vec2(44.0, 44.0));
                     match image {
@@ -1527,7 +1612,7 @@ impl Studio {
                     ui.painter(),
                     pos2(row.left() + 8.0, row.center().y),
                     Align2::LEFT_CENTER,
-                    label,
+                    tr(label),
                     17.0,
                     Weight::Regular,
                     argb(DIM),
@@ -1560,7 +1645,7 @@ impl Studio {
                 ui.painter().rect_filled(card, 20, argb(MATERIAL));
                 let head = Rect::from_min_size(card.min, vec2(width, 60.0));
                 let at = pos2(head.left() + 16.0, head.center().y);
-                text(ui.painter(), at, Align2::LEFT_CENTER, label, 17.0, Weight::SemiBold, argb(MATERIAL_INK));
+                text(ui.painter(), at, Align2::LEFT_CENTER, tr(label), 17.0, Weight::SemiBold, argb(MATERIAL_INK));
                 let disc = pos2(head.right() - 16.0 - 15.0, head.center().y);
                 ui.painter().circle_filled(disc, 15.0, argb(BACK));
                 let chevron = if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT };
@@ -1602,11 +1687,16 @@ impl Studio {
                     ui.painter().image(t.id(), card, uv, Color32::WHITE);
                 }
                 ui.painter().rect_stroke(card, 12, Stroke::new(1.0, argb(PREVIEW_EDGE)), egui::StrokeKind::Inside);
-                let galley =
-                    ui.painter().layout_no_wrap(self.name.clone(), Weight::Bold.font(20.0), argb(PREVIEW_NAME));
+                let galley = crate::look::layout_no_wrap(
+                    ui.painter(),
+                    self.name.clone(),
+                    Weight::Bold.font(20.0),
+                    argb(PREVIEW_NAME),
+                );
                 let patch = Rect::from_min_size(card.min + vec2(15.5, 14.5), vec2(galley.size().x + 34.0, 37.0));
                 ui.painter().rect_filled(patch, 10, argb(PREVIEW_FILL));
-                ui.painter().galley(
+                crate::look::draw_layout(
+                    ui.painter(),
                     pos2(patch.left() + 17.0, patch.center().y - galley.size().y / 2.0),
                     galley,
                     argb(PREVIEW_NAME),
@@ -1684,14 +1774,19 @@ impl Studio {
         let response = ui.interact(area, ui.scope_id().with("pad"), Sense::click_and_drag());
         self.pad_input(ui, &response, area);
         // Drawing Pad
-        let galley =
-            ui.painter().layout_no_wrap("Drawing Pad".to_owned(), Weight::SemiBold.font(16.0), argb(BUTTON_INK));
+        let galley = crate::look::layout_no_wrap(
+            ui.painter(),
+            tr("Drawing Pad").to_owned(),
+            Weight::SemiBold.font(16.0),
+            argb(BUTTON_INK),
+        );
         let button =
             Rect::from_min_size(area.min + vec2(21.0, 21.0), vec2(9.0 + 26.0 + 6.0 + galley.size().x + 13.0, 43.0));
         ui.painter().rect_filled(button, 21.5, argb(BUTTON));
         ui.painter().rect_stroke(button, 21.5, Stroke::new(1.0, argb(BUTTON_EDGE)), egui::StrokeKind::Inside);
         look.icon(ui, &icons::STUDIO_PAD, pos2(button.left() + 9.0 + 13.0, button.center().y), 26.0, argb(BUTTON_INK));
-        ui.painter().galley(
+        crate::look::draw_layout(
+            ui.painter(),
             pos2(button.left() + 41.0, button.center().y - galley.size().y / 2.0),
             galley,
             argb(BUTTON_INK),
@@ -1705,16 +1800,28 @@ impl Studio {
         let cancel = Rect::from_min_size(pos2(done.left() - 13.0 - 73.0, done.top()), vec2(73.0, 43.0));
         ui.painter().rect_filled(cancel, 21.5, argb(BUTTON));
         ui.painter().rect_stroke(cancel, 21.5, Stroke::new(1.0, argb(BUTTON_EDGE)), egui::StrokeKind::Inside);
-        text(ui.painter(), cancel.center(), Align2::CENTER_CENTER, "Cancel", 17.0, Weight::Regular, argb(BUTTON_INK));
+        text(
+            ui.painter(),
+            cancel.center(),
+            Align2::CENTER_CENTER,
+            tr("Cancel"),
+            17.0,
+            Weight::Regular,
+            argb(BUTTON_INK),
+        );
         // a plugin's: the brush set at random
         if randomises {
-            let galley =
-                ui.painter().layout_no_wrap("Randomise".to_owned(), Weight::Regular.font(17.0), argb(BUTTON_INK));
+            let galley = crate::look::layout_no_wrap(
+                ui.painter(),
+                tr("Randomise").to_owned(),
+                Weight::Regular.font(17.0),
+                argb(BUTTON_INK),
+            );
             let width = galley.size().x + 32.0;
             let button = Rect::from_min_size(pos2(cancel.left() - 13.0 - width, cancel.top()), vec2(width, 43.0));
             ui.painter().rect_filled(button, 21.5, argb(BUTTON));
             ui.painter().rect_stroke(button, 21.5, Stroke::new(1.0, argb(BUTTON_EDGE)), egui::StrokeKind::Inside);
-            ui.painter().galley(button.center() - galley.size() / 2.0, galley, argb(BUTTON_INK));
+            crate::look::draw_layout(ui.painter(), button.center() - galley.size() / 2.0, galley, argb(BUTTON_INK));
             if ui.interact(button, ui.scope_id().with("randomise"), Sense::click()).clicked() {
                 self.randomise_tapped = true;
             }
@@ -1812,7 +1919,7 @@ impl Studio {
             ui.painter().rect_filled(menu, 26, argb(0xFFC1C1C1));
             let (left, right) = (menu.left() + 10.0, menu.right() - 10.0);
             let mut y = menu.top() + 17.0;
-            text(ui.painter(), pos2(left + 12.0, y), Align2::LEFT_TOP, "Settings", 22.0, Weight::Bold, ink);
+            text(ui.painter(), pos2(left + 12.0, y), Align2::LEFT_TOP, tr("Settings"), 22.0, Weight::Bold, ink);
             y += 27.0 + 18.0;
             // the preview's size: a thin slider, jumping to the press
             let size = self.value("preview_size");
@@ -1820,7 +1927,7 @@ impl Studio {
                 ui.painter(),
                 pos2(left + 10.0, y + 10.0),
                 Align2::LEFT_CENTER,
-                "Preview size",
+                tr("Preview size"),
                 16.0,
                 Weight::Regular,
                 ink,
@@ -1865,13 +1972,13 @@ impl Studio {
             let line = Rect::from_min_size(pos2(group.left(), group.top() + 45.0), vec2(group.width(), 1.0));
             ui.painter().rect_filled(line, 0, argb(0xFFBDBDBD));
             let at = pos2(group.left() + 16.0, group.top() + 22.5);
-            text(ui.painter(), at, Align2::LEFT_CENTER, "Stylus", 17.0, Weight::Regular, ink);
+            text(ui.painter(), at, Align2::LEFT_CENTER, tr("Stylus"), 17.0, Weight::Regular, ink);
             let row = Rect::from_min_max(pos2(group.left(), line.bottom()), group.max);
             text(
                 ui.painter(),
                 pos2(row.left() + 16.0, row.center().y),
                 Align2::LEFT_CENTER,
-                "3D preview",
+                tr("3D preview"),
                 17.0,
                 Weight::Regular,
                 ink,
@@ -1892,7 +1999,7 @@ impl Studio {
             ui.painter().rect_filled(group, 16, argb(0xFFD3D3D3));
             let line = Rect::from_min_size(pos2(group.left(), group.top() + 41.0), vec2(group.width(), 1.0));
             ui.painter().rect_filled(line, 0, argb(0xFFBDBDBD));
-            for (k, label) in ["Clear drawing pad", "Reset all brush settings"].into_iter().enumerate() {
+            for (k, label) in [tr("Clear drawing pad"), tr("Reset all brush settings")].into_iter().enumerate() {
                 let row =
                     Rect::from_min_size(pos2(group.left(), group.top() + 42.0 * k as f32), vec2(group.width(), 41.0));
                 text(
@@ -1938,7 +2045,8 @@ impl Studio {
             Some(t) => circle_image(ui, t.id(), face, 48.0),
             None => look.icon(ui, &icons::BRUSH, face, 56.0, argb(DIM)),
         }
-        let name = format!("Made by {}", if about.author.trim().is_empty() { "ProCraft" } else { about.author.trim() });
+        let author = if about.author.trim().is_empty() { tr("ProCraft") } else { about.author.trim() };
+        let name = procraft_core::trf("Made by {0}", &[("0", &author)]);
         let at = pos2(card.center().x, face.y + 48.0 + 21.0 + 12.0);
         text(ui.painter(), at, Align2::CENTER_CENTER, &name, 20.0, Weight::Regular, argb(ABOUT_NAME));
         // the signature in grey, whatever its own colour
@@ -1958,7 +2066,7 @@ impl Studio {
             ui.painter(),
             at,
             Align2::LEFT_CENTER,
-            "Create new reset point",
+            tr("Create new reset point"),
             17.0,
             Weight::Regular,
             argb(ABOUT_ROW_INK),
@@ -1970,7 +2078,7 @@ impl Studio {
         ui.painter().rect_filled(row, 22, argb(ABOUT_CARD));
         if let Some(when) = made {
             let at = pos2(row.left() + 15.0, row.center().y - 10.5);
-            text(ui.painter(), at, Align2::LEFT_CENTER, "Reset brush", 17.0, Weight::Regular, argb(ABOUT_ROW_INK));
+            text(ui.painter(), at, Align2::LEFT_CENTER, tr("Reset brush"), 17.0, Weight::Regular, argb(ABOUT_ROW_INK));
             let tick = pos2(row.left() + 15.0 + 8.5, row.center().y + 13.0);
             ui.painter().circle_filled(tick, 8.5, argb(pc::ACCENT));
             look.icon(ui, &icons::MENU_TICK, tick, 20.0, Color32::WHITE);
@@ -1987,14 +2095,14 @@ impl Studio {
                 ui.painter(),
                 at,
                 Align2::LEFT_CENTER,
-                &format!("Last reset point: {day}"),
+                &procraft_core::trf("Last reset point: {0}", &[("0", &day)]),
                 13.0,
                 Weight::Regular,
                 argb(ABOUT_ROW_INK),
             );
         } else {
             let at = pos2(row.left() + 15.0, row.center().y);
-            text(ui.painter(), at, Align2::LEFT_CENTER, "Reset brush", 17.0, Weight::Regular, argb(ABOUT_ROW_INK));
+            text(ui.painter(), at, Align2::LEFT_CENTER, tr("Reset brush"), 17.0, Weight::Regular, argb(ABOUT_ROW_INK));
         }
         let reset = response.clicked();
         // each asks first: neither can be undone
@@ -2011,18 +2119,18 @@ impl Studio {
         if new_point {
             self.reset_asked = Some(true);
             self.reset_alert.ask(asking(
-                "New reset point?",
-                "Resetting the brush will bring it back to how it is now. It can't be undone.",
-                "Make",
+                tr("New reset point?"),
+                tr("Resetting the brush will bring it back to how it is now. It can't be undone."),
+                tr("Make"),
                 false,
             ));
         }
         if reset {
             self.reset_asked = Some(false);
             self.reset_alert.ask(asking(
-                "Reset this brush?",
-                "It goes back to its last reset point, or to how it came. It can't be undone.",
-                "Reset",
+                tr("Reset this brush?"),
+                tr("It goes back to its last reset point, or to how it came. It can't be undone."),
+                tr("Reset"),
                 true,
             ));
         }
@@ -2087,7 +2195,7 @@ fn blend_name(key: &str, value: f32) -> String {
         .into_iter()
         .chain(procraft_core::blend_modes())
         .find(|m| m.id == n)
-        .map_or_else(|| "Normal".to_owned(), |m| m.name)
+        .map_or_else(|| tr("Normal").to_owned(), |m| m.label)
 }
 
 /// A studio slider in `row` (55 tall): its name and value (in a pill) on top, the bar under them;
@@ -2115,7 +2223,7 @@ fn studio_slider(
     } else {
         argb(VALUE_OFF)
     };
-    let galley = ui.painter().layout_no_wrap(shown, Weight::Regular.font(16.0), ink);
+    let galley = crate::look::layout_no_wrap(ui.painter(), shown, Weight::Regular.font(16.0), ink);
     let pill_w = (galley.size().x + 26.0).max(73.0);
     let pill = Rect::from_min_size(pos2(line.right() - pill_w, line.top()), vec2(pill_w, 28.0));
     let fill = if typing {
@@ -2126,14 +2234,17 @@ fn studio_slider(
         argb(PILL_OFF)
     };
     ui.painter().rect_filled(pill, 14, fill);
-    ui.painter().galley(pill.center() - galley.size() / 2.0, galley, ink);
+    crate::look::draw_layout(ui.painter(), pill.center() - galley.size() / 2.0, galley, ink);
     // a tap on the value types it on a keypad beside it
     let tapped = enabled && ui.interact(pill, ui.scope_id().with(("pill", id)), Sense::click()).clicked();
     // the name shrinks to fit beside the pill, down to six tenths
     let room = pill.left() - 12.0 - line.left();
     let mut size = 17.0;
     while size > 17.0 * 0.6
-        && ui.painter().layout_no_wrap(label.to_owned(), Weight::Regular.font(size), Color32::WHITE).size().x > room
+        && crate::look::layout_no_wrap(ui.painter(), label.to_owned(), Weight::Regular.font(size), Color32::WHITE)
+            .size()
+            .x
+            > room
     {
         size -= 0.5;
     }
@@ -2188,8 +2299,8 @@ struct SliderHit {
 
 /// The taper bars' switch linking their ends.
 static LINK_TIPS: [Control; 2] = [
-    Control::Toggle("pen_taper_link", "Link tip sizes", None),
-    Control::Toggle("touch_taper_link", "Link tip sizes", None),
+    Control::Toggle("pen_taper_link", procraft_core::message!("Link tip sizes"), None),
+    Control::Toggle("touch_taper_link", procraft_core::message!("Link tip sizes"), None),
 ];
 
 /// How far in from the row's ends the taper handles stop: where the sliders' knobs do.
@@ -2726,7 +2837,7 @@ impl Studio {
                         }
                         let ink = if on { Color32::WHITE } else { argb(MODE_LIST_INK) };
                         let at = pos2(row.left() + 12.0, row.center().y);
-                        text(ui.painter(), at, Align2::LEFT_CENTER, &m.name, 14.5, Weight::Regular, ink);
+                        text(ui.painter(), at, Align2::LEFT_CENTER, &m.label, 14.5, Weight::Regular, ink);
                         if let Some((_, glyph)) = icons::BLEND_GLYPHS.iter().find(|(name, _)| *name == m.name) {
                             let tint = if on { Color32::WHITE } else { argb(MODE_LIST_GLYPH) };
                             // its 26 frame centred 31 in from the right

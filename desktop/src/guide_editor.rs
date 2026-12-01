@@ -6,6 +6,8 @@
 //! view, as the wheel and a trackpad's pinch do; a handle tapped shows its menu (a point's Delete,
 //! a centre's Reset). The guide itself is the core's (guide.rs).
 
+use procraft_core::tr;
+
 use egui::{Align2, Color32, Id, Order, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use procraft_core::{CanvasSession, GuideInfo, GuideType, GuideUnit, SymmetryType};
 
@@ -152,7 +154,7 @@ impl SizeKeypad {
             let ink = argb(SHEET_INK);
             // "Length" 16 into a 250 wide title centred over the sheet, the size from 144 on
             let title = pos2(sheet.center().x - 125.0 + 16.0, sheet.top() + 24.0);
-            text(ui.painter(), title, Align2::LEFT_CENTER, "Length", 12.0, Weight::Regular, ink);
+            text(ui.painter(), title, Align2::LEFT_CENTER, tr("Length"), 12.0, Weight::Regular, ink);
             let typed = title + vec2(144.0, 0.0);
             text(ui.painter(), typed, Align2::LEFT_CENTER, &self.typed, 12.0, Weight::Regular, ink);
             // narrower keys where the window is too narrow for them
@@ -311,7 +313,7 @@ impl GuideEditor {
                 ui.painter(),
                 band.min + vec2(32.0, 27.0),
                 Align2::LEFT_TOP,
-                "Drawing Guides",
+                tr("Drawing Guides"),
                 20.0,
                 Weight::Bold,
                 argb(TITLE),
@@ -320,7 +322,15 @@ impl GuideEditor {
             let cancel = Rect::from_min_size(pos2(done.left() - 13.0 - 73.0, band.top() + 20.0), vec2(73.0, 43.0));
             ui.painter().rect_filled(cancel, 21.5, argb(BUTTON));
             ui.painter().rect_stroke(cancel, 21.5, Stroke::new(1.0, argb(BUTTON_EDGE)), egui::StrokeKind::Inside);
-            text(ui.painter(), cancel.center(), Align2::CENTER_CENTER, "Cancel", 17.0, Weight::Regular, argb(TITLE));
+            text(
+                ui.painter(),
+                cancel.center(),
+                Align2::CENTER_CENTER,
+                tr("Cancel"),
+                17.0,
+                Weight::Regular,
+                argb(TITLE),
+            );
             if ui.interact(cancel, ui.scope_id().with("cancel"), Sense::click()).clicked() {
                 ended = Some(false);
             }
@@ -346,7 +356,7 @@ impl GuideEditor {
                     ui.painter(),
                     note.center(),
                     Align2::CENTER_CENTER,
-                    "Tap to create vanishing points",
+                    tr("Tap to create vanishing points"),
                     12.0,
                     Weight::Regular,
                     argb(TITLE),
@@ -427,7 +437,7 @@ impl GuideEditor {
                         ui,
                         pos2(third, third_top),
                         slider_w,
-                        "Grid size",
+                        tr("Grid size"),
                         size_to_slider(g.size),
                         "",
                         false,
@@ -446,7 +456,7 @@ impl GuideEditor {
                         ui.painter(),
                         options_button.center(),
                         Align2::CENTER_CENTER,
-                        "Options",
+                        tr("Options"),
                         15.0,
                         Weight::Regular,
                         argb(LABEL),
@@ -464,7 +474,7 @@ impl GuideEditor {
             crate::transform::switch(ui, switch_at, g.assisted, "assisted");
             let label_at = pos2(if wide { switch_at.x - 12.0 } else { third + slider_w + gap + 8.0 }, switch_y);
             let align = if wide { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER };
-            text(ui.painter(), label_at, align, "Assisted Drawing", 15.0, Weight::Regular, argb(LABEL));
+            text(ui.painter(), label_at, align, tr("Assisted Drawing"), 15.0, Weight::Regular, argb(LABEL));
             let tap = Rect::from_min_size(switch_at, vec2(63.0, 28.0));
             if ui.interact(tap, ui.scope_id().with("assisted"), Sense::click()).clicked() {
                 session.set_guide_assisted(!g.assisted);
@@ -489,16 +499,17 @@ impl GuideEditor {
         let chosen = kinds.iter().position(|k| *k == g.symmetry).unwrap_or(0);
         let height = 44.0 * 4.0 + 3.0 + 14.0 + 40.0 * 2.0;
         let mut open = true;
-        options_menu(ctx, &mut open, button, "Guide Options", height, |ui, inner| {
+        options_menu(ctx, &mut open, button, tr("Guide Options"), height, |ui, inner| {
             let group = Rect::from_min_size(inner.min, vec2(inner.width(), 44.0 * 4.0 + 3.0));
-            let labels = ["Vertical", "Horizontal", "Quadrant", "Radial"];
+            let labels = [tr("Vertical"), tr("Horizontal"), tr("Quadrant"), tr("Radial")];
             if let Some(k) = options_choices(ui, look, group, 44.0, &labels, chosen)
                 && let Some(kind) = kinds.get(k)
             {
                 session.set_guide_symmetry(*kind, g.rotational);
             }
-            for (i, (label, on)) in
-                [("Rotational Symmetry", g.rotational), ("Assisted Drawing", g.assisted)].into_iter().enumerate()
+            for (i, (label, on)) in [(tr("Rotational Symmetry"), g.rotational), (tr("Assisted Drawing"), g.assisted)]
+                .into_iter()
+                .enumerate()
             {
                 let row = Rect::from_min_size(
                     pos2(inner.left(), group.bottom() + 14.0 + 40.0 * i as f32),
@@ -533,12 +544,13 @@ impl GuideEditor {
 /// slider chip: 12 either side of the words and 3 above and below, 8 right of and 4 above where a
 /// plain value sits. Returns whether it was tapped.
 fn size_chip(ui: &egui::Ui, at: Pos2, width: f32, label: &str) -> bool {
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), Weight::Regular.font(16.0), argb(CHIP_INK));
+    let galley =
+        crate::look::layout_no_wrap(ui.painter(), label.to_owned(), Weight::Regular.font(16.0), argb(CHIP_INK));
     let right = at.x + width - 15.0 + 8.0;
     let top = at.y + 6.0 - 4.0;
     let chip = Rect::from_min_max(pos2(right - galley.size().x - 24.0, top), pos2(right, top + galley.size().y + 6.0));
     ui.painter().rect_filled(chip, 14.0, argb(CHIP));
-    ui.painter().galley(pos2(chip.left() + 12.0, chip.top() + 3.0), galley, argb(CHIP_INK));
+    crate::look::draw_layout(ui.painter(), pos2(chip.left() + 12.0, chip.top() + 3.0), galley, argb(CHIP_INK));
     ui.interact(chip, ui.scope_id().with("grid size chip"), Sense::click()).clicked()
 }
 

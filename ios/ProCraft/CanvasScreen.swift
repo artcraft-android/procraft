@@ -329,18 +329,18 @@ struct CanvasScreen: View {
                 }
                 ColorDropDot(drop: model.drop)
                 // its Cancel: the card goes at once, and the export stops
-                ProgressCard(shown: model.exportShown, title: "Exporting", glyph: PcIcons.tabShare) {
+                ProgressCard(shown: model.exportShown, title: tr("Exporting"), glyph: PcIcons.tabShare) {
                     model.cancelExport()
                 }
                 // its Cancel: the card goes at once, and the brushes read are left out
-                ProgressCard(shown: model.importShown, title: "Importing", glyph: PcIcons.tabImport) {
+                ProgressCard(shown: model.importShown, title: tr("Importing"), glyph: PcIcons.tabImport) {
                     model.importCancelled = true
                     model.importShown = nil
                 }
                 AlertView(
                     content: model.pdfAsking != nil ? AlertContent(
-                        title: "PDF quality", action: "Best", icon: PcIcons.page, destructive: false,
-                        cancel: "Good", extra: "Better"
+                        title: tr("PDF quality"), action: tr("Best"), icon: PcIcons.page, destructive: false,
+                        cancel: tr("Good"), extra: tr("Better")
                     ) : nil,
                     onCancel: { model.pdfAsking = nil },
                     onAction: { sharePdf(PdfQuality.best) },
@@ -349,7 +349,7 @@ struct CanvasScreen: View {
                 )
                 AlertView(
                     content: model.saying.map {
-                        AlertContent(title: $0.title, message: $0.message, action: "OK", destructive: false, alone: true)
+                        AlertContent(title: $0.title, message: $0.message, action: tr("OK"), destructive: false, alone: true)
                     },
                     onCancel: { model.saying = nil },
                     onAction: { model.saying = nil }
@@ -358,7 +358,7 @@ struct CanvasScreen: View {
                 // Leave Without Saving, which says what it loses
                 AlertView(
                     content: model.leaveUnsaved.map {
-                        AlertContent(title: $0.title, message: $0.message, action: "Leave Without Saving", cancel: "Stay")
+                        AlertContent(title: $0.title, message: $0.message, action: tr("Leave Without Saving"), cancel: tr("Stay"))
                     },
                     onCancel: {
                         model.leaveUnsaved = nil
@@ -369,9 +369,9 @@ struct CanvasScreen: View {
                 // what a model newly opened may not paint well with, said once
                 AlertView(
                     content: model.scene.warnings.isEmpty ? nil : AlertContent(
-                        title: "Unsupported model features",
-                        message: "Painting on this model may not go as expected because of:\n" + model.scene.warnings.joined(separator: "\n"),
-                        action: "OK", destructive: false, alone: true
+                        title: tr("Unsupported model features"),
+                        message: tr("Painting on this model may not go as expected because of:\n") + model.scene.warnings.joined(separator: "\n"),
+                        action: tr("OK"), destructive: false, alone: true
                     ),
                     onCancel: { model.scene.warnings = [] },
                     onAction: { model.scene.warnings = [] }
@@ -379,7 +379,7 @@ struct CanvasScreen: View {
                 // the time-lapse in full or cut to 30 seconds (a tap outside: neither)
                 AlertView(
                     content: model.timeLapse.lengthAsking ? AlertContent(
-                        title: "Video length", action: "30 Seconds", icon: PcIcons.clock, destructive: false, cancel: "Full length"
+                        title: tr("Video length"), action: tr("30 Seconds"), icon: PcIcons.clock, destructive: false, cancel: tr("Full length")
                     ) : nil,
                     onCancel: { model.timeLapse.lengthAsking = false },
                     onAction: {
@@ -394,8 +394,8 @@ struct CanvasScreen: View {
                 // recording turned off with something recorded: deleted, or kept (a tap beside it keeps it)
                 AlertView(
                     content: model.timeLapse.purgeAsking ? AlertContent(
-                        title: "Purge Video?", message: "The video recorded so far will be deleted.\nIt can't be brought back.",
-                        action: "Purge", icon: PcIcons.alertQuestion, cancel: "Don't Purge"
+                        title: tr("Purge Video?"), message: tr("The video recorded so far will be deleted.\nIt can't be brought back."),
+                        action: tr("Purge"), icon: PcIcons.alertQuestion, cancel: tr("Don't Purge")
                     ) : nil,
                     onCancel: { model.timeLapse.answerPurge(false) },
                     onAction: { model.timeLapse.answerPurge(true) }
@@ -414,9 +414,9 @@ struct CanvasScreen: View {
                 )
                 AlertView(
                     content: model.lockedDeleteTold ? AlertContent(
-                        title: "Locked layer selection",
-                        message: "A locked layer can’t be deleted. Unlock it first.",
-                        action: "OK",
+                        title: tr("Locked layer selection"),
+                        message: tr("A locked layer can’t be deleted. Unlock it first."),
+                        action: tr("OK"),
                         icon: PcIcons.pageLocked,
                         destructive: false,
                         alone: true
@@ -426,9 +426,9 @@ struct CanvasScreen: View {
                 )
                 AlertView(
                     content: model.askRasterize ? AlertContent(
-                        title: "Rasterize this text layer?",
-                        message: "Its text can't be edited afterwards; you can paint on it.",
-                        action: "Rasterize",
+                        title: tr("Rasterize this text layer?"),
+                        message: tr("Its text can't be edited afterwards; you can paint on it."),
+                        action: tr("Rasterize"),
                         destructive: false
                     ) : nil,
                     onCancel: { model.askRasterize = false },
@@ -458,7 +458,7 @@ struct CanvasScreen: View {
             Task { @MainActor in
                 if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
                     guard let movie = try? await item.loadTransferable(type: PickedMovie.self) else {
-                        model.showNotice("This video can't be opened.", warning: true)
+                        model.showNotice(tr("This video can't be opened."), warning: true)
                         return
                     }
                     model.insertVideo(movie.url, isPrivate: isPrivate) { _ in
@@ -508,60 +508,59 @@ private struct BlockedDialog: View {
         switch b.why {
         case .locked:
             return AlertContent(
-                title: "Layer is locked", message: "\u{201C}\(name)\u{201D} can't be changed while it is locked.",
-                action: "Open Layers", icon: PcIcons.pageLocked, destructive: false, extra: "Unlock"
+                title: tr("Layer is locked"), message: tr("\u{201C}{0}\u{201D} can't be changed while it is locked.", name),
+                action: tr("Open Layers"), icon: PcIcons.pageLocked, destructive: false, extra: tr("Unlock")
             )
         case .hidden, .groupHidden:
             return AlertContent(
-                title: b.why == .hidden ? "Layer is hidden" : "Group is hidden", message: Self.hiddenMessage(name, b.by),
-                action: "Open Layers", icon: PcIcons.eyeStruck, destructive: false, extra: "Show"
+                title: b.why == .hidden ? tr("Layer is hidden") : tr("Group is hidden"), message: Self.hiddenMessage(name, b.by),
+                action: tr("Open Layers"), icon: PcIcons.eyeStruck, destructive: false, extra: tr("Show")
             )
         case .group:
             return AlertContent(
-                title: "Group is selected", message: "\u{201C}\(name)\u{201D} is a group: choose one of its layers to paint on.",
-                action: "Open Layers", icon: PcIcons.folder, destructive: false
+                title: tr("Group is selected"), message: tr("\u{201C}{0}\u{201D} is a group: choose one of its layers to paint on.", name),
+                action: tr("Open Layers"), icon: PcIcons.folder, destructive: false
             )
         case .emptyGroup:
             return AlertContent(
-                title: "Group is empty", message: "\u{201C}\(name)\u{201D} holds no layers to change.",
-                action: "Open Layers", icon: PcIcons.folder, destructive: false
+                title: tr("Group is empty"), message: tr("\u{201C}{0}\u{201D} holds no layers to change.", name),
+                action: tr("Open Layers"), icon: PcIcons.folder, destructive: false
             )
         // an adjustment or a copy, which take one layer
         case .several:
             return AlertContent(
-                title: "Several layers are chosen", message: "This works on one layer at a time: choose just one.",
-                action: "Open Layers", icon: PcIcons.folder, destructive: false
+                title: tr("Several layers are chosen"), message: tr("This works on one layer at a time: choose just one."),
+                action: tr("Open Layers"), icon: PcIcons.folder, destructive: false
             )
         // only on a model
         case .meshHidden:
             return AlertContent(
-                title: "Mesh is hidden", message: "\u{201C}\(model.session.meantMeshName() ?? "")\u{201D} can't be painted while it is hidden.",
-                action: "Open Layers", icon: PcIcons.eyeStruck, destructive: false, extra: "Show"
+                title: tr("Mesh is hidden"), message: tr("\u{201C}{0}\u{201D} can't be painted while it is hidden.", model.session.meantMeshName() ?? ""),
+                action: tr("Open Layers"), icon: PcIcons.eyeStruck, destructive: false, extra: tr("Show")
             )
         case .meshLocked:
             return AlertContent(
-                title: "Mesh is locked", message: "\u{201C}\(model.session.meantMeshName() ?? "")\u{201D} can't be painted while it is locked.",
-                action: "Open Layers", icon: PcIcons.pageLocked, destructive: false, extra: "Unlock"
+                title: tr("Mesh is locked"), message: tr("\u{201C}{0}\u{201D} can't be painted while it is locked.", model.session.meantMeshName() ?? ""),
+                action: tr("Open Layers"), icon: PcIcons.pageLocked, destructive: false, extra: tr("Unlock")
             )
         // Liquify on a layer whose alpha is locked
         case .alphaLocked:
             return AlertContent(
-                title: "Alpha Lock is on", message: "\u{201C}\(name)\u{201D} can't be liquified while its alpha is locked.",
-                action: "Open Layers", icon: PcIcons.pageLocked, destructive: false, extra: "Turn Off"
+                title: tr("Alpha Lock is on"), message: tr("\u{201C}{0}\u{201D} can't be liquified while its alpha is locked.", name),
+                action: tr("Open Layers"), icon: PcIcons.pageLocked, destructive: false, extra: tr("Turn Off")
             )
         }
     }
 
     /// Why layer or group `name`, which would hide a change, takes none, by what hides it (`by`).
     private static func hiddenMessage(_ name: String, _ by: HiddenBy?) -> String {
-        let why: String = switch by {
-        case .maskLayer: "its layer is hidden."
-        case .group: "its group is hidden."
-        case .inside: "a layer in it is hidden."
-        case .solo: "another layer is shown alone."
-        case .itself, nil: "it is hidden."
+        switch by {
+        case .maskLayer: tr("\u{201C}{0}\u{201D} can't be changed while its layer is hidden.", name)
+        case .group: tr("\u{201C}{0}\u{201D} can't be changed while its group is hidden.", name)
+        case .inside: tr("\u{201C}{0}\u{201D} can't be changed while a layer in it is hidden.", name)
+        case .solo: tr("\u{201C}{0}\u{201D} can't be changed while another layer is shown alone.", name)
+        case .itself, nil: tr("\u{201C}{0}\u{201D} can't be changed while it is hidden.", name)
         }
-        return "\u{201C}\(name)\u{201D} can't be changed while " + why
     }
 }
 
@@ -1207,7 +1206,7 @@ final class CanvasViewController: UIViewController, UIPencilInteractionDelegate 
         let dir = model.dir
         let app = UIApplication.shared
         var task = UIBackgroundTaskIdentifier.invalid
-        task = app.beginBackgroundTask(withName: "Keep the artwork") {
+        task = app.beginBackgroundTask(withName: tr("Keep the artwork")) {
             if task != .invalid {
                 app.endBackgroundTask(task)
                 task = .invalid

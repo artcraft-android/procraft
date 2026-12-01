@@ -151,7 +151,7 @@ struct GradientMapPanel: View {
         // wider on a wide screen, showing more of the library
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                Text(verbatim: editing != nil ? "Gradient Map" : "Gradient Library")
+                Text(verbatim: editing != nil ? tr("Gradient Map") : tr("Gradient Library"))
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(ToolbarInk.menuText)
                     .lineLimit(1)
@@ -259,11 +259,11 @@ private struct GradientCards: View {
                 ZStack(alignment: .topLeading) {
                     MenuDismissal { held = nil }
                     GlassMenu(overPanel: true) {
-                        MenuRow(icon: PcIcons.menuTrash, label: "Delete", ink: Pc.menuDanger) {
+                        MenuRow(icon: PcIcons.menuTrash, label: tr("Delete"), ink: Pc.menuDanger) {
                             held = nil
                             tool.delete(i)
                         }
-                        MenuRow(icon: PcIcons.menuDuplicate, label: "Duplicate") {
+                        MenuRow(icon: PcIcons.menuDuplicate, label: tr("Duplicate")) {
                             held = nil
                             tool.duplicate(i)
                         }
@@ -426,7 +426,7 @@ private struct GradientEditor: View {
                             ZStack(alignment: .topLeading) {
                                 MenuDismissal { holding = nil }
                                 GlassMenu(overPanel: true) {
-                                    MenuRow(icon: PcIcons.menuTrash, label: "Delete", ink: Pc.menuDanger) {
+                                    MenuRow(icon: PcIcons.menuTrash, label: tr("Delete"), ink: Pc.menuDanger) {
                                         holding = nil
                                         tool.deleteStop(i)
                                     }

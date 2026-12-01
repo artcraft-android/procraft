@@ -2,6 +2,8 @@
 //! (ui/AppRoot.kt, ui/Eyedropper.kt, ui/AdjustmentsUi.kt): the notice band under the top bar
 //! ("Undo Brush stroke"), the eyedropper's band and loupe, and the bar of a snapped shape.
 
+use procraft_core::tr;
+
 use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, TextureHandle, TextureOptions, Ui, pos2, vec2};
@@ -285,7 +287,11 @@ impl Overlays {
                             ui.painter(),
                             band.center(),
                             Align2::CENTER_CENTER,
-                            if p.from_reference { "Picking color from reference" } else { "Picking color from canvas" },
+                            if p.from_reference {
+                                tr("Picking color from reference")
+                            } else {
+                                tr("Picking color from canvas")
+                            },
                             14.0,
                             Weight::Regular,
                             ink,
@@ -419,7 +425,9 @@ impl Overlays {
             let name = if self.shape_editing { "Editing" } else { label(info.kind) };
             // laid out from the middle: the icon, the name, the kind in grey and the disclosure
             let painter = ui.painter();
-            let measure = |s: &str, size: f32, w: Weight| painter.layout_no_wrap(s.into(), w.font(size), ink).size().x;
+            let measure = |s: &str, size: f32, w: Weight| {
+                crate::look::layout_no_wrap(painter, s.into(), w.font(size), ink).size().x
+            };
             let mut width = 29.0 + measure(name, 17.0, Weight::Bold);
             if self.shape_editing && several {
                 width += 3.0 + measure(label(info.kind), 15.0, Weight::Regular);
@@ -466,11 +474,14 @@ impl Overlays {
                 if *kind == info.kind {
                     ui.painter().rect_filled(cell, 14, argb(pc::ACCENT));
                 }
-                let words = ui
-                    .painter()
-                    .layout_no_wrap(label(*kind).into(), Weight::Regular.font(14.0), Color32::WHITE)
-                    .size()
-                    .x;
+                let words = crate::look::layout_no_wrap(
+                    ui.painter(),
+                    label(*kind).into(),
+                    Weight::Regular.font(14.0),
+                    Color32::WHITE,
+                )
+                .size()
+                .x;
                 let start = cell.center().x - (28.0 + 6.0 + words) / 2.0;
                 look.icon(ui, icon(*kind), pos2(start + 14.0, cell.center().y), 28.0, Color32::WHITE);
                 text(
@@ -635,36 +646,18 @@ fn shape_handles(ui: &Ui, points: &[Pos2], info: &QuickShapeInfo) {
 
 pub fn label(kind: QuickShapeKind) -> &'static str {
     match kind {
-        QuickShapeKind::Line => "Line",
-        QuickShapeKind::Polyline => "Polyline",
-        QuickShapeKind::Arc => "Arc",
-        QuickShapeKind::Curve => "Curve",
-        QuickShapeKind::Ellipse => "Ellipse",
-        QuickShapeKind::Circle => "Circle",
-        QuickShapeKind::Triangle => "Triangle",
-        QuickShapeKind::EquilateralTriangle => "Equilateral",
-        QuickShapeKind::Quadrilateral => "Quadrilateral",
-        QuickShapeKind::Rectangle => "Rectangle",
-        QuickShapeKind::Square => "Square",
+        QuickShapeKind::Line => tr("Line"),
+        QuickShapeKind::Polyline => tr("Polyline"),
+        QuickShapeKind::Arc => tr("Arc"),
+        QuickShapeKind::Curve => tr("Curve"),
+        QuickShapeKind::Ellipse => tr("Ellipse"),
+        QuickShapeKind::Circle => tr("Circle"),
+        QuickShapeKind::Triangle => tr("Triangle"),
+        QuickShapeKind::EquilateralTriangle => tr("Equilateral"),
+        QuickShapeKind::Quadrilateral => tr("Quadrilateral"),
+        QuickShapeKind::Rectangle => tr("Rectangle"),
+        QuickShapeKind::Square => tr("Square"),
     }
-}
-
-/// What a stroke snapped to, for the notice band.
-pub fn snapped_to(kind: QuickShapeKind) -> String {
-    let what = match kind {
-        QuickShapeKind::Line => "a line",
-        QuickShapeKind::Polyline => "a polyline",
-        QuickShapeKind::Arc => "an arc",
-        QuickShapeKind::Curve => "a curve",
-        QuickShapeKind::Ellipse => "an ellipse",
-        QuickShapeKind::Circle => "a circle",
-        QuickShapeKind::Triangle => "a triangle",
-        QuickShapeKind::EquilateralTriangle => "an equilateral triangle",
-        QuickShapeKind::Quadrilateral => "a quadrilateral",
-        QuickShapeKind::Rectangle => "a rectangle",
-        QuickShapeKind::Square => "a square",
-    };
-    format!("Snapped to {what}")
 }
 
 fn icon(kind: QuickShapeKind) -> &'static icons::Icon {

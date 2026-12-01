@@ -25,10 +25,10 @@ struct Moved {
 }
 
 const MOVED: &[Moved] = &[
-    Moved { key: "eyedropper_layer", starts: 0.0, name: "Eyedropper picks from layer" },
-    Moved { key: "interface_size", starts: 1.0, name: "Interface size" },
-    Moved { key: "paste_into_mask", starts: 0.0, name: "Paste into masks" },
-    Moved { key: "fill_gap", starts: 0.0, name: "ColorDrop gap closing" },
+    Moved { key: "eyedropper_layer", starts: 0.0, name: crate::message!("Eyedropper picks from layer") },
+    Moved { key: "interface_size", starts: 1.0, name: crate::message!("Interface size") },
+    Moved { key: "paste_into_mask", starts: 0.0, name: crate::message!("Paste into masks") },
+    Moved { key: "fill_gap", starts: 0.0, name: crate::message!("ColorDrop gap closing") },
 ];
 
 impl Moved {
@@ -54,11 +54,11 @@ fn moved_and_changed(key: &str, value: &str) -> bool {
 }
 
 /// Why a filter the app ended on, or that stopped the GPU, is off.
-pub(crate) const STOPPED_DRIVER: &str = "Switched off: it stopped the graphics driver.";
+pub(crate) const STOPPED_DRIVER: &str = crate::message!("Switched off: it stopped the graphics driver.");
 /// Why a filter whose files no longer hold up can't open.
-const FILTER_DAMAGED: &str = "This filter's files don't hold up.";
+const FILTER_DAMAGED: &str = crate::message!("This filter's files don't hold up.");
 /// What is told when the plugins' order couldn't be kept.
-const ORDER_UNKEPT: &str = "The plugins' order couldn't be saved.";
+const ORDER_UNKEPT: &str = crate::message!("The plugins' order couldn't be saved.");
 
 /// Where one came from. The route decides this, never the plugin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -847,9 +847,9 @@ fn move_chosen(store: &std::path::Path, to: &PluginInfo, replaced: &Replaced, fr
         let (old_file, old_name) = plugin_file::chosen_paths(store, &from.id, &was.key);
         let (new_file, new_name) = plugin_file::chosen_paths(store, &to.id, &now.key);
         let copied = |old: &std::path::Path, new: &std::path::Path| {
-            let bytes = std::fs::read(old).map_err(|e| crate::project::file_error("reading", e))?;
+            let bytes = std::fs::read(old).map_err(|e| crate::project::file_error(crate::message!("reading"), e))?;
             let written = |tmp: &std::path::Path| {
-                crate::storage::write(tmp, &bytes).map_err(|e| crate::project::file_error("saving", e))
+                crate::storage::write(tmp, &bytes).map_err(|e| crate::project::file_error(crate::message!("saving"), e))
             };
             crate::project::write_atomically(new, written)
         };
@@ -868,14 +868,13 @@ fn move_chosen(store: &std::path::Path, to: &PluginInfo, replaced: &Replaced, fr
 fn can_do(manifest: &Manifest) -> String {
     let filter = manifest.holds.contains(&PluginPart::Filter);
     let adds = filter.then_some(if manifest.shape.filters.len() > 1 {
-        "This plugin adds filters to Adjustments, which change only the layer you use them on."
+        crate::tr("This plugin adds filters to Adjustments, which change only the layer you use them on.")
     } else {
-        "This plugin adds a filter to Adjustments, which changes only the layer you use it on."
+        crate::tr("This plugin adds a filter to Adjustments, which changes only the layer you use it on.")
     });
-    let brushes = manifest
-        .holds
-        .contains(&PluginPart::Brushes)
-        .then_some("This plugin comes with a set of brushes, added to your brush library when you turn it on.");
+    let brushes = manifest.holds.contains(&PluginPart::Brushes).then(|| {
+        crate::tr("This plugin comes with a set of brushes, added to your brush library when you turn it on.")
+    });
     let sentences: Vec<&str> = adds
         .into_iter()
         .chain(brushes)
@@ -889,9 +888,12 @@ fn can_do(manifest: &Manifest) -> String {
                 | crate::plugin_commands::PluginPermission::ArtworkWrite
         )
     });
-    let reach =
-        if filter || artwork { "your files or the internet" } else { "your files, your layers or the internet" };
-    format!("{} It can't reach {reach}.", sentences.join(" "))
+    let reach = if filter || artwork {
+        crate::tr("It can't reach your files or the internet.")
+    } else {
+        crate::tr("It can't reach your files, your layers or the internet.")
+    };
+    format!("{} {reach}", sentences.join(" "))
 }
 
 /// A filter whose files have held up again, for opening: of plugin `plugin`.
@@ -1055,7 +1057,7 @@ impl Plugins {
         for (id, stop) in self.hooks.take_stopped() {
             if let Some(plugin) = list.files.iter_mut().find(|p| p.id == id) {
                 plugin.on = false;
-                plugin.problem = Some(stop.text().to_owned());
+                plugin.problem = Some(crate::tr(stop.text()).to_owned());
             }
         }
         list
@@ -1074,7 +1076,7 @@ impl Plugins {
         if let Some(store) = &store {
             plugin_file::settle_trying(store, STOPPED_DRIVER);
             for plugin in &mut files {
-                plugin.problem = plugin_file::stopped_why(store, &plugin.id);
+                plugin.problem = plugin_file::stopped_why(store, &plugin.id).map(|text| crate::tr(&text).to_owned());
                 plugin.on &= plugin.problem.is_none();
                 read_chosen(store, plugin);
             }
@@ -1245,7 +1247,7 @@ impl Plugins {
                 {
                     let engines = plugin_file::read_brush_engines(store, &plugin.id, &plugin.version);
                     self.hooks.brush_engines(&plugin.id, engines);
-                    if let Some((_, bytes)) = plugin_file::read_code(store, &plugin.id, &plugin.version) {
+                    if let Some((_, bytes, messages)) = plugin_file::read_code(store, &plugin.id, &plugin.version) {
                         let kept = plugin_file::read_kept(store, &plugin.id);
                         let (id, values, permissions, on) =
                             (plugin.id.clone(), values.clone(), plugin.permissions.clone(), hooks.clone());
@@ -1258,7 +1260,7 @@ impl Plugins {
                                 kept.as_deref(),
                                 memory,
                             )?;
-                            running.own(&id);
+                            running.own(&id, messages.clone());
                             Ok(running)
                         });
                         self.hooks.give_copier(&plugin.id, copier);
@@ -1284,7 +1286,7 @@ impl Plugins {
             Err(stop) => {
                 self.hooks.failed(&plugin.id, stop);
                 plugin.on = false;
-                plugin.problem = Some(stop.text().to_owned());
+                plugin.problem = Some(crate::tr(stop.text()).to_owned());
             }
         }
     }
@@ -1343,7 +1345,7 @@ impl Plugins {
                 self.hooks.failed(&id, stop);
                 self.hooks.take_off(&id);
                 plugin.on = false;
-                plugin.problem = Some(stop.text().to_owned());
+                plugin.problem = Some(crate::tr(stop.text()).to_owned());
             }
         }
     }
@@ -1375,11 +1377,11 @@ impl Plugins {
         marks: &str,
     ) -> Result<(Running, Vec<Hook>), Stop> {
         let store = self.store.as_deref().ok_or(Stop::Damaged)?;
-        let (hooks, bytes) = plugin_file::read_code(store, id, version).ok_or(Stop::Damaged)?;
+        let (hooks, bytes, messages) = plugin_file::read_code(store, id, version).ok_or(Stop::Damaged)?;
         let hooks = only.map_or(hooks, <[Hook]>::to_vec);
         let kept = plugin_file::read_kept(store, id);
         let mut running = Running::start_told(&bytes, values, &hooks, permissions, kept.as_deref())?;
-        running.own(id);
+        running.own(id, messages);
         running.own_marks(marks);
         Ok((running, hooks))
     }
@@ -1659,14 +1661,14 @@ impl Plugins {
                 listed.iter().find(|f| f.id == id && f.layer.is_none()).map(|f| (p, Some(f)))
             }
         });
-        let (plugin, listed) = found.ok_or_else(|| FILTER_DAMAGED.to_owned())?;
+        let (plugin, listed) = found.ok_or_else(|| crate::tr(FILTER_DAMAGED).to_owned())?;
         if let Some(problem) = &plugin.problem {
             return Err(problem.clone());
         }
-        let store = self.store.as_deref().ok_or_else(|| FILTER_DAMAGED.to_owned())?;
+        let store = self.store.as_deref().ok_or_else(|| crate::tr(FILTER_DAMAGED).to_owned())?;
         let path = listed.map_or(plugin_file::FILTER_CODE, |f| f.code.as_str());
         let read = plugin_file::read_filter_code(store, &plugin.id, &plugin.version, path);
-        let (manifest, text) = read.ok_or_else(|| FILTER_DAMAGED.to_owned())?;
+        let (manifest, text) = read.ok_or_else(|| crate::tr(FILTER_DAMAGED).to_owned())?;
         let (name, controls) = match listed {
             None => (manifest.name, manifest.controls),
             Some(f) => {
@@ -1677,7 +1679,7 @@ impl Plugins {
         let code = procraft_gpu::read_filter(&text, &plugin_file::value_names(&controls));
         let code = code.map_err(|why| {
             log::warn!("a kept filter's code was refused: {why}");
-            FILTER_DAMAGED.to_owned()
+            crate::tr(FILTER_DAMAGED).to_owned()
         })?;
         Ok(FilterToOpen { plugin: plugin.id.clone(), name, controls, code })
     }
@@ -1746,7 +1748,7 @@ impl Plugins {
         self.take_off(id);
         if let Some(filter) = self.listed().files.iter_mut().find(|p| p.id == id) {
             filter.on = false;
-            filter.problem = Some(why.to_owned());
+            filter.problem = Some(crate::tr(why).to_owned());
         }
     }
 
@@ -1821,7 +1823,7 @@ impl Plugins {
             list.order_unkept_said = false;
             return None;
         }
-        (!std::mem::replace(&mut list.order_unkept_said, true)).then(|| ORDER_UNKEPT.to_owned())
+        (!std::mem::replace(&mut list.order_unkept_said, true)).then(|| crate::tr(ORDER_UNKEPT).to_owned())
     }
 
     /// The actions listed in `place` now, of the plugins that are on.
@@ -2054,16 +2056,17 @@ impl Plugins {
         let (last, rest) = untold.split_last()?;
         told.extend(untold.iter().map(|moved| moved.key.to_owned()));
         plugin_file::note_told(store, &told);
+        let name = crate::tr(last.name);
         if rest.is_empty() {
-            let name = last.name;
-            return Some(format!(
-                "{name} now comes as a plugin. Your setting is kept: import the plugin and it picks it up."
+            return Some(crate::trf(
+                "{0} now comes as a plugin. Your setting is kept: import the plugin and it picks it up.",
+                &[("0", &name)],
             ));
         }
-        let names = rest.iter().map(|moved| moved.name).collect::<Vec<_>>().join(", ");
-        let name = last.name;
-        Some(format!(
-            "{names} and {name} now come as plugins. Your settings are kept: import each plugin and it picks them up."
+        let names = rest.iter().map(|moved| crate::tr(moved.name)).collect::<Vec<_>>().join(", ");
+        Some(crate::trf(
+            "{0} and {1} now come as plugins. Your settings are kept: import each plugin and it picks them up.",
+            &[("0", &names), ("1", &name)],
         ))
     }
 
@@ -2138,7 +2141,7 @@ impl Plugins {
         let (file, named) = plugin_file::chosen_paths(store, &id, &key);
         let kept_wav = crate::sound_file::write_wav(&samples, rate);
         let written = |tmp: &std::path::Path| {
-            crate::storage::write(tmp, &kept_wav).map_err(|e| crate::project::file_error("saving", e))
+            crate::storage::write(tmp, &kept_wav).map_err(|e| crate::project::file_error(crate::message!("saving"), e))
         };
         let kept = file.parent().is_some_and(|folder| std::fs::create_dir_all(folder).is_ok())
             && crate::project::write_atomically(&file, written).is_ok()
@@ -2174,7 +2177,7 @@ impl Plugins {
         }
         let (file, named) = plugin_file::chosen_paths(store, &id, &key);
         let written = |tmp: &std::path::Path| {
-            crate::storage::write(tmp, &bytes).map_err(|e| crate::project::file_error("saving", e))
+            crate::storage::write(tmp, &bytes).map_err(|e| crate::project::file_error(crate::message!("saving"), e))
         };
         let kept = file.parent().is_some_and(|folder| std::fs::create_dir_all(folder).is_ok())
             && crate::project::write_atomically(&file, written).is_ok()
@@ -2238,7 +2241,7 @@ impl Plugins {
         let (kept_at, named, records) = plugin_file::chosen_folder_paths(store, &id, &key);
         let write = |path: &std::path::Path, text: &str| {
             crate::project::write_atomically(path, |tmp| {
-                crate::storage::write(tmp, text).map_err(|e| crate::project::file_error("saving", e))
+                crate::storage::write(tmp, text).map_err(|e| crate::project::file_error(crate::message!("saving"), e))
             })
             .is_ok()
         };
@@ -2510,7 +2513,8 @@ impl Plugins {
         });
         match offered {
             Ok(manifest) => {
-                let publisher = if manifest.publisher.is_empty() { "none given" } else { &manifest.publisher };
+                let publisher =
+                    if manifest.publisher.is_empty() { crate::tr("none given") } else { &manifest.publisher };
                 let mut sentence = can_do(&manifest);
                 // what it takes the place of, by name, if it is here
                 let names: Vec<String> = {
@@ -2519,12 +2523,22 @@ impl Plugins {
                     manifest.shape.replaces.iter().filter_map(|r| here(&r.id)).collect()
                 };
                 if let Some((last, rest)) = names.split_last() {
-                    let all = if rest.is_empty() { last.clone() } else { format!("{} and {last}", rest.join(", ")) };
-                    sentence.push_str(&format!(" It takes the place of {all}, keeping what was set."));
+                    let all = if rest.is_empty() {
+                        last.clone()
+                    } else {
+                        crate::trf("{0} and {1}", &[("0", &rest.join(", ")), ("1", last)])
+                    };
+                    sentence.push(' ');
+                    sentence.push_str(&crate::trf("It takes the place of {0}, keeping what was set.", &[("0", &all)]));
                 }
+                let mut name = manifest.name;
+                crate::i18n::with_languages(|languages| manifest.messages.apply(languages, &mut name));
                 PluginOffer {
-                    message: format!("Version {}\nPublisher: {publisher} (not checked)\n{sentence}", manifest.version),
-                    name: manifest.name,
+                    message: crate::trf(
+                        "Version {0}\nPublisher: {1} (not checked)\n{2}",
+                        &[("0", &manifest.version), ("1", &publisher), ("2", &sentence)],
+                    ),
+                    name,
                     refused: None,
                 }
             }
@@ -4402,7 +4416,9 @@ mod tests {
         assert!(card(&plugins, EFFECTS).on);
         // an older one is updated
         let touch = card(&plugins, TOUCH);
-        assert_eq!((touch.version.as_str(), touch.on), ("1.0.1", false));
+        let (_, bytes) = crate::bundled::BUNDLED.iter().find(|(name, _)| *name == "brush-extras").unwrap();
+        assert_eq!(touch.version, plugin_file::read_package(bytes).unwrap().manifest.version);
+        assert!(!touch.on);
         assert!(!card(&plugins, COLOUR_TOOLS).on);
         let _ = std::fs::remove_dir_all(&dir);
     }

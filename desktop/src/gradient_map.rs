@@ -4,6 +4,8 @@
 //! on the bar adds a stop, a stop drags along it, a tap on one opens the compact colour picker
 //! over it, a hold offers Delete). The library is the core's (gradients.rs), kept between runs.
 
+use procraft_core::tr;
+
 use crate::scroll::ScrollArea;
 use std::time::{Duration, Instant};
 
@@ -121,7 +123,7 @@ impl GradientMap {
             ui.painter().rect_filled(rect, 33, argb(PANEL_FILL));
             let inner = Rect::from_min_max(rect.min + vec2(14.0, 12.0), rect.max - vec2(14.0, 12.0));
             let header = Rect::from_min_size(inner.min, vec2(inner.width(), 40.0));
-            let title = if self.editing.is_some() { "Gradient Map" } else { "Gradient Library" };
+            let title = if self.editing.is_some() { tr("Gradient Map") } else { tr("Gradient Library") };
             let at = pos2(header.left() + 14.0, header.center().y);
             text(ui.painter(), at, Align2::LEFT_CENTER, title, 20.0, Weight::Bold, argb(MENU_TEXT));
             let button = Rect::from_min_size(pos2(header.right() - 40.0, header.top()), vec2(40.0, 40.0));
@@ -359,10 +361,10 @@ impl GradientMap {
         let Some((what, over)) = self.menu_for else { return };
         let entries: Vec<Entry> = match what {
             Pressed::Card(_) => vec![
-                Entry::Item(&icons::MENU_TRASH, "Delete", menu::DANGER),
-                Entry::Item(&icons::MENU_DUPLICATE, "Duplicate", menu::INK),
+                Entry::Item(&icons::MENU_TRASH, procraft_core::message!("Delete"), menu::DANGER),
+                Entry::Item(&icons::MENU_DUPLICATE, procraft_core::message!("Duplicate"), menu::INK),
             ],
-            Pressed::Stop(_) => vec![Entry::Item(&icons::MENU_TRASH, "Delete", menu::DANGER)],
+            Pressed::Stop(_) => vec![Entry::Item(&icons::MENU_TRASH, procraft_core::message!("Delete"), menu::DANGER)],
         };
         let size = vec2(menu::LIBRARY_WIDTH, menu::entries_height(&entries));
         let rect = Rect::from_min_size(pos2(over.center().x - size.x / 2.0, over.top() - size.y), size);

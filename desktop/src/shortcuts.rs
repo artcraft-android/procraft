@@ -3,10 +3,12 @@
 //! shortcuts while its command key is held; Help's Keyboard shortcuts opens it until Done, Esc or
 //! a click beside it. With a plugin rebinding keys, it shows them as they are now.
 
+use procraft_core::tr;
+
 use crate::scroll::ScrollArea;
 use std::time::{Duration, Instant};
 
-use egui::{Align2, Color32, Galley, Id, Order, Rect, Sense, Stroke, StrokeKind, UiBuilder, pos2, vec2};
+use egui::{Align2, Color32, Id, Order, Rect, Sense, Stroke, StrokeKind, UiBuilder, pos2, vec2};
 use procraft_core::{Plugins, ShortcutGroup};
 
 use crate::look::{Weight, argb, pc, text};
@@ -83,13 +85,14 @@ impl Shortcuts {
 /// The groups laid out: each row's keys and what it does as galleys, a column `width` wide.
 struct Laid {
     heading: String,
-    rows: Vec<(std::sync::Arc<Galley>, std::sync::Arc<Galley>)>,
+    rows: Vec<(crate::look::TextLayout, crate::look::TextLayout)>,
     height: f32,
 }
 
 fn lay_out(painter: &egui::Painter, groups: Vec<ShortcutGroup>) -> Vec<Laid> {
-    let galley =
-        |s: String, width: f32, colour: u32, weight: Weight| painter.layout(s, weight.font(14.0), argb(colour), width);
+    let galley = |s: String, width: f32, colour: u32, weight: Weight| {
+        crate::look::layout(painter, s, weight.font(14.0), argb(colour), width)
+    };
     groups
         .into_iter()
         .map(|g| {
@@ -98,7 +101,7 @@ fn lay_out(painter: &egui::Painter, groups: Vec<ShortcutGroup>) -> Vec<Laid> {
                 .into_iter()
                 .map(|r| {
                     let keys = galley(r.keys, KEYS_WIDTH - 12.0, TITLE, Weight::Medium);
-                    let does = galley(r.does, COLUMN - KEYS_WIDTH, INK, Weight::Regular);
+                    let does = galley(tr(&r.does).to_owned(), COLUMN - KEYS_WIDTH, INK, Weight::Regular);
                     (keys, does)
                 })
                 .collect();
@@ -158,7 +161,7 @@ fn panel(ctx: &egui::Context, closable: bool, groups: Vec<ShortcutGroup>) -> boo
         ui.painter().rect_filled(panel, 28, argb(FILL));
         ui.painter().rect_stroke(panel, 28, Stroke::new(1.0, argb(EDGE)), StrokeKind::Inside);
         let title = pos2(panel.left() + PAD, panel.top() + PAD);
-        text(ui.painter(), title, Align2::LEFT_TOP, "Keyboard shortcuts", 24.0, Weight::Bold, argb(TITLE));
+        text(ui.painter(), title, Align2::LEFT_TOP, tr("Keyboard shortcuts"), 24.0, Weight::Bold, argb(TITLE));
         let body = Rect::from_min_max(
             pos2(panel.left() + PAD, panel.top() + PAD + TITLE_HEIGHT + 16.0),
             pos2(panel.right() - PAD, panel.bottom() - PAD - done_height),
@@ -171,11 +174,19 @@ fn panel(ctx: &egui::Context, closable: bool, groups: Vec<ShortcutGroup>) -> boo
                     let x = rect.left() + c as f32 * (COLUMN + COLUMN_GAP);
                     let mut y = rect.top();
                     for group in column {
-                        text(painter, pos2(x, y), Align2::LEFT_TOP, &group.heading, 13.0, Weight::Bold, argb(HEADING));
+                        text(
+                            painter,
+                            pos2(x, y),
+                            Align2::LEFT_TOP,
+                            tr(&group.heading),
+                            13.0,
+                            Weight::Bold,
+                            argb(HEADING),
+                        );
                         y += HEADING_HEIGHT;
                         for (keys, does) in &group.rows {
-                            painter.galley(pos2(x, y), keys.clone(), argb(TITLE));
-                            painter.galley(pos2(x + KEYS_WIDTH, y), does.clone(), argb(INK));
+                            crate::look::draw_layout(painter, pos2(x, y), keys.clone(), argb(TITLE));
+                            crate::look::draw_layout(painter, pos2(x + KEYS_WIDTH, y), does.clone(), argb(INK));
                             y += keys.size().y.max(does.size().y) + ROW_GAP;
                         }
                         y += GROUP_GAP;
@@ -188,7 +199,15 @@ fn panel(ctx: &egui::Context, closable: bool, groups: Vec<ShortcutGroup>) -> boo
                 pos2(panel.right() - PAD - 80.0, panel.bottom() - PAD + 8.0 - DONE),
                 vec2(80.0, DONE),
             );
-            text(ui.painter(), done.center(), Align2::CENTER_CENTER, "Done", 16.0, Weight::Medium, argb(pc::ACCENT));
+            text(
+                ui.painter(),
+                done.center(),
+                Align2::CENTER_CENTER,
+                tr("Done"),
+                16.0,
+                Weight::Medium,
+                argb(pc::ACCENT),
+            );
             close |= ui.interact(done, ui.scope_id().with("done"), Sense::click()).clicked();
         }
     });

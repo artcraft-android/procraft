@@ -11,7 +11,7 @@
 use crate::{CONTROLS, DIM, SOLO_KEY, TRACE_KEY, TRACE_VIEW as FEATURE, VIEW};
 
 /// The Layer view control's steps, by their names.
-const VIEWS: [&str; 3] = ["Normal", "Solo", "Trace"];
+const VIEWS: [&str; 3] = [kit::message!("Normal"), kit::message!("Solo"), kit::message!("Trace")];
 const NORMAL: f32 = 0.0;
 const SOLO: f32 = 1.0;
 const TRACE: f32 = 2.0;
@@ -65,8 +65,8 @@ fn set(at: usize, value: f32) {
 fn panel() -> kit::app::Panel {
     let view = (CONTROLS.get(VIEW).round().max(0.0) as usize).min(VIEWS.len() - 1);
     let dim = (CONTROLS.get(DIM) * 100.0).round();
-    kit::app::Panel::new("Layer view").choice("Layers shown", &VIEWS, view).slider(
-        "Trace dims the others",
+    kit::app::Panel::new(kit::message!("Layer view")).choice(kit::message!("Layers shown"), &VIEWS, view).slider(
+        kit::message!("Trace dims the others"),
         10.0,
         95.0,
         5.0,

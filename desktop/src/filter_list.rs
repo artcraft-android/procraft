@@ -2,6 +2,8 @@
 //! as the Textures sheet is, with the filters the plugins on offer under their headings, in the
 //! order they list them. A click picks one; Cancel, or a click off the sheet, closes it.
 
+use procraft_core::tr;
+
 use crate::scroll::ScrollArea;
 use egui::{Align2, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use procraft_core::PluginLayerFilter;
@@ -75,9 +77,10 @@ impl FilterList {
         }
         let head = Rect::from_min_size(pos2(sheet.left() + 19.0, sheet.top() + 30.0), vec2(sheet.width() - 38.0, 39.0));
         let title_at = pos2(head.left(), head.center().y);
-        text(ui.painter(), title_at, Align2::LEFT_CENTER, "Filter Layer", 28.0, Weight::Bold, argb(TITLE));
+        text(ui.painter(), title_at, Align2::LEFT_CENTER, tr("Filter Layer"), 28.0, Weight::Bold, argb(TITLE));
         let cancel_at = pos2(head.right(), head.center().y);
-        let cancel = text(ui.painter(), cancel_at, Align2::RIGHT_CENTER, "Cancel", 17.0, Weight::Regular, argb(DIM));
+        let cancel =
+            text(ui.painter(), cancel_at, Align2::RIGHT_CENTER, tr("Cancel"), 17.0, Weight::Regular, argb(DIM));
         if ui.interact(cancel.expand(8.0), ui.scope_id().with("filter layers cancel"), Sense::click()).clicked() {
             return Picked::Cancelled;
         }

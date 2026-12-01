@@ -9,6 +9,8 @@
 //! texture set's name over its meshes (each its picture and box), the open mesh's layers under it,
 //! and under a layer its channels (colour, roughness, metalness), one of which a click paints on.
 
+use procraft_core::tr;
+
 use crate::scroll::{RowDrag, ScrollArea};
 use std::collections::HashMap;
 use std::time::Instant;
@@ -80,7 +82,7 @@ const THUMBS_A_FRAME: usize = 4;
 const OPTIONS_LEFT: f32 = -183.0;
 const OPTIONS_WIDTH: f32 = 194.0;
 /// Delete on a locked layer's row says this.
-const LOCKED_DELETE: &str = "A locked layer can’t be deleted. Unlock it first.";
+const LOCKED_DELETE: &str = procraft_core::message!("A locked layer can\u{2019}t be deleted. Unlock it first.");
 const OPTIONS_TOP: f32 = 57.0;
 const OPTIONS_CORNER: f32 = 24.0;
 /// The blend editor under a row: the opacity and its slider, then the list of modes (nine rows
@@ -537,7 +539,7 @@ impl Layers {
             }
             let body = panel::body_in(ui.ctx(), rect);
             // the chevron turns blue while layers are picked
-            let (title_tapped, row) = panel::header_title(ui, look, body, "Layers", 24.0, true, any_picked);
+            let (title_tapped, row) = panel::header_title(ui, look, body, tr("Layers"), 24.0, true, any_picked);
             title = row;
             if title_tapped {
                 self.title_menu.open();
@@ -759,7 +761,7 @@ impl Layers {
         // asked first; then, as measured, a locked one among them stops it, said why
         if self.deleting.show(ctx, look) == Some(Answer::Action) {
             if session.chosen_locked() {
-                self.locked.tell("Locked layer selection", LOCKED_DELETE, Some(&icons::PAGE_LOCKED));
+                self.locked.tell(tr("Locked layer selection"), tr(LOCKED_DELETE), Some(&icons::PAGE_LOCKED));
             } else {
                 session.delete_picked();
             }
@@ -788,16 +790,17 @@ impl Layers {
         backdrops: &mut Vec<f32>,
     ) {
         let ink = menu::INK;
-        let mut entries = vec![Entry::Item(&icons::MENU_SELECT_ALL, "Select All", ink), menu::DIVIDER];
+        let mut entries =
+            vec![Entry::Item(&icons::MENU_SELECT_ALL, procraft_core::message!("Select All"), ink), menu::DIVIDER];
         if picked {
-            entries.push(Entry::Item(&icons::MENU_GROUP, "Group", ink));
-            entries.push(Entry::Item(&icons::MENU_MERGE, "Merge", ink));
+            entries.push(Entry::Item(&icons::MENU_GROUP, procraft_core::message!("Group"), ink));
+            entries.push(Entry::Item(&icons::MENU_MERGE, procraft_core::message!("Merge"), ink));
             entries.push(menu::DIVIDER);
         }
-        entries.push(Entry::Item(&icons::MENU_SHARE, "Share", ink));
-        entries.push(Entry::Item(&icons::MENU_DUPLICATE, "Duplicate", ink));
+        entries.push(Entry::Item(&icons::MENU_SHARE, procraft_core::message!("Share"), ink));
+        entries.push(Entry::Item(&icons::MENU_DUPLICATE, procraft_core::message!("Duplicate"), ink));
         entries.push(menu::DIVIDER);
-        entries.push(Entry::Item(&icons::MENU_TRASH, "Delete", menu::DANGER));
+        entries.push(Entry::Item(&icons::MENU_TRASH, procraft_core::message!("Delete"), menu::DANGER));
         let size = vec2(menu::LIBRARY_WIDTH, menu::entries_height(&entries));
         let screen = panel::screen(ctx);
         let left = (title.center().x - size.x / 2.0).clamp(screen.left(), (screen.right() - size.x).max(screen.left()));
@@ -826,7 +829,12 @@ impl Layers {
                     crate::files::no_room(session);
                 }
             }
-            _ => self.deleting.open("Delete these layers?", "Undo brings them back.", "Delete", Some(&icons::TRASH)),
+            _ => self.deleting.open(
+                tr("Delete these layers?"),
+                tr("Undo brings them back."),
+                tr("Delete"),
+                Some(&icons::TRASH),
+            ),
         }
     }
 
@@ -951,7 +959,7 @@ impl Layers {
             if slide > PICK_REACH / 2.0 {
                 if !session.pick_more_submeshes(index as u32) {
                     self.notice =
-                        Some(("Those meshes aren't in the same texture set".to_owned(), true, NoticeKind::Problem));
+                        Some((tr("Those meshes aren't in the same texture set").to_owned(), true, NoticeKind::Problem));
                 }
                 self.mesh_swiped = None;
             } else {
@@ -962,13 +970,16 @@ impl Layers {
         self.mesh_slid.insert(index, slide);
         if slide < 0.0 {
             let rect = Rect::from_min_max(pos2(place.right() - SWIPE_BUTTON, place.top()), place.max);
-            let label = if locked { "Unlock" } else { "Lock" };
+            let label = if locked { "Unlock" } else { tr("Lock") };
             ui.painter().rect_filled(rect, 8, argb(SWIPE_FILL));
             text(ui.painter(), rect.center(), Align2::CENTER_CENTER, label, 15.0, Weight::Medium, argb(SWIPE_INK));
             if ui.interact(rect, ui.scope_id().with(("mesh lock", index)), Sense::click()).clicked() {
                 session.set_submesh_locked(index as u32, !locked);
-                self.notice =
-                    Some((if locked { "Unlock mesh" } else { "Lock mesh" }.to_owned(), false, NoticeKind::Done));
+                self.notice = Some((
+                    if locked { tr("Unlock mesh") } else { tr("Lock mesh") }.to_owned(),
+                    false,
+                    NoticeKind::Done,
+                ));
                 self.mesh_swiped = None;
                 self.mesh_slid.remove(&index);
             }
@@ -999,7 +1010,7 @@ impl Layers {
         let arrow = Rect::from_min_size(pos2(visibility.left() - 44.0 + 8.0, row.center().y - 25.5), vec2(44.0, 51.0));
         let left = tile.right() + 29.0;
         let g = galley(ui, name, 17.0, Weight::Regular, ink, arrow.left() - 6.0 - left);
-        ui.painter().galley(pos2(left, row.center().y - g.size().y / 2.0), g, ink);
+        crate::look::draw_layout(ui.painter(), pos2(left, row.center().y - g.size().y / 2.0), g, ink);
         look.icon(ui, if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, arrow.center(), 16.0, ink);
         if locked {
             look.icon(ui, &icons::PAGE_LOCKED, pos2(arrow.left() - 4.0, row.center().y), 16.0, ink);
@@ -1008,8 +1019,11 @@ impl Layers {
         check_box(ui, look, visibility.center(), !hidden, argb(CHECK_FILL));
         if ui.interact(visibility, ui.scope_id().with(("mesh box", index)), Sense::click()).clicked() {
             session.set_submesh_hidden(index as u32, !hidden);
-            self.notice =
-                Some((if hidden { "Show Submesh" } else { "Hide Submesh" }.to_owned(), false, NoticeKind::Done));
+            self.notice = Some((
+                if hidden { tr("Show Submesh") } else { tr("Hide Submesh") }.to_owned(),
+                false,
+                NoticeKind::Done,
+            ));
         } else if response.clicked() {
             self.open_mesh(session, colours, index);
         }
@@ -1018,15 +1032,17 @@ impl Layers {
 
     /// Layer `id`'s content in `channel` replaced by a picture chosen now.
     fn replace_map(&mut self, session: &CanvasSession, colours: &mut Colours, id: u64, channel: u32) {
-        let Some(path) = crate::files::dialog().set_title("Replace Material Map Content").pick_file() else { return };
+        let Some(path) = crate::files::dialog().set_title(tr("Replace Material Map Content")).pick_file() else {
+            return;
+        };
         let Ok(picture) = image::open(&path) else {
-            self.notice = Some(("This picture can't be opened.".to_owned(), true, NoticeKind::Problem));
+            self.notice = Some((tr("This picture can't be opened.").to_owned(), true, NoticeKind::Problem));
             return;
         };
         let rgba = picture.to_rgba8();
         let image = ThumbnailImage { width: rgba.width(), height: rgba.height(), rgba: rgba.into_raw() };
         if session.replace_material_map(id, channel, image) {
-            self.notice = Some(("Replace Material Map Content".to_owned(), false, NoticeKind::Done));
+            self.notice = Some((tr("Replace Material Map Content").to_owned(), false, NoticeKind::Done));
             self.channel_pictures.retain(|(_, l), _| *l != id);
             self.follow_channel(session, colours);
         }
@@ -1148,17 +1164,19 @@ impl Layers {
     /// The buttons a row slid left shows behind it: Lock (or Unlock), Duplicate (not for a mask)
     /// and Delete (Clear for the only layer).
     fn swipe_buttons(&mut self, ui: &Ui, session: &CanvasSession, l: &LayerInfo, row: Rect, alone: bool) {
-        let mut buttons = vec![(if l.locked { "Unlock" } else { "Lock" }, SWIPE_FILL, SWIPE_INK)];
+        use procraft_core::message;
+
+        let mut buttons = vec![(if l.locked { message!("Unlock") } else { message!("Lock") }, SWIPE_FILL, SWIPE_INK)];
         if l.kind != LayerType::Mask {
-            buttons.push(("Duplicate", SWIPE_FILL, SWIPE_INK));
+            buttons.push((message!("Duplicate"), SWIPE_FILL, SWIPE_INK));
         }
-        buttons.push((if alone { "Clear" } else { "Delete" }, SWIPE_DELETE, 0xFFFFFFFF));
+        buttons.push((if alone { message!("Clear") } else { message!("Delete") }, SWIPE_DELETE, 0xFFFFFFFF));
         let mut right = row.right();
         for (label, fill, ink) in buttons.into_iter().rev() {
             let rect = Rect::from_min_max(pos2(right - SWIPE_BUTTON, row.top()), pos2(right, row.bottom()));
             right -= SWIPE_BUTTON + SWIPE_GAP;
             ui.painter().rect_filled(rect, 8, argb(fill));
-            text(ui.painter(), rect.center(), Align2::CENTER_CENTER, label, 15.0, Weight::Medium, argb(ink));
+            text(ui.painter(), rect.center(), Align2::CENTER_CENTER, tr(label), 15.0, Weight::Medium, argb(ink));
             if ui.interact(rect, ui.scope_id().with(("swipe", l.id, label)), Sense::click()).clicked() {
                 match label {
                     "Lock" | "Unlock" => {
@@ -1174,12 +1192,20 @@ impl Layers {
                     }
                     // as measured, a locked one is told about, not deleted
                     _ if l.locked => {
-                        self.locked.tell("Locked layer selection", LOCKED_DELETE, Some(&icons::PAGE_LOCKED))
+                        self.locked.tell(tr("Locked layer selection"), tr(LOCKED_DELETE), Some(&icons::PAGE_LOCKED))
                     }
                     _ if shared_by_meshes(session) => {
                         self.shared_going = Some(l.id);
-                        let on_all = format!("\u{201c}{}\u{201d} is on every mesh of this texture set.", l.name);
-                        self.deleting_shared.open("Delete shared layer?", &on_all, "Delete", Some(&icons::TRASH));
+                        let on_all = procraft_core::trf(
+                            "\u{201c}{0}\u{201d} is on every mesh of this texture set.",
+                            &[("0", &l.name)],
+                        );
+                        self.deleting_shared.open(
+                            tr("Delete shared layer?"),
+                            &on_all,
+                            tr("Delete"),
+                            Some(&icons::TRASH),
+                        );
                     }
                     _ => _ = session.delete_layer(l.id),
                 }
@@ -1603,8 +1629,11 @@ impl Layers {
             }
             LayerOption::Rasterize => {
                 session.rasterize_layer(l.id);
-                self.notice =
-                    Some((if l.text { "Text rasterized" } else { "Layer rasterized" }.into(), true, NoticeKind::Done));
+                self.notice = Some((
+                    if l.text { tr("Text rasterized") } else { tr("Layer rasterized") }.into(),
+                    true,
+                    NoticeKind::Done,
+                ));
             }
             // a plugin's layer: its strokes recoloured, or given the paint brush, as strokes
             LayerOption::Recolour | LayerOption::ApplyBrush => {
@@ -1634,7 +1663,7 @@ impl Layers {
         let left = rect.left() + 13.0;
         let right = rect.right() - 13.0;
         let y = rect.top() + 22.0 + 23.0 / 2.0;
-        text(ui.painter(), pos2(left, y), Align2::LEFT_CENTER, "Opacity", 17.0, Weight::Regular, ink);
+        text(ui.painter(), pos2(left, y), Align2::LEFT_CENTER, tr("Opacity"), 17.0, Weight::Regular, ink);
         let reading =
             if l.opacity >= 0.995 { "Max".to_owned() } else { format!("{}%", (l.opacity * 100.0).round() as i32) };
         text(ui.painter(), pos2(right, y), Align2::RIGHT_CENTER, &reading, 17.0, Weight::Regular, ink);
@@ -1803,24 +1832,29 @@ impl Layers {
         // what the layer is, under its name (which stays in the middle): a reference layer, one
         // drawing assist is on for, a private one, a model's layer its texture set's meshes share
         let tag = if l.reference && l.assisted {
-            Some("Assisted Reference")
+            Some(tr("Assisted Reference"))
         } else if l.reference && looks.shared {
-            Some("Shared Reference")
+            Some(tr("Shared Reference"))
         } else if l.reference {
-            Some("Reference")
+            Some(tr("Reference layer"))
         } else if looks.shared {
-            Some("Shared")
+            Some(tr("Shared"))
         } else if l.assisted {
-            Some("Assisted")
+            Some(tr("Assisted"))
         } else if l.private {
-            Some("Private")
+            Some(tr("Private"))
         } else {
             None
         };
         self.name(ui, look, session, l, pos2(name_left, row.center().y), name_right, ink);
         if let Some(tag) = tag {
             let g = galley(ui, tag, 13.0, Weight::Regular, ink, name_right - name_left - 29.0);
-            ui.painter().galley(pos2(name_left + 29.0, row.center().y + 17.5 - g.size().y / 2.0), g, ink);
+            crate::look::draw_layout(
+                ui.painter(),
+                pos2(name_left + 29.0, row.center().y + 17.5 - g.size().y / 2.0),
+                g,
+                ink,
+            );
         }
         if let Some((c, lit)) = cube {
             look.icon(ui, &icons::TAB3_D, c.center(), 48.0, if lit { argb(pc::ACCENT) } else { ink });
@@ -2007,7 +2041,12 @@ impl Layers {
                 ink,
                 (row.right() - 96.0 * scale - name_left).max(1.0),
             );
-            mini.painter().galley(pos2(name_left + 29.0 * scale, row.center().y - name.size().y / 2.0), name, ink);
+            crate::look::draw_layout(
+                mini.painter(),
+                pos2(name_left + 29.0 * scale, row.center().y - name.size().y / 2.0),
+                name,
+                ink,
+            );
             let right = row.right() - 8.0 * scale;
             if !group && !mask {
                 let code = blend_code(&modes, l.blend);
@@ -2100,12 +2139,16 @@ impl Layers {
 /// The +'s menu's rows: a plain layer, then each kind of layer, named as its plugin names it, beside
 /// its badge (or a plug, when it draws none).
 fn add_entries(kinds: &[procraft_core::PluginKind], filters: bool) -> Vec<Entry<'_>> {
-    let mut entries = vec![Entry::Item(&icons::MENU_NEW_LAYER, "Layer", menu::INK)];
+    let mut entries = vec![Entry::Item(&icons::MENU_NEW_LAYER, procraft_core::message!("Layer"), menu::INK)];
     let badged = |k: &procraft_core::PluginKind| procraft_core::plugin_kind_badge(k.clone());
     entries.extend(kinds.iter().map(|k| Entry::Badge(badged(k), k.label.as_str(), menu::INK)));
     // the filter layers the plugins offer, in a list of their own
     if filters {
-        entries.push(Entry::Badge(procraft_core::PluginBadge::filter(), "Filter Layer", menu::INK));
+        entries.push(Entry::Badge(
+            procraft_core::PluginBadge::filter(),
+            procraft_core::message!("Filter Layer"),
+            menu::INK,
+        ));
     }
     entries
 }
@@ -2171,7 +2214,7 @@ fn set_header(ui: &mut Ui, name: &str, first: bool) {
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), SET_HEADER), Sense::hover());
     let ink = argb(PANEL_TITLE);
     let g = galley(ui, name, 14.0, Weight::SemiBold, ink, row.width() - 32.0);
-    ui.painter().galley(row.min + vec2(16.0, 12.0), g, ink);
+    crate::look::draw_layout(ui.painter(), row.min + vec2(16.0, 12.0), g, ink);
 }
 
 /// `texture` fitted in `rect`, centred.
@@ -2189,7 +2232,7 @@ fn locked_name(ui: &Ui, look: &mut Look, l: &LayerInfo, at: Pos2, right: f32, in
         look.icon(ui, &icons::LOCK_ROW, pos2(at.x + 3.0 + 8.5, at.y), 17.0, ink);
     }
     let g = galley(ui, &l.name, 17.0, Weight::Regular, ink, (right - at.x - 29.0 - 6.0).max(10.0));
-    ui.painter().galley(pos2(at.x + 29.0, at.y - g.size().y / 2.0), g, ink);
+    crate::look::draw_layout(ui.painter(), pos2(at.x + 29.0, at.y - g.size().y / 2.0), g, ink);
 }
 
 /// How a row looks: its corners (top, bottom), its fill, its thumbnail's version and whether its
@@ -2281,7 +2324,7 @@ fn blend_rows(ui: &Ui, look: &mut Look, list: Rect, modes: &[BlendModeInfo], scr
                 &painter,
                 pos2(row.left() + 12.0, row.center().y),
                 Align2::LEFT_CENTER,
-                &m.name,
+                &m.label,
                 17.0,
                 Weight::Regular,
                 ink,
@@ -2310,8 +2353,8 @@ fn background_row(ui: &mut Ui, look: &mut Look, session: &CanvasSession) -> bool
     ui.painter().rect_filled(swatch, 14, fill);
     let ink = argb(PANEL_TITLE);
     let visibility = Rect::from_min_size(pos2(row.right() - 8.0 - 44.0, row.center().y - 20.5), vec2(44.0, 41.0));
-    let g = galley(ui, "Background color", 17.0, Weight::Regular, ink, visibility.left() - swatch.right() - 14.0);
-    ui.painter().galley(pos2(swatch.right() + 14.0, row.center().y - g.size().y / 2.0), g, ink);
+    let g = galley(ui, tr("Background color"), 17.0, Weight::Regular, ink, visibility.left() - swatch.right() - 14.0);
+    crate::look::draw_layout(ui.painter(), pos2(swatch.right() + 14.0, row.center().y - g.size().y / 2.0), g, ink);
     check_box(ui, look, visibility.center(), background.visible, argb(CHECK_FILL));
     if ui.interact(visibility, ui.scope_id().with("background visible"), Sense::click()).clicked() {
         session.set_background_visible(!background.visible);
@@ -2328,7 +2371,7 @@ fn action_row(ui: &mut Ui, label: &str) -> bool {
     ui.painter().rect_filled(row, 17, argb(BACKGROUND_ROW));
     let ink = argb(PANEL_TITLE);
     let g = galley(ui, label, 17.0, Weight::Regular, ink, row.width() - 36.0);
-    ui.painter().galley(pos2(row.left() + 18.0, row.center().y - g.size().y / 2.0), g, ink);
+    crate::look::draw_layout(ui.painter(), pos2(row.left() + 18.0, row.center().y - g.size().y / 2.0), g, ink);
     response.clicked()
 }
 
@@ -2400,14 +2443,7 @@ fn blend_code(modes: &[BlendModeInfo], blend: u32) -> String {
 }
 
 /// Text on one line, cut short with an ellipsis past `max_width`.
-fn galley(
-    ui: &Ui,
-    text: &str,
-    size: f32,
-    weight: Weight,
-    colour: Color32,
-    max_width: f32,
-) -> std::sync::Arc<egui::Galley> {
+fn galley(ui: &Ui, text: &str, size: f32, weight: Weight, colour: Color32, max_width: f32) -> crate::look::TextLayout {
     let mut job = LayoutJob::default();
     let format = TextFormat {
         font_id: weight.font(size),
@@ -2417,7 +2453,7 @@ fn galley(
     };
     job.append(text, 0.0, format);
     job.wrap = TextWrapping { max_width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
-    ui.painter().layout_job(job)
+    crate::look::layout_job(ui.painter(), job)
 }
 
 /// Two rows pinched to this share of how far apart they were merge (a pinch a third closed merges,
@@ -2921,14 +2957,22 @@ mod tests {
         // with filter layers offered, Filter Layer last, beside the filter badge
         let with_filters = add_entries(&kinds, true);
         let filter = procraft_core::PluginBadge::filter();
-        assert!(matches!(with_filters.last(), Some(Entry::Badge(b, "Filter Layer", _)) if *b == filter));
+        assert!(
+            matches!(with_filters.last(), Some(Entry::Badge(b, procraft_core::message!("Filter Layer"), _)) if *b == filter)
+        );
         let entries = add_entries(&kinds, false);
         assert_eq!(entries.len(), 3);
-        let first = matches!(&entries[0], Entry::Item(icon, "Layer", _) if icon.name == "menunewlayer");
+        let first = matches!(&entries[0], Entry::Item(icon, procraft_core::message!("Layer"), _) if icon.name == "menunewlayer");
         assert!(first, "a plain layer first, beside the new layer glyph");
-        assert!(matches!(&entries[1], Entry::Badge(b, "Curves", _) if *b == badge), "a kind beside its badge");
+        assert!(
+            matches!(&entries[1], Entry::Badge(b, procraft_core::message!("Curves"), _) if *b == badge),
+            "a kind beside its badge"
+        );
         let plug = procraft_core::PluginBadge::plug();
-        assert!(matches!(&entries[2], Entry::Badge(b, "Plain", _) if *b == plug), "a plug when a kind draws none");
+        assert!(
+            matches!(&entries[2], Entry::Badge(b, procraft_core::message!("Plain"), _) if *b == plug),
+            "a plug when a kind draws none"
+        );
         // drawn, a click on the last row picks it
         let (ctx, mut look) = (egui::Context::default(), Look::default());
         crate::look::install_fonts(&ctx);

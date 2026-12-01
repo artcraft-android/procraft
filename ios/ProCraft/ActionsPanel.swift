@@ -23,16 +23,16 @@ private struct ActionsTab {
 }
 
 private let tabs = [
-    ActionsTab(label: "Add", icon: PcIcons.tabAdd),
-    ActionsTab(label: "Canvas", icon: PcIcons.tabCanvas),
-    ActionsTab(label: "Share", icon: PcIcons.tabShare),
-    ActionsTab(label: "Video", icon: PcIcons.tabVideo),
-    ActionsTab(label: "Prefs", icon: PcIcons.tabPrefs),
-    ActionsTab(label: "Help", icon: PcIcons.tabHelp),
+    ActionsTab(label: tr("Add"), icon: PcIcons.tabAdd),
+    ActionsTab(label: tr("Canvas"), icon: PcIcons.tabCanvas),
+    ActionsTab(label: tr("Share"), icon: PcIcons.tabShare),
+    ActionsTab(label: tr("Video"), icon: PcIcons.tabVideo),
+    ActionsTab(label: tr("Prefs"), icon: PcIcons.tabPrefs),
+    ActionsTab(label: tr("Help"), icon: PcIcons.tabHelp),
 ]
 
 /// On a model, its own tab takes Video's place.
-private let modelTabs = tabs.map { $0.label == "Video" ? ActionsTab(label: "3D", icon: PcIcons.tab3D) : $0 }
+private let modelTabs = tabs.enumerated().map { index, tab in index == 3 ? ActionsTab(label: "3D", icon: PcIcons.tab3D) : tab }
 
 /// Each of the panel's pages' heights as laid out, for the panel to take a page's height as it
 /// turns to it.
@@ -94,7 +94,7 @@ struct ActionsPanel: View {
                 ForEach(0 ..< 2, id: \.self) { i in
                     let chosen = AppSettings.shared.brushOnScreen == (i == 1)
                     HStack(spacing: 0) {
-                        Text(verbatim: i == 0 ? "Relative to canvas" : "Relative to screen")
+                        Text(verbatim: i == 0 ? tr("Relative to canvas") : tr("Relative to screen"))
                             .font(.system(size: 17))
                             .foregroundStyle(Pc.text)
                             .lineLimit(1)
@@ -223,6 +223,8 @@ struct ActionsPanel: View {
                 .offset(y: -1)
             Text(verbatim: tab.label)
                 .font(.system(size: 12))
+                .lineLimit(1)
+                .minimumScaleFactor(0.67)
                 .foregroundStyle(lit ? Pc.text : Pc.tabIdle)
                 .padding(.top, 39.5)
         }
@@ -245,7 +247,7 @@ struct ActionsPanel: View {
 
     private func main(rowsMost: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: "Actions")
+            Text(verbatim: tr("Actions"))
                 .font(.system(size: 24, weight: .bold))
                 .foregroundStyle(Pc.panelTitle)
                 .frame(height: 34)
@@ -268,7 +270,7 @@ struct ActionsPanel: View {
                         // and Edit Layout, while a plugin lets the bars move
                         PluginPlaceRows(
                             model: model, place: .canvas,
-                            more: model.layoutLook.edit ? ("Edit Layout", { model.startEditLayout() }) : nil
+                            more: model.layoutLook.edit ? (tr("Edit Layout"), { model.startEditLayout() }) : nil
                         )
                     }
                 }
@@ -306,7 +308,7 @@ struct ActionsPanel: View {
                 if let log {
                     Sharing.share([log])
                 } else {
-                    model.saying = ("Share log", "The log couldn't be made ready to share.")
+                    model.saying = (tr("Share log"), tr("The log couldn't be made ready to share."))
                 }
             }
         }
@@ -324,18 +326,18 @@ struct ActionsPanel: View {
             return [
                 // swiped to the left, the first three and Paste put what they bring on a private layer
                 [
-                    .privately("Insert a file", label: "Insert a private file", action: { ask(.file, false) }, onPrivate: { ask(.file, true) }),
-                    .privately("Insert a photo", label: "Insert a private photo", action: { ask(.photo, false) }, onPrivate: { ask(.photo, true) }),
-                    .privately("Take a photo", label: "Take a private photo", action: { ask(.camera, false) }, onPrivate: { ask(.camera, true) }),
-                    .act("Add text", action: { model.text.add() }),
+                    .privately(tr("Insert a file"), label: tr("Insert a private file"), action: { ask(.file, false) }, onPrivate: { ask(.file, true) }),
+                    .privately(tr("Insert a photo"), label: tr("Insert a private photo"), action: { ask(.photo, false) }, onPrivate: { ask(.photo, true) }),
+                    .privately(tr("Take a photo"), label: tr("Take a private photo"), action: { ask(.camera, false) }, onPrivate: { ask(.camera, true) }),
+                    .act(tr("Add text"), action: { model.text.add() }),
                 ],
                 // Paste is grey until something has been cut or copied
                 [
-                    .act("Cut", action: { model.cutLayer() }),
-                    .act("Copy", action: { model.copyLayer() }),
-                    .act("Copy canvas", action: { model.copyCanvas() }),
+                    .act(tr("Cut"), action: { model.cutLayer() }),
+                    .act(tr("Copy"), action: { model.copyLayer() }),
+                    .act(tr("Copy canvas"), action: { model.copyCanvas() }),
                     .privately(
-                        "Paste", label: "Paste Private",
+                        tr("Paste"), label: tr("Paste Private"),
                         action: model.canPaste ? { model.paste() } : nil,
                         onPrivate: model.canPaste ? { model.paste(isPrivate: true) } : nil
                     ),
@@ -343,24 +345,24 @@ struct ActionsPanel: View {
             ]
         case 1:
             return [
-                [.act("Crop & Resize", action: { model.crop.begin() })],
+                [.act(tr("Crop & Resize"), action: { model.crop.begin() })],
                 [
-                    .toggle("Animation Assist", on: model.animationAssist.settings?.pages == false, change: {
+                    .toggle(tr("Animation Assist"), on: model.animationAssist.settings?.pages == false, change: {
                         model.animationAssist.setAssist($0, pages: false)
                     }),
-                    .toggle("Page Assist", on: model.animationAssist.settings?.pages == true, change: {
+                    .toggle(tr("Page Assist"), on: model.animationAssist.settings?.pages == true, change: {
                         model.animationAssist.setAssist($0, pages: true)
                     }),
-                    .toggle("Drawing Guide", on: model.guideOn, change: { model.setGuideOn($0) }),
+                    .toggle(tr("Drawing Guide"), on: model.guideOn, change: { model.setGuideOn($0) }),
                     // only with the guide on
-                    .act("Edit Drawing Guide", action: model.guideOn ? { model.guide.open() } : nil),
+                    .act(tr("Edit Drawing Guide"), action: model.guideOn ? { model.guide.open() } : nil),
                 ],
-                [.toggle("Reference", on: model.reference.on, change: { showReference($0) })],
+                [.toggle(tr("Reference"), on: model.reference.on, change: { showReference($0) })],
                 [
-                    .act("Flip horizontal", action: { model.flipCanvas(horizontal: true) }),
-                    .act("Flip vertical", action: { model.flipCanvas(horizontal: false) }),
+                    .act(tr("Flip horizontal"), action: { model.flipCanvas(horizontal: true) }),
+                    .act(tr("Flip vertical"), action: { model.flipCanvas(horizontal: false) }),
                 ],
-                [.act("Canvas information", action: {
+                [.act(tr("Canvas information"), action: {
                     model.closePanels()
                     withAnimation(Motion.studioIn) { model.canvasInfoOpen = true }
                 })],
@@ -372,29 +374,29 @@ struct ActionsPanel: View {
             }
             var share: [[ActionRow]] = [
                 [
-                    .heading("Share Image"),
+                    .heading(tr("Share Image")),
                     // ours first, then the same package named for the other app
-                    .act("ProCraft", action: { model.sharePackage(suffix: ".procraft") }),
-                    .act("Procreate", action: { model.sharePackage(suffix: ".procreate") }),
-                    .act("PSD", action: { model.share(.psd) }),
-                    .act("PDF", action: { model.pdfAsking = .pdf }),
-                    .act("JPEG", action: { model.share(.jpeg) }),
-                    .act("PNG", action: { model.share(.png) }),
-                    .act("TIFF", action: { model.share(.tiff) }),
+                    .act(tr("ProCraft"), action: { model.sharePackage(suffix: ".procraft") }),
+                    .act(tr("Procreate"), action: { model.sharePackage(suffix: ".procreate") }),
+                    .act(tr("PSD"), action: { model.share(.psd) }),
+                    .act(tr("PDF"), action: { model.pdfAsking = .pdf }),
+                    .act(tr("JPEG"), action: { model.share(.jpeg) }),
+                    .act(tr("PNG"), action: { model.share(.png) }),
+                    .act(tr("TIFF"), action: { model.share(.tiff) }),
                 ],
                 [
-                    .heading("Share Layers"),
-                    .act("PDF", action: { model.pdfAsking = .layersPdf }),
-                    .act("PNG Files", action: { model.share(.layerPngs) }),
-                    .act("Animated GIF", action: { model.openAnimatedExport(.gif) }),
-                    .act("Animated PNG", action: { model.openAnimatedExport(.png) }),
-                    .act("Animated MP4", action: { model.openAnimatedExport(.mp4) }),
-                    .act("Animated HEVC", action: { model.openAnimatedExport(.hevc) }),
+                    .heading(tr("Share Layers")),
+                    .act(tr("PDF"), action: { model.pdfAsking = .layersPdf }),
+                    .act(tr("PNG Files"), action: { model.share(.layerPngs) }),
+                    .act(tr("Animated GIF"), action: { model.openAnimatedExport(.gif) }),
+                    .act(tr("Animated PNG"), action: { model.openAnimatedExport(.png) }),
+                    .act(tr("Animated MP4"), action: { model.openAnimatedExport(.mp4) }),
+                    .act(tr("Animated HEVC"), action: { model.openAnimatedExport(.hevc) }),
                 ],
             ]
             // a plugin's artwork, its shapes kept, after TIFF; then what plugins make of its layers
             if model.session.exportsSvg() {
-                share[0].append(.act("SVG", action: { model.share(.svg) }))
+                share[0].append(.act(tr("SVG"), action: { model.share(.svg) }))
             }
             share[0] += made
             return share
@@ -402,67 +404,67 @@ struct ActionsPanel: View {
             return [
                 [
                     // Replay and Export wait for something recorded
-                    .act("Time-lapse Replay", action: model.timeLapse.recorded ? {
+                    .act(tr("Time-lapse Replay"), action: model.timeLapse.recorded ? {
                         // the panel fades away as the replay takes the screen
                         model.fadePanels()
                         withAnimation(Motion.replayFade) { model.timeLapse.replaying = true }
                     } : nil),
-                    .toggle("Time-lapse Recording", on: model.timeLapse.recording, change: { model.timeLapse.setRecording($0) }),
+                    .toggle(tr("Time-lapse Recording"), on: model.timeLapse.recording, change: { model.timeLapse.setRecording($0) }),
                 ],
-                [.act("Export time-lapse video", action: model.timeLapse.recorded ? { model.timeLapse.lengthAsking = true } : nil)],
+                [.act(tr("Export time-lapse video"), action: model.timeLapse.recorded ? { model.timeLapse.lengthAsking = true } : nil)],
             ]
         case 4:
             return [
                 [
-                    .toggle("Light interface", on: AppSettings.shared.lightInterface, change: { model.changeLightInterface($0) }),
-                    .toggle("Right-hand interface", on: AppSettings.shared.rightHanded, change: {
+                    .toggle(tr("Light interface"), on: AppSettings.shared.lightInterface, change: { model.changeLightInterface($0) }),
+                    .toggle(tr("Right-hand interface"), on: AppSettings.shared.rightHanded, change: {
                         AppSettings.shared.rightHanded = $0
                         model.applyFitInsets()
                     }),
-                    .act("Brush scaling", value: AppSettings.shared.brushOnScreen ? "Screen" : "Canvas", action: { scalingMenu = true }),
-                    .toggle("Project canvas", on: AppSettings.shared.projectCanvas, change: { model.changeProjectCanvas($0) }),
-                    .toggle("Brush cursor", on: AppSettings.shared.brushCursorOn, change: { AppSettings.shared.brushCursorOn = $0 }),
-                    .act("Advanced cursor settings", action: { turn(to: .cursor) }),
+                    .act(tr("Brush scaling"), value: AppSettings.shared.brushOnScreen ? tr("Screen") : tr("Canvas"), action: { scalingMenu = true }),
+                    .toggle(tr("Project canvas"), on: AppSettings.shared.projectCanvas, change: { model.changeProjectCanvas($0) }),
+                    .toggle(tr("Brush cursor"), on: AppSettings.shared.brushCursorOn, change: { AppSettings.shared.brushCursorOn = $0 }),
+                    .act(tr("Advanced cursor settings"), action: { turn(to: .cursor) }),
                 ],
                 [
-                    .act("Pressure and Smoothing", action: { turn(to: .pressure) }),
-                    .act("Gesture controls", action: {
+                    .act(tr("Pressure and Smoothing"), action: { turn(to: .pressure) }),
+                    .act(tr("Gesture controls"), action: {
                         withAnimation(Motion.studioIn) { model.gestureControlsOpen = true }
                     }),
-                    .act("Plugins", action: { turn(to: .plugins) }),
+                    .act(tr("Plugins"), action: { turn(to: .plugins) }),
                 ],
                 [
                     .slide(
-                        "Rapid undo delay", value: String(format: "%.2fs", settings.rapidUndoDelay),
+                        tr("Rapid undo delay"), value: String(format: "%.2fs", settings.rapidUndoDelay),
                         share: (settings.rapidUndoDelay - undoRange.lowerBound) / (undoRange.upperBound - undoRange.lowerBound),
                         change: { model.changeRapidUndoDelay($0) }
                     ),
                     .slide(
-                        "Selection mask visibility", value: String(format: "%.1f%%", settings.selectionVisibility * 100),
+                        tr("Selection mask visibility"), value: String(format: "%.1f%%", settings.selectionVisibility * 100),
                         share: settings.selectionVisibility, change: { model.changeSelectionVisibility($0) }
                     ),
                 ],
-                [.toggle("Size & Opacity sidebar", on: model.showSideBar, change: { model.showSideBar = $0 })],
+                [.toggle(tr("Size & Opacity sidebar"), on: model.showSideBar, change: { model.showSideBar = $0 })],
             ]
         default:
             return [
                 [
                     // the app's own settings, in the system's Settings app
-                    .act("Advanced settings", action: {
+                    .act(tr("Advanced settings"), action: {
                         if let url = URL(string: UIApplication.openSettingsURLString) {
                             UIApplication.shared.open(url)
                         }
                     }),
-                    .act("About ProCraft", action: {
+                    .act(tr("About ProCraft"), action: {
                         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-                        model.saying = ("ProCraft", "Version \(version)")
+                        model.saying = (tr("ProCraft"), tr("Version {0}", version))
                     }),
-                    .act("Licences", action: {
+                    .act(tr("Licences"), action: {
                         model.closePanels()
                         withAnimation(Motion.studioIn) { model.licencesOpen = true }
                     }),
                 ],
-                [.act("Share log", action: { shareLog() })],
+                [.act(tr("Share log"), action: { shareLog() })],
             ]
         }
     }
@@ -479,21 +481,21 @@ extension ActionsPanel {
         case 0:
             return [
                 [
-                    .act("Insert a file", action: { insertOnModel(.file) }),
-                    .act("Insert a photo", action: { insertOnModel(.photo) }),
-                    .act("Take a photo", action: { insertOnModel(.camera) }),
+                    .act(tr("Insert a file"), action: { insertOnModel(.file) }),
+                    .act(tr("Insert a photo"), action: { insertOnModel(.photo) }),
+                    .act(tr("Take a photo"), action: { insertOnModel(.camera) }),
                 ],
                 [
-                    .act("Cut", action: { model.cutLayer() }),
-                    .act("Copy", action: { model.copyLayer() }),
-                    .act("Copy canvas", action: { model.copyCanvas() }),
-                    .act("Paste", action: model.canPaste ? { model.paste() } : nil),
+                    .act(tr("Cut"), action: { model.cutLayer() }),
+                    .act(tr("Copy"), action: { model.copyLayer() }),
+                    .act(tr("Copy canvas"), action: { model.copyCanvas() }),
+                    .act(tr("Paste"), action: model.canPaste ? { model.paste() } : nil),
                 ],
             ]
         case 1:
             return [
-                [.toggle("Reference", on: model.reference.on, change: { showReference($0) })],
-                [.act("Canvas information", action: {
+                [.toggle(tr("Reference"), on: model.reference.on, change: { showReference($0) })],
+                [.act(tr("Canvas information"), action: {
                     model.closePanels()
                     withAnimation(Motion.studioIn) { model.canvasInfoOpen = true }
                 })],
@@ -501,35 +503,35 @@ extension ActionsPanel {
         case 2:
             return [
                 [
-                    .heading("Share Model"),
+                    .heading(tr("Share Model")),
                     // ours comes back whole in another copy of the app; the other package holds no model
-                    .act("ProCraft", action: { model.shareModel(.artwork) }),
-                    .act("Procreate", action: nil),
-                    .act("USDZ", action: { model.shareModel(.usdz) }),
-                    .act("OBJ", action: { model.shareModel(.obj) }),
+                    .act(tr("ProCraft"), action: { model.shareModel(.artwork) }),
+                    .act(tr("Procreate"), action: nil),
+                    .act(tr("USDZ"), action: { model.shareModel(.usdz) }),
+                    .act(tr("OBJ"), action: { model.shareModel(.obj) }),
                 ],
                 [
-                    .heading("Share Image"),
-                    .act("JPEG", action: { model.shareModel(.jpeg) }),
-                    .act("PNG", action: { model.shareModel(.png) }),
-                    .act("TIFF", action: { model.shareModel(.tiff) }),
-                    .act("Animated GIF", action: { scene.openAnimatedExport(.gif) }),
-                    .act("Animated PNG", action: { scene.openAnimatedExport(.png) }),
-                    .act("Animated MP4", action: { scene.openAnimatedExport(.mp4) }),
-                    .act("Animated HEVC", action: { scene.openAnimatedExport(.hevc) }),
+                    .heading(tr("Share Image")),
+                    .act(tr("JPEG"), action: { model.shareModel(.jpeg) }),
+                    .act(tr("PNG"), action: { model.shareModel(.png) }),
+                    .act(tr("TIFF"), action: { model.shareModel(.tiff) }),
+                    .act(tr("Animated GIF"), action: { scene.openAnimatedExport(.gif) }),
+                    .act(tr("Animated PNG"), action: { scene.openAnimatedExport(.png) }),
+                    .act(tr("Animated MP4"), action: { scene.openAnimatedExport(.mp4) }),
+                    .act(tr("Animated HEVC"), action: { scene.openAnimatedExport(.hevc) }),
                 ],
-                [.heading("Share Textures"), .act("PNG", action: { model.shareModel(.textures) })],
+                [.heading(tr("Share Textures")), .act(tr("PNG"), action: { model.shareModel(.textures) })],
             ]
         default:
             // showing the 2D texture, the rest is for the model
             let shown = !scene.flat
             return [
                 [
-                    .toggle("Show 2D texture", on: scene.flat, change: { scene.setFlat($0) }),
-                    .toggle("Paint through mesh", on: scene.paintThrough, change: shown ? { scene.setPaintThrough($0) } : nil),
-                    .act("Edit lighting & environment", action: shown ? { scene.openStudio() } : nil),
+                    .toggle(tr("Show 2D texture"), on: scene.flat, change: { scene.setFlat($0) }),
+                    .toggle(tr("Paint through mesh"), on: scene.paintThrough, change: shown ? { scene.setPaintThrough($0) } : nil),
+                    .act(tr("Edit lighting & environment"), action: shown ? { scene.openStudio() } : nil),
                 ],
-                [.act("View in AR", action: { model.viewModelInAR() })],
+                [.act(tr("View in AR"), action: { model.viewModelInAR() })],
             ]
         }
     }

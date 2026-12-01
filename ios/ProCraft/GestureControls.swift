@@ -80,7 +80,7 @@ struct GestureControls: View {
     private var card: some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .circular)
         return VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: "Gesture controls")
+            Text(verbatim: tr("Gesture controls"))
                 .font(.system(size: 24, weight: .bold))
                 .foregroundStyle(ink)
                 .lineLimit(1)
@@ -147,7 +147,7 @@ struct GestureControls: View {
                 .clipShape(RoundedRectangle(cornerRadius: 25, style: .circular))
                 // under General's settings, everything back as it ships
                 if purpose == .general {
-                    Text(verbatim: "Reset to defaults")
+                    Text(verbatim: tr("Reset to defaults"))
                         .font(.system(size: 15))
                         .foregroundStyle(ink)
                         .lineLimit(1)
@@ -156,9 +156,9 @@ struct GestureControls: View {
                         .contentShape(Rectangle())
                         .onTapGesture {
                             model.question = Question(
-                                title: "Reset gesture controls?",
-                                message: "Every gesture goes back to how the app starts out.",
-                                action: "Reset",
+                                title: tr("Reset gesture controls?"),
+                                message: tr("Every gesture goes back to how the app starts out."),
+                                action: tr("Reset"),
                                 icon: nil
                             ) { settings.resetAll() }
                         }
@@ -214,8 +214,8 @@ struct GestureControls: View {
 /// the Pencil's squeeze.
 private func pencilLabel(_ option: GestureOption) -> String {
     switch option.key {
-    case "PEN_DOUBLE_TAP": "Apple Pencil double-tap"
-    case "PEN_SQUEEZE": "Apple Pencil squeeze"
+    case "PEN_DOUBLE_TAP": tr("Apple Pencil double-tap")
+    case "PEN_SQUEEZE": tr("Apple Pencil squeeze")
     default: option.label
     }
 }
@@ -261,7 +261,7 @@ private struct DelayRow: View {
         let span = mostDelay - leastDelay
         let fraction = CGFloat(min(max((seconds - leastDelay) / span, 0), 1))
         HStack(spacing: 0) {
-            Text(verbatim: "Delay")
+            Text(verbatim: tr("Delay"))
                 .font(.system(size: 15))
                 .foregroundStyle(ink)
                 .frame(width: 74, alignment: .leading)

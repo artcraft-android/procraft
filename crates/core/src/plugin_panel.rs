@@ -60,6 +60,37 @@ pub struct PluginPanel {
     pub at: Option<PanelPoint>,
 }
 
+impl PluginPanel {
+    pub(crate) fn localize(&mut self, messages: &crate::i18n::PluginMessages) {
+        crate::i18n::with_languages(|languages| {
+            let translate = |text: &mut String| messages.apply(languages, text);
+            translate(&mut self.title);
+            for row in &mut self.rows {
+                match row {
+                    PanelRow::Text { text } => {
+                        translate(text);
+                        *text = text.chars().filter(|&c| !c.is_control() || c == '\n').take(400).collect();
+                    }
+                    PanelRow::Slider { label, unit, .. } => {
+                        translate(label);
+                        translate(unit);
+                    }
+                    PanelRow::Choice { label, options, .. } => {
+                        translate(label);
+                        options.iter_mut().for_each(translate);
+                    }
+                    PanelRow::Switch { label, .. }
+                    | PanelRow::Button { label }
+                    | PanelRow::Colours { label, .. }
+                    | PanelRow::Brushes { label, .. }
+                    | PanelRow::Keys { label, .. } => translate(label),
+                    PanelRow::Control { .. } => {}
+                }
+            }
+        });
+    }
+}
+
 /// A point in the window, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
 pub struct PanelPoint {
@@ -195,7 +226,9 @@ enum RawRow {
 
 /// Words that show as they are: some, not too many, and no control characters.
 fn plain(text: &str, most: usize) -> bool {
-    !text.trim().is_empty() && text.chars().count() <= most && !text.chars().any(char::is_control)
+    !text.trim().is_empty()
+        && (text.starts_with(crate::i18n::PLUGIN_TEMPLATE) || text.chars().count() <= most)
+        && !text.chars().any(char::is_control)
 }
 
 /// The panel `json` describes, if it holds up: a title, 1 to 16 rows, each with words that show
@@ -238,7 +271,7 @@ fn read_row(
         RawRow::Text { text } => {
             // a few lines: line breaks are the only control characters it may have
             let shows = !text.trim().is_empty()
-                && text.chars().count() <= 400
+                && (text.starts_with(crate::i18n::PLUGIN_TEMPLATE) || text.chars().count() <= 400)
                 && !text.chars().any(|c| c.is_control() && c != '\n');
             shows.then_some(PanelRow::Text { text })?
         }

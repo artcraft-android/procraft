@@ -49,7 +49,7 @@ final class SystemFolders: FolderAccess, @unchecked Sendable {
     }
 
     func writeWhole(location: String, name: String, from: String) throws -> FolderEntry {
-        guard Self.plainName(name) else { throw FolderError.Failed(reason: "\(name) isn't a file's name") }
+        guard Self.plainName(name) else { throw FolderError.Failed(reason: tr("{0} isn't a file's name", name)) }
         return try reaching(location) { folder in
             let target = folder.appendingPathComponent(name)
             let partial = folder.appendingPathComponent(Self.partialName(name))
@@ -74,13 +74,13 @@ final class SystemFolders: FolderAccess, @unchecked Sendable {
                 throw FolderError.Failed(reason: failed.localizedDescription)
             }
             let values = try? target.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-            guard let entry = Self.entry(target, values: values) else { throw FolderError.Failed(reason: "\(name) wasn't written") }
+            guard let entry = Self.entry(target, values: values) else { throw FolderError.Failed(reason: tr("{0} wasn't written", name)) }
             return entry
         }
     }
 
     func readWhole(location: String, name: String, to: String) throws {
-        guard Self.plainName(name) else { throw FolderError.Failed(reason: "\(name) isn't a file's name") }
+        guard Self.plainName(name) else { throw FolderError.Failed(reason: tr("{0} isn't a file's name", name)) }
         try reaching(location) { folder in
             let source = folder.appendingPathComponent(name)
             let target = URL(fileURLWithPath: to)
@@ -106,14 +106,14 @@ final class SystemFolders: FolderAccess, @unchecked Sendable {
     }
 
     func rename(location: String, from: String, to: String) throws -> FolderEntry {
-        guard Self.plainName(from), Self.plainName(to) else { throw FolderError.Failed(reason: "\(to) isn't a file's name") }
+        guard Self.plainName(from), Self.plainName(to) else { throw FolderError.Failed(reason: tr("{0} isn't a file's name", to)) }
         return try reaching(location) { folder in
             let source = folder.appendingPathComponent(from)
             let target = folder.appendingPathComponent(to)
             // never over a file there (names alike but for case are one, as most folders take them)
             let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
             if names.contains(where: { $0 != from && $0.caseInsensitiveCompare(to) == .orderedSame }) {
-                throw FolderError.Failed(reason: "\(to) is there already")
+                throw FolderError.Failed(reason: tr("{0} is there already", to))
             }
             var failure: Error?
             var coordinated: NSError?
@@ -128,7 +128,7 @@ final class SystemFolders: FolderAccess, @unchecked Sendable {
                 throw FolderError.Failed(reason: failed.localizedDescription)
             }
             let values = try? target.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-            guard let entry = Self.entry(target, values: values) else { throw FolderError.Failed(reason: "\(to) wasn't found once renamed") }
+            guard let entry = Self.entry(target, values: values) else { throw FolderError.Failed(reason: tr("{0} wasn't found once renamed", to)) }
             return entry
         }
     }
@@ -142,7 +142,7 @@ final class SystemFolders: FolderAccess, @unchecked Sendable {
     /// `work` on the folder kept as `location`, while the app may reach it.
     private func reaching<T>(_ location: String, _ work: (URL) throws -> T) throws -> T {
         guard let bookmark = Data(base64Encoded: location) else {
-            throw FolderError.Unreachable(reason: "the folder isn't kept as one")
+            throw FolderError.Unreachable(reason: tr("the folder isn't kept as one"))
         }
         var stale = false
         let folder: URL
@@ -159,7 +159,7 @@ final class SystemFolders: FolderAccess, @unchecked Sendable {
         }
         var directory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &directory), directory.boolValue else {
-            throw FolderError.Unreachable(reason: "the folder is gone")
+            throw FolderError.Unreachable(reason: tr("the folder is gone"))
         }
         return try work(folder)
     }

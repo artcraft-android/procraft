@@ -174,13 +174,16 @@ impl Screen {
     /// [`Screen::new`] on backend `backend`; one that isn't the `last` to try fails on any GPU
     /// error, a lost device or a surface it can't show.
     fn on(window: &Arc<Window>, display: &OwnedDisplayHandle, backend: usize, last: bool) -> Result<Screen, String> {
+        use procraft_core::{tr, trf};
+
         // each stage timed in the log: on a slow driver, where a start stopped shows
         let ms = |since: Instant| since.elapsed().as_millis();
         let window = Arc::clone(window);
         let started = Instant::now();
-        let instance =
-            Gpu::instance_for_display(backend, Box::new(display.clone())).ok_or("no such graphics backend")?;
-        let surface = instance.create_surface(Arc::clone(&window)).map_err(|e| format!("the window's surface: {e}"))?;
+        let instance = Gpu::instance_for_display(backend, Box::new(display.clone()))
+            .ok_or_else(|| tr("no such graphics backend"))?;
+        let surface =
+            instance.create_surface(Arc::clone(&window)).map_err(|e| trf("the window's surface: {0}", &[("0", &e)]))?;
         log::info!("the backend's instance and the window's surface made in {} ms", ms(started));
         let gpu = Gpu::for_surface(instance, &surface).map_err(|e| e.to_string())?;
         procraft_core::keep_device(&gpu);
@@ -189,14 +192,17 @@ impl Screen {
         let config = configure(&gpu, &surface, (size.width, size.height), INTERFACE_WIDE);
         log::info!("the window's surface set up in {} ms", ms(configured));
         if !last && config.is_none() {
-            return Err("the window's surface couldn't be set up".to_owned());
+            return Err(tr("the window's surface couldn't be set up").to_owned());
         }
         let format = config.as_ref().map_or(wgpu::TextureFormat::Bgra8Unorm, |c| c.format);
         let interface = Instant::now();
         let renderer = egui_wgpu::Renderer::new(&gpu.device, format, egui_wgpu::RendererOptions::default());
         log::info!("the interface's pipelines made in {} ms", ms(interface));
         if !last && (gpu.errors() > 0 || gpu.is_lost()) {
-            return Err(format!("the interface's pipelines: {} GPU errors, lost {}", gpu.errors(), gpu.is_lost()));
+            return Err(trf(
+                "the interface's pipelines: {0} GPU errors, lost {1}",
+                &[("0", &gpu.errors()), ("1", &gpu.is_lost())],
+            ));
         }
         let ctx = egui::Context::default();
         // Ctrl (⌘) with + - 0 zoom the canvas (the interface's shortcuts), not the whole interface

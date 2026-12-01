@@ -636,7 +636,7 @@ struct FloatingFold: View {
         .frame(width: 40, height: height)
         .contentShape(Rectangle())
         .onTapGesture(perform: onFold)
-        .accessibilityLabel("Fold")
+        .accessibilityLabel(tr("Fold"))
     }
 }
 
@@ -683,7 +683,7 @@ struct FloatingTab: View {
                 }
                 .onEnded { _ in onLetGo() }
         )
-        .accessibilityLabel("\(title), folded")
+        .accessibilityLabel(tr("{0}, folded", title))
         // at the floating windows' size
         .scaleEffect(CGFloat(shown.scale), anchor: .topLeading)
         .offset(x: CGFloat(shown.x), y: CGFloat(shown.y))
@@ -716,22 +716,22 @@ struct EditLayoutHandles: View {
             let chosen = model.chosenLayout()
             ForEach(model.layoutNames(), id: \.self) { layout in
                 Menu(layout == chosen ? "\u{2713} \(layout)" : layout) {
-                    Button("Choose") { model.chooseLayout(layout) }
-                    Button("Rename") {
+                    Button(tr("Choose")) { model.chooseLayout(layout) }
+                    Button(tr("Rename")) {
                         renaming = layout
                         name = layout
                         asking = true
                     }
-                    Button("Delete", role: .destructive) { model.deleteLayout(layout) }
+                    Button(tr("Delete"), role: .destructive) { model.deleteLayout(layout) }
                 }
             }
-            Button("Save Layout") {
+            Button(tr("Save Layout")) {
                 renaming = nil
                 name = model.namedLayouts.nextName()
                 asking = true
             }
         } label: {
-            Text(verbatim: "Layouts")
+            Text(verbatim: tr("Layouts"))
                 .font(.system(size: 17))
                 .foregroundStyle(Pc.accent)
                 .padding(.horizontal, 16)
@@ -749,12 +749,13 @@ struct EditLayoutHandles: View {
             HStack(spacing: 0) {
                 layouts
                 // the windows hidden from their menus come back by Show Hidden
-                let hidden: [(String, () -> Void)] = model.hiddenPieces().isEmpty ? [] : [("Show Hidden", { model.showHiddenPieces() })]
+                let hidden: [(String, () -> Void)] = model.hiddenPieces().isEmpty ? [] : [(tr("Show Hidden"), { model.showHiddenPieces() })]
                 // Collapse to edge: every bar and window against a side into it, or back out
                 let any = model.anyCollapsed()
+                let collapseLabel = any ? tr("Open All") : tr("Collapse All")
                 let collapse: [(String, () -> Void)] =
-                    model.layoutLook.collapse ? [(any ? "Open All" : "Collapse All", { model.collapseAll(!any) })] : []
-                ForEach(hidden + collapse + [("Reset", { model.resetLayout() }), ("Done", { model.doneEditLayout() })], id: \.0) { label, act in
+                    model.layoutLook.collapse ? [(collapseLabel, { model.collapseAll(!any) })] : []
+                ForEach(hidden + collapse + [(tr("Reset"), { model.resetLayout() }), (tr("Done"), { model.doneEditLayout() })], id: \.0) { label, act in
                     Text(verbatim: label)
                         .font(.system(size: 17))
                         .foregroundStyle(Pc.accent)
@@ -771,10 +772,11 @@ struct EditLayoutHandles: View {
         .frame(width: screen.width, height: screen.height, alignment: .topLeading)
         // the name asked for in the app's own alert
         .overlay {
+            let title = renaming == nil ? tr("Save Layout") : tr("Rename Layout")
+            let action = renaming == nil ? tr("Save") : tr("Rename")
+            let content = asking ? AlertContent(title: title, action: action, destructive: false) : nil
             AlertView(
-                content: asking
-                    ? AlertContent(title: renaming == nil ? "Save Layout" : "Rename Layout", action: renaming == nil ? "Save" : "Rename", destructive: false)
-                    : nil,
+                content: content,
                 onCancel: { asking = false },
                 onAction: {
                     if let from = renaming {
@@ -815,7 +817,7 @@ private struct BarOutline: View {
                         .onEnded { _ in model.letGoBar() }
                 )
                 .onTapGesture {}
-                .accessibilityLabel("Move")
+                .accessibilityLabel(tr("Move"))
                 .offset(x: CGFloat(r.x), y: CGFloat(r.y))
         }
     }

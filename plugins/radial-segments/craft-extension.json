@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "io.github.artcraftandroid.radial-segments",
   "name": "Radial symmetry segments",
-  "version": "1.2.0",
+  "version": "1.2.24",
   "holds": ["hooks"],
   "publisher": { "name": "ProCraft" },
   "description": "Radial symmetry makes as many parts as you choose, not only eight.",
@@ -11,5 +11,142 @@
   "hooks": ["radial_segments"],
   "controls": [
     { "key": "parts", "type": "slider", "label": "Segments", "least": 2, "most": 32, "step": 1, "starts": 8 }
-  ]
+  ],
+  "locales": {
+    "ar": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "يقسّم التماثل الشعاعي الرسم إلى عدد القطاعات الذي تختاره.",
+      "Radial symmetry segments": "قطاعات التماثل الشعاعي",
+      "Segments": "القطاعات"
+    },
+    "bn": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "কেন্দ্রভিত্তিক প্রতিসাম্যকে যত ভাগ চান, তত ভাগে ভাগ করুন।",
+      "Radial symmetry segments": "কেন্দ্রভিত্তিক প্রতিসাম্যের ভাগ",
+      "Segments": "ভাগ"
+    },
+    "de": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "Wähle, in wie viele Segmente die Radialsymmetrie die Leinwand unterteilt.",
+      "Radial symmetry segments": "Segmente der Radialsymmetrie",
+      "Segments": "Segmente"
+    },
+    "es": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "Elige cuántos sectores tendrá la simetría radial.",
+      "Radial symmetry segments": "Sectores de simetría radial",
+      "Segments": "Sectores"
+    },
+    "fil": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "Pumili ng bilang ng mga bahagi sa radial na simetriya.",
+      "Radial symmetry segments": "Mga bahagi ng radial na simetriya",
+      "Segments": "Mga bahagi"
+    },
+    "fr": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "Choisissez le nombre de segments de la symétrie radiale.",
+      "Radial symmetry segments": "Segments de symétrie radiale",
+      "Segments": "Segments"
+    },
+    "hi": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "रेडियल सममिति के लिए भागों की संख्या चुनें।",
+      "Radial symmetry segments": "रेडियल सममिति के खंड",
+      "Segments": "सेगमेंट"
+    },
+    "id": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "Tentukan jumlah segmen untuk simetri radial.",
+      "Radial symmetry segments": "Segmen simetri radial",
+      "Segments": "Segmen"
+    },
+    "it": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "Scegli il numero di segmenti della simmetria radiale.",
+      "Radial symmetry segments": "Segmenti della simmetria radiale",
+      "Segments": "Segmenti"
+    },
+    "ja": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "放射状対称の分割数を指定できます。",
+      "Radial symmetry segments": "放射状対称の分割数",
+      "Segments": "セグメント"
+    },
+    "ko": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "방사형 대칭의 분할 수를 지정할 수 있습니다.",
+      "Radial symmetry segments": "방사형 대칭 분할 수",
+      "Segments": "분할"
+    },
+    "mr": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "केंद्राभोवतीच्या सममितीत भागांची संख्या तुम्ही निवडता.",
+      "Radial symmetry segments": "केंद्राभोवतीच्या सममितीचे भाग",
+      "Segments": "भाग"
+    },
+    "ms": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "Pilih bilangan bahagian untuk simetri jejari, selain lapan bahagian lalai.",
+      "Radial symmetry segments": "Segmen simetri jejari",
+      "Segments": "Segmen"
+    },
+    "pa-Guru": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "ਰੇਡੀਅਲ ਸਮਮਿਤੀ ਵਿੱਚ ਜਿੰਨੇ ਚਾਹੋ ਹਿੱਸੇ ਚੁਣੋ।",
+      "Radial symmetry segments": "ਰੇਡੀਅਲ ਸਮਮਿਤੀ ਦੇ ਹਿੱਸੇ",
+      "Segments": "ਹਿੱਸੇ"
+    },
+    "pl": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "Ustaw dowolną liczbę części symetrii promieniowej zamiast domyślnych ośmiu.",
+      "Radial symmetry segments": "Segmenty symetrii promieniowej",
+      "Segments": "Segmenty"
+    },
+    "pt-BR": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "Escolha quantas divisões a simetria radial terá.",
+      "Radial symmetry segments": "Divisões da simetria radial",
+      "Segments": "Divisões"
+    },
+    "ru": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "Задайте число секторов радиальной симметрии.",
+      "Radial symmetry segments": "Секторы радиальной симметрии",
+      "Segments": "Сегменты"
+    },
+    "sw": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "Ulinganifu wa miale unaweza kuwa na idadi yoyote ya sehemu unayochagua.",
+      "Radial symmetry segments": "Sehemu za ulinganifu wa miale",
+      "Segments": "Sehemu"
+    },
+    "ta": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "ஆரச் சமச்சீரில் எத்தனை பகுதிகள் வேண்டுமோ தேர்ந்தெடுக்கலாம்.",
+      "Radial symmetry segments": "ஆரச் சமச்சீர்ப் பகுதிகள்",
+      "Segments": "பகுதிகள்"
+    },
+    "te": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "కేంద్ర సౌష్టవంలో కావాల్సినన్ని భాగాలను ఎంచుకోవచ్చు.",
+      "Radial symmetry segments": "కేంద్ర సౌష్టవ భాగాలు",
+      "Segments": "భాగాలు"
+    },
+    "th": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "เลือกจำนวนส่วนของสมมาตรแบบรัศมีได้ตามต้องการ",
+      "Radial symmetry segments": "จำนวนส่วนสมมาตรรัศมี",
+      "Segments": "จำนวนส่วน"
+    },
+    "tr": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "Radyal simetriyi istediğiniz sayıda dilime bölebilirsiniz.",
+      "Radial symmetry segments": "Radyal simetri dilimleri",
+      "Segments": "Dilimler"
+    },
+    "uk": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "Задайте потрібну кількість секторів радіальної симетрії.",
+      "Radial symmetry segments": "Сектори радіальної симетрії",
+      "Segments": "Сектори"
+    },
+    "ur": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "شعاعی تقارن میں جتنے حصے چاہیں مقرر کریں۔",
+      "Radial symmetry segments": "شعاعی تقارن کے حصے",
+      "Segments": "حصے"
+    },
+    "vi": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "Bạn có thể chọn số phần đối xứng hướng tâm tùy ý.",
+      "Radial symmetry segments": "Số phần đối xứng hướng tâm",
+      "Segments": "Số phần"
+    },
+    "zh-Hans": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "可自行选择径向对称的分段数。",
+      "Radial symmetry segments": "径向对称分段",
+      "Segments": "分段数"
+    },
+    "zh-Hant": {
+      "Radial symmetry makes as many parts as you choose, not only eight.": "可自行選擇徑向對稱的分段數。",
+      "Radial symmetry segments": "徑向對稱分段",
+      "Segments": "分段數"
+    }
+  }
 }

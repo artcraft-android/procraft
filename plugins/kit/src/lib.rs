@@ -22,6 +22,17 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
+/// An English message the app can look up in the plugin's manifest when it shows it.
+#[macro_export]
+macro_rules! message {
+    ($source:literal) => {
+        $source
+    };
+    ($source:literal, $($arg:expr),+ $(,)?) => {
+        $crate::app::message_with($source, &[$(&$arg as &dyn core::fmt::Display),+])
+    };
+}
+
 /// A plugin's controls, by their place in its manifest, each as the app last told it (the app
 /// tells every one when the plugin starts, and again whenever one is moved).
 pub struct Controls<const N: usize>([AtomicU32; N]);

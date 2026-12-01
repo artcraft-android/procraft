@@ -5,6 +5,8 @@
 //! feedback sounds and tap assistance; and, on a computer of several GPUs, which to draw with.
 //! Kept with the Prefs tab's.
 
+use procraft_core::tr;
+
 use crate::scroll::ScrollArea;
 use egui::{Align2, Color32, Id, Order, Rect, Sense, Stroke, UiBuilder, Vec2, pos2, vec2};
 
@@ -87,60 +89,68 @@ const GROUPS: [(&str, &[Row]); 5] = [
         &[
             Row::Toggle(
                 Setting::OrientationMemory,
-                "Canvas Orientation Memory",
-                "An artwork opens zoomed and turned as it was left.",
+                procraft_core::message!("Canvas Orientation Memory"),
+                procraft_core::message!("An artwork opens zoomed and turned as it was left."),
             ),
             Row::Toggle(
                 Setting::FitInside,
-                "Fit Canvas Inside Interface",
-                "A fitted canvas keeps clear of the top bar and the sidebar.",
+                procraft_core::message!("Fit Canvas Inside Interface"),
+                procraft_core::message!("A fitted canvas keeps clear of the top bar and the sidebar."),
             ),
         ],
     ),
     (
         "",
         &[
-            Row::Toggle(Setting::NoTimeLapse, "Disable Time-lapse", "New artworks don't record their time-lapse."),
+            Row::Toggle(
+                Setting::NoTimeLapse,
+                procraft_core::message!("Disable Time-lapse"),
+                procraft_core::message!("New artworks don't record their time-lapse."),
+            ),
             Row::Toggle(
                 Setting::SimplifiedUndos,
-                "Simplified Undos",
-                "Strokes made in an adjustment undo together once it is left.",
+                procraft_core::message!("Simplified Undos"),
+                procraft_core::message!("Strokes made in an adjustment undo together once it is left."),
             ),
         ],
     ),
     (
-        "Maximum Speed Distance",
-        &[Row::SpeedDistance("How far the pen moves before a brush's speed dynamics count it as fast.")],
+        procraft_core::message!("Maximum Speed Distance"),
+        &[Row::SpeedDistance(procraft_core::message!(
+            "How far the pen moves before a brush's speed dynamics count it as fast."
+        ))],
     ),
     (
-        "Drag and Drop export",
+        procraft_core::message!("Drag and Drop export"),
         &[
-            Row::Choice(Pick::DragFormat, "Preferred file format"),
-            Row::Choice(Pick::DragImageFormat, "Preferred image format"),
+            Row::Choice(Pick::DragFormat, procraft_core::message!("Preferred file format")),
+            Row::Choice(Pick::DragImageFormat, procraft_core::message!("Preferred image format")),
         ],
     ),
     (
-        "Accessibility",
+        procraft_core::message!("Accessibility"),
         &[
             Row::Toggle(
                 Setting::TouchCompanion,
-                "Single Touch Gestures Companion",
-                "A floating bar of undo, redo, zoom, move and fit for one finger.",
+                procraft_core::message!("Single Touch Gestures Companion"),
+                procraft_core::message!("A floating bar of undo, redo, zoom, move and fit for one finger."),
             ),
             Row::Toggle(
                 Setting::ColourNames,
-                "Color Description Notifications",
-                "A message names the colour once it stops changing.",
+                procraft_core::message!("Color Description Notifications"),
+                procraft_core::message!("A message names the colour once it stops changing."),
             ),
             Row::Toggle(
                 Setting::FeedbackSounds,
-                "Feedback Sounds",
-                "Undo, redo, tools and panels click as they are used.",
+                procraft_core::message!("Feedback Sounds"),
+                procraft_core::message!("Undo, redo, tools and panels click as they are used."),
             ),
             Row::Toggle(
                 Setting::TapAssistance,
-                "Tap Assistance - Initial Touch Location Support",
-                "A tap lands where the finger first touched, even if it drifts before lifting.",
+                procraft_core::message!("Tap Assistance - Initial Touch Location Support"),
+                procraft_core::message!(
+                    "A tap lands where the finger first touched, even if it drifts before lifting."
+                ),
             ),
         ],
     ),
@@ -178,12 +188,20 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs) -> Option<Said> {
                 ui.add_space(MARGIN);
                 let (title, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
                 let inner = title.shrink2(vec2(MARGIN, 0.0));
-                text(ui.painter(), inner.left_center(), Align2::LEFT_CENTER, "ProCraft", 30.0, Weight::Bold, argb(INK));
+                text(
+                    ui.painter(),
+                    inner.left_center(),
+                    Align2::LEFT_CENTER,
+                    tr("ProCraft"),
+                    30.0,
+                    Weight::Bold,
+                    argb(INK),
+                );
                 let done = text(
                     ui.painter(),
                     inner.right_center() - vec2(8.0, 0.0),
                     Align2::RIGHT_CENTER,
-                    "Done",
+                    tr("Done"),
                     17.0,
                     Weight::Regular,
                     argb(BLUE),
@@ -194,7 +212,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs) -> Option<Said> {
                 for (k, (heading, rows)) in GROUPS.iter().enumerate() {
                     ui.add_space(24.0);
                     let (h, _) = ui.allocate_exact_size(vec2(width, 16.0), Sense::hover());
-                    let words = heading.to_uppercase();
+                    let words = tr(heading).to_uppercase();
                     text(
                         ui.painter(),
                         h.left_center() + vec2(MARGIN + 16.0, 0.0),
@@ -240,7 +258,7 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs) -> Option<Said> {
                     ui.painter(),
                     pos2(row.left() + 16.0, cy),
                     Align2::LEFT_CENTER,
-                    "Licenses",
+                    tr("Licenses"),
                     17.0,
                     Weight::Regular,
                     argb(INK),
@@ -267,8 +285,8 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs) -> Option<Said> {
 }
 
 /// What a row says under its name or slider, wrapped `width` wide.
-fn detail(ui: &egui::Ui, words: &str, width: f32) -> std::sync::Arc<egui::Galley> {
-    crate::look::wrapped(ui.painter(), words, 13.0, Weight::Regular, argb(DIM), width)
+fn detail(ui: &egui::Ui, words: &str, width: f32) -> crate::look::TextLayout {
+    crate::look::wrapped(ui.painter(), tr(words), 13.0, Weight::Regular, argb(DIM), width)
 }
 
 /// How tall `row` is, `width` wide.
@@ -288,7 +306,7 @@ fn row_height(ui: &egui::Ui, row: &Row, width: f32) -> f32 {
 fn choice_menu(ui: &egui::Ui, value: Rect, options: &[&str], chosen: usize, close: &mut bool) -> Option<usize> {
     let widest = options
         .iter()
-        .map(|o| ui.painter().layout_no_wrap((*o).into(), Weight::Regular.font(17.0), argb(INK)).size().x)
+        .map(|o| crate::look::layout_no_wrap(ui.painter(), (*o).into(), Weight::Regular.font(17.0), argb(INK)).size().x)
         .fold(0.0, f32::max);
     let size = vec2((widest + 24.0).max(112.0), 8.0 + 48.0 * options.len() as f32 + 8.0);
     let menu = Rect::from_min_size(value.left_bottom(), size);
@@ -333,9 +351,9 @@ fn draw_row(ui: &egui::Ui, row: &Row, at: Rect, prefs: &mut Prefs, id: (usize, u
         Row::Toggle(setting, name, what) => {
             let words =
                 Rect::from_min_max(at.min + vec2(16.0, 10.0), pos2(at.right() - 16.0 - 63.0 - 12.0, at.bottom()));
-            text(ui.painter(), words.min, Align2::LEFT_TOP, name, 17.0, Weight::Regular, argb(INK));
+            text(ui.painter(), words.min, Align2::LEFT_TOP, tr(name), 17.0, Weight::Regular, argb(INK));
             let galley = detail(ui, what, words.width());
-            ui.painter().galley(words.min + vec2(0.0, 21.0), galley, argb(DIM));
+            crate::look::draw_layout(ui.painter(), words.min + vec2(0.0, 21.0), galley, argb(DIM));
             let on = *setting.of(prefs);
             crate::transform::switch(ui, pos2(at.right() - 16.0 - 63.0, at.center().y - 14.0), on, ("settings", id));
             if ui.interact(at, ui.scope_id().with(("settings row", id)), Sense::click()).clicked() {
@@ -371,7 +389,7 @@ fn draw_row(ui: &egui::Ui, row: &Row, at: Rect, prefs: &mut Prefs, id: (usize, u
             painter.line_segment([pos2(x0, y), pos2(x, y)], Stroke::new(4.0, argb(BLUE)));
             painter.circle_filled(pos2(x, y), r, Color32::WHITE);
             let galley = detail(ui, what, slider.width());
-            painter.galley(pos2(slider.left(), slider.bottom()), galley, argb(DIM));
+            crate::look::draw_layout(painter, pos2(slider.left(), slider.bottom()), galley, argb(DIM));
             changed
         }
         Row::Choice(pick, name) => {
@@ -410,13 +428,16 @@ fn choice(ui: &egui::Ui, at: Rect, name: &str, options: &[&str], chosen: usize, 
 }
 
 /// What the Graphics group says under its row.
-const GPU_NOTE: &str = "ProCraft draws with it from its next start. Automatic takes the graphics card, unless it is \
-                        an old or entry-level one and the computer's own graphics are recent.";
+const GPU_NOTE: &str = procraft_core::message!(
+    "ProCraft draws with it from its next start. Automatic takes the graphics card, unless it is \
+                        an old or entry-level one and the computer's own graphics are recent."
+);
 
 /// The GPU choice's options for `gpus`: Automatic (naming the GPU it takes), then each by name.
 fn gpu_options(gpus: &[procraft_gpu::wgpu::AdapterInfo]) -> Vec<String> {
     let best = procraft_gpu::best_gpu(gpus).and_then(|i| gpus.get(i));
-    let automatic = best.map_or_else(|| "Automatic".to_owned(), |g| format!("Automatic ({})", g.name));
+    let automatic =
+        best.map_or_else(|| tr("Automatic").to_owned(), |g| procraft_core::trf("Automatic ({0})", &[("0", &g.name)]));
     std::iter::once(automatic).chain(gpus.iter().map(|g| g.name.clone())).collect()
 }
 
@@ -437,18 +458,18 @@ fn gpu_group(ui: &mut egui::Ui, width: f32, prefs: &mut Prefs, gpus: &[procraft_
     ui.add_space(24.0);
     let (h, _) = ui.allocate_exact_size(vec2(width, 16.0), Sense::hover());
     let heading = h.left_center() + vec2(MARGIN + 16.0, 0.0);
-    text(ui.painter(), heading, Align2::LEFT_CENTER, "GRAPHICS", 13.0, Weight::Regular, argb(DIM));
+    text(ui.painter(), heading, Align2::LEFT_CENTER, tr("GRAPHICS"), 13.0, Weight::Regular, argb(DIM));
     ui.add_space(6.0);
     let (group, _) = ui.allocate_exact_size(vec2(width, 14.0 + 21.0 + 14.0), Sense::hover());
     let group = group.shrink2(vec2(MARGIN, 0.0));
     ui.painter().rect_filled(group, 12, argb(GROUP));
     let options = gpu_options(gpus);
     let names: Vec<&str> = options.iter().map(String::as_str).collect();
-    let tapped = choice(ui, group, "Draw With", &names, gpu_chosen(gpus, prefs.gpu), (GROUPS.len(), 0));
+    let tapped = choice(ui, group, tr("Draw With"), &names, gpu_chosen(gpus, prefs.gpu), (GROUPS.len(), 0));
     ui.add_space(6.0);
-    let note = detail(ui, GPU_NOTE, width - 2.0 * MARGIN - 32.0);
+    let note = detail(ui, tr(GPU_NOTE), width - 2.0 * MARGIN - 32.0);
     let (under, _) = ui.allocate_exact_size(vec2(width, note.size().y), Sense::hover());
-    ui.painter().galley(under.min + vec2(MARGIN + 16.0, 0.0), note, argb(DIM));
+    crate::look::draw_layout(ui.painter(), under.min + vec2(MARGIN + 16.0, 0.0), note, argb(DIM));
     let Some(option) = tapped else { return false };
     let picked = gpu_picked(gpus, option);
     if picked == prefs.gpu {

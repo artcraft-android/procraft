@@ -78,8 +78,8 @@ struct RecentArtworkWidget: Widget {
         StaticConfiguration(kind: "RecentArtwork", provider: RecentArtworkProvider()) { entry in
             RecentArtworkWidgetView(entry: entry)
         }
-        .configurationDisplayName("Recent artwork")
-        .description("Opens ProCraft at the artwork you worked on last.")
+        .configurationDisplayName(LocalizedStringKey("Recent artwork"))
+        .description(LocalizedStringKey("Opens ProCraft at the artwork you worked on last."))
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
         .contentMarginsDisabled()
     }

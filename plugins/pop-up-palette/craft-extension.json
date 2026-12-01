@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "io.github.artcraftandroid.pop-up-palette",
   "name": "Pop-up palette",
-  "version": "1.0.0",
+  "version": "1.0.24",
   "holds": ["hooks"],
   "publisher": { "name": "ProCraft" },
   "description": "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.",
@@ -22,5 +22,223 @@
   ],
   "actions": [
     { "key": "open", "label": "Pop-up palette", "place": "pen" }
-  ]
+  ],
+  "locales": {
+    "ar": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "تظهر حلقة من أحدث ألوانك وفرشك عند موضع القلم. عيّن \"لوحة الألوان المنبثقة\" لزر قلم من التفضيلات، في قسم \"أزرار القلم\"، ثم انقر على اللون أو الفرشاة التي تريدها.",
+      "Close once one is picked": "إغلاق بعد الاختيار",
+      "None": "بلا",
+      "Pop-up palette": "لوحة الألوان المنبثقة",
+      "Recent brushes": "الفرش الأخيرة",
+      "Recent colours": "الألوان الأخيرة"
+    },
+    "bn": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "কলমের কাছে সাম্প্রতিক রং ও ব্রাশের একটি বৃত্ত খোলে। পছন্দ > কলমের বোতাম থেকে একটি বোতামে \"পপআপ প্যালেট\" দিন। তারপর পছন্দের রং বা ব্রাশে ট্যাপ করুন।",
+      "Close once one is picked": "বেছে নিলেই বন্ধ করুন",
+      "None": "কিছু নেই",
+      "Pop-up palette": "পপআপ প্যালেট",
+      "Recent brushes": "সাম্প্রতিক ব্রাশ",
+      "Recent colours": "সাম্প্রতিক রং"
+    },
+    "de": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "Öffnet eine runde Palette mit zuletzt verwendeten Farben und Pinseln an der Stiftposition. Weise unter Einst. > Stifttasten einer Taste die Pop-up-Palette zu und tippe dort auf eine Farbe oder einen Pinsel.",
+      "Close once one is picked": "Nach Auswahl schließen",
+      "None": "Ohne",
+      "Pop-up palette": "Pop-up-Palette",
+      "Recent brushes": "Zuletzt verwendete Pinsel",
+      "Recent colours": "Zuletzt verwendete Farben"
+    },
+    "es": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "Abre un anillo de colores y pinceles recientes en la posición del lápiz. En Ajustes > Botones del lápiz, asigna la paleta emergente a un botón. Toca un color o un pincel del anillo para usarlo.",
+      "Close once one is picked": "Cerrar al elegir",
+      "None": "Ninguno",
+      "Pop-up palette": "Paleta emergente",
+      "Recent brushes": "Pinceles recientes",
+      "Recent colours": "Colores recientes"
+    },
+    "fil": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "Lumalabas sa dulo ng pen ang bilog ng mga huli mong kulay at brush. Italaga ang \"Pop-up na paleta\" sa isang button sa Mga setting > Mga button ng pen. I-tap ang kulay o brush sa bilog para gamitin ito.",
+      "Close once one is picked": "Isara pagkatapos pumili",
+      "None": "Wala",
+      "Pop-up palette": "Pop-up na paleta",
+      "Recent brushes": "Mga huling ginamit na brush",
+      "Recent colours": "Mga huling ginamit na kulay"
+    },
+    "fr": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "Ouvrez au niveau du stylet une palette circulaire de pinceaux et de couleurs récents. Dans Préfs > Boutons du stylet, assignez Palette contextuelle à un bouton, puis touchez une couleur ou un pinceau pour le sélectionner.",
+      "Close once one is picked": "Fermer après la sélection",
+      "None": "Aucun",
+      "Pop-up palette": "Palette contextuelle",
+      "Recent brushes": "Pinceaux récents",
+      "Recent colours": "Couleurs récentes"
+    },
+    "hi": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "हाल के रंगों और ब्रश का गोल पैलेट पेन की जगह पर खुलता है। 'सेटिंग्स > पेन बटन' में किसी बटन को 'पॉप-अप पैलेट' असाइन करें। फिर पैलेट में किसी रंग या ब्रश को टैप करें।",
+      "Close once one is picked": "चुनते ही बंद करें",
+      "None": "कोई नहीं",
+      "Pop-up palette": "पॉप-अप पैलेट",
+      "Recent brushes": "हाल के ब्रश",
+      "Recent colours": "हाल के रंग"
+    },
+    "id": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "Palet melingkar menampilkan warna dan kuas yang terakhir dipakai di posisi pena. Atur tombol pena ke Palet Pop-up di Preferensi > Tombol Pena, lalu ketuk warna atau kuas yang ingin dipakai.",
+      "Close once one is picked": "Tutup setelah salah satu dipilih",
+      "None": "Tidak ada",
+      "Pop-up palette": "Palet Pop-up",
+      "Recent brushes": "Kuas terakhir dipakai",
+      "Recent colours": "Warna terakhir dipakai"
+    },
+    "it": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "Una palette circolare dei colori e dei pennelli recenti si apre accanto alla punta della penna. In Preferenze > Pulsanti penna, assegna Palette a comparsa a un pulsante e poi tocca il colore o il pennello da usare.",
+      "Close once one is picked": "Chiudi dopo la selezione",
+      "None": "Nessuno",
+      "Pop-up palette": "Palette a comparsa",
+      "Recent brushes": "Pennelli recenti",
+      "Recent colours": "Colori recenti"
+    },
+    "ja": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "ペン先の位置で、最近使った色とブラシを円形に表示します。「環境設定 > ペンボタン」でボタンに「ポップアップパレット」を割り当て、使いたい色やブラシをタップします。",
+      "Close once one is picked": "選択したら閉じる",
+      "None": "なし",
+      "Pop-up palette": "ポップアップパレット",
+      "Recent brushes": "最近使ったブラシ",
+      "Recent colours": "最近使った色"
+    },
+    "ko": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "최근 사용한 색과 브러시가 펜 위치에 원형으로 표시됩니다. '환경 설정 > 펜 버튼'에서 버튼에 '팝업 팔레트'를 지정한 후 원하는 색이나 브러시를 탭하세요.",
+      "Close once one is picked": "선택 후 닫기",
+      "None": "없음",
+      "Pop-up palette": "팝업 팔레트",
+      "Recent brushes": "최근 사용한 브러시",
+      "Recent colours": "최근 사용한 색"
+    },
+    "mr": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "पेन जिथे आहे तिथे अलीकडील रंग आणि ब्रशचे वर्तुळ उघडते. प्राधान्ये > पेनची बटणे येथे एखाद्या बटणासाठी झटपट पॅलेट निवडा. मग हवा तो रंग किंवा ब्रश टॅप करा.",
+      "Close once one is picked": "निवडल्यानंतर बंद करा",
+      "None": "काहीही नाही",
+      "Pop-up palette": "झटपट पॅलेट",
+      "Recent brushes": "अलीकडील ब्रश",
+      "Recent colours": "अलीकडील रंग"
+    },
+    "ms": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "Palet berbentuk gelang memaparkan warna dan berus yang baru digunakan di kedudukan stilus. Dalam Keutamaan > Butang stilus, tetapkan Palet timbul pada satu butang. Ketik warna atau berus untuk memilihnya.",
+      "Close once one is picked": "Tutup selepas pilihan dibuat",
+      "None": "Tiada",
+      "Pop-up palette": "Palet timbul",
+      "Recent brushes": "Berus terkini",
+      "Recent colours": "Warna terkini"
+    },
+    "pa-Guru": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "ਪੈੱਨ ਕੋਲ ਹਾਲੀਆ ਰੰਗਾਂ ਅਤੇ ਬੁਰਸ਼ਾਂ ਦਾ ਗੋਲ ਮੀਨੂ ਖੁੱਲ੍ਹਦਾ ਹੈ। ਸੈਟਿੰਗਾਂ ਵਿੱਚ ਪੈੱਨ ਬਟਨਾਂ ਤੋਂ ਕਿਸੇ ਬਟਨ ਲਈ ਪੌਪ-ਅੱਪ ਪੈਲੇਟ ਚੁਣੋ। ਫਿਰ ਵਰਤਣ ਲਈ ਰੰਗ ਜਾਂ ਬੁਰਸ਼ ਦਬਾਓ।",
+      "Close once one is picked": "ਚੋਣ ਹੁੰਦੇ ਹੀ ਬੰਦ ਕਰੋ",
+      "None": "ਕੋਈ ਨਹੀਂ",
+      "Pop-up palette": "ਪੌਪ-ਅੱਪ ਪੈਲੇਟ",
+      "Recent brushes": "ਹਾਲੀਆ ਬੁਰਸ਼",
+      "Recent colours": "ਹਾਲੀਆ ਰੰਗ"
+    },
+    "pl": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "Paleta wyświetla ostatnie kolory i pędzle w okręgu pod rysikiem. W zakładce Ustaw. otwórz Przyciski rysika i przypisz Wyskakującą paletę do przycisku. Stuknij kolor lub pędzel, aby go wybrać.",
+      "Close once one is picked": "Zamknij po wybraniu",
+      "None": "Brak",
+      "Pop-up palette": "Wyskakująca paleta",
+      "Recent brushes": "Ostatnie pędzle",
+      "Recent colours": "Ostatnie kolory"
+    },
+    "pt-BR": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "Um anel de cores e pincéis recentes que se abre na posição da caneta. Em Preferências > Botões da caneta, atribua Paleta pop-up a um botão. Toque em uma cor ou pincel para selecionar.",
+      "Close once one is picked": "Fechar após a seleção",
+      "None": "Nenhum",
+      "Pop-up palette": "Paleta pop-up",
+      "Recent brushes": "Pincéis recentes",
+      "Recent colours": "Cores recentes"
+    },
+    "ru": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "Кольцо с недавними цветами и кистями открывается у кончика пера. В разделе \"Настройки > Кнопки пера\" назначьте всплывающую палитру на кнопку. В кольце коснитесь нужного цвета или кисти.",
+      "Close once one is picked": "Закрывать после выбора",
+      "None": "Нет",
+      "Pop-up palette": "Всплывающая палитра",
+      "Recent brushes": "Недавние кисти",
+      "Recent colours": "Недавние цвета"
+    },
+    "sw": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "Pete ya rangi na brashi ulizotumia karibuni hufunguka kwenye ncha ya kalamu. Katika Mipangilio > Vitufe vya kalamu, weka kitufe kifungue Paleti ibukizi. Kisha gusa rangi au brashi ili kuitumia.",
+      "Close once one is picked": "Funga baada ya kuchagua",
+      "None": "Hakuna",
+      "Pop-up palette": "Paleti ibukizi",
+      "Recent brushes": "Brashi za karibuni",
+      "Recent colours": "Rangi za karibuni"
+    },
+    "ta": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "அண்மையில் பயன்படுத்திய நிறங்களும் தூரிகைகளும் பேனா இருக்கும் இடத்தில் வளையமாகத் தோன்றும். அமைவு > பேனா பொத்தான்களில் ஒரு பொத்தானுக்கு மிதக்கும் நிறத்தட்டு செயலை ஒதுக்குங்கள். பின்னர் நிறத்தையோ தூரிகையையோ தொட்டுப் பயன்படுத்துங்கள்.",
+      "Close once one is picked": "தேர்வு செய்ததும் மூடு",
+      "None": "எதுவுமில்லை",
+      "Pop-up palette": "மிதக்கும் நிறத்தட்டு",
+      "Recent brushes": "அண்மைய தூரிகைகள்",
+      "Recent colours": "அண்மைய நிறங்கள்"
+    },
+    "te": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "ఇటీవల వాడిన రంగులు, బ్రష్‌లు పెన్ దగ్గర వలయంలా కనిపిస్తాయి. సెట్టింగ్‌లు > పెన్ బటన్‌లలో ఒక బటన్‌కు పాప్-అప్ ప్యాలెట్‌ను కేటాయించండి. తర్వాత కావాల్సిన రంగు లేదా బ్రష్‌ను తాకండి.",
+      "Close once one is picked": "ఎంచుకోగానే మూసివేయి",
+      "None": "ఏదీ లేదు",
+      "Pop-up palette": "పాప్-అప్ ప్యాలెట్",
+      "Recent brushes": "ఇటీవలి బ్రష్‌లు",
+      "Recent colours": "ఇటీవలి రంగులు"
+    },
+    "th": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "วงล้อสีและแปรงที่ใช้ล่าสุดจะเปิดตรงตำแหน่งปากกา ตั้งปุ่มปากกาเป็นจานสีป๊อปอัปในเมนูตั้งค่า > ปุ่มปากกา แล้วแตะสีหรือแปรงที่ต้องการ",
+      "Close once one is picked": "ปิดหลังเลือก",
+      "None": "ไม่มี",
+      "Pop-up palette": "จานสีป๊อปอัป",
+      "Recent brushes": "แปรงที่ใช้ล่าสุด",
+      "Recent colours": "สีที่ใช้ล่าสุด"
+    },
+    "tr": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "Son kullandığınız renk ve fırçalardan oluşan halka kalem ucunun yanında açılır. Ayarlar > Kalem düğmeleri bölümünde bir düğmeyi Açılır Palet'e atayın. Açıldığında bir renge ya da fırçaya dokunun.",
+      "Close once one is picked": "Seçimden sonra kapat",
+      "None": "Yok",
+      "Pop-up palette": "Açılır palet",
+      "Recent brushes": "Son kullanılan fırçalar",
+      "Recent colours": "Son kullanılan renkler"
+    },
+    "uk": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "Кільце останніх кольорів і пензлів відкривається біля пера. У налаштуваннях кнопок пера призначте одній із них \"Спливна палітра\", а тоді торкніться потрібного кольору чи пензля.",
+      "Close once one is picked": "Закривати після вибору",
+      "None": "Немає",
+      "Pop-up palette": "Спливна палітра",
+      "Recent brushes": "Останні пензлі",
+      "Recent colours": "Останні кольори"
+    },
+    "ur": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "حالیہ رنگوں اور برشوں کا حلقہ قلم کی جگہ پر کھلتا ہے۔ ترجیحات > قلم کے بٹن میں کسی بٹن کو پاپ اپ پیلیٹ پر مقرر کریں، پھر مطلوبہ رنگ یا برش کو چھوئیں۔",
+      "Close once one is picked": "چننے کے بعد بند کریں",
+      "None": "کوئی نہیں",
+      "Pop-up palette": "پاپ اپ پیلیٹ",
+      "Recent brushes": "حالیہ برش",
+      "Recent colours": "حالیہ رنگ"
+    },
+    "vi": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "Vòng màu và cọ vừa dùng mở tại vị trí bút. Trong Cài đặt > Nút bút, gán Bảng màu bật lên cho một nút, rồi chạm màu hoặc cọ để chọn.",
+      "Close once one is picked": "Đóng sau khi chọn",
+      "None": "Không",
+      "Pop-up palette": "Bảng màu bật lên",
+      "Recent brushes": "Cọ vừa dùng",
+      "Recent colours": "Màu vừa dùng"
+    },
+    "zh-Hans": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "在笔的位置弹出一个环形菜单，显示最近使用的颜色和笔刷。在偏好设置 > 笔按钮中将某个按钮设为弹出调色板，再轻点所需的颜色或笔刷。",
+      "Close once one is picked": "选定后关闭",
+      "None": "无",
+      "Pop-up palette": "弹出调色板",
+      "Recent brushes": "最近使用的笔刷",
+      "Recent colours": "最近使用的颜色"
+    },
+    "zh-Hant": {
+      "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.": "在筆的位置彈出一個環形選單，顯示最近使用的顏色和筆刷。在偏好設定 > 觸控筆按鈕中將某個按鈕設為彈出調色盤，再輕點所需的顏色或筆刷。",
+      "Close once one is picked": "選定後關閉",
+      "None": "無",
+      "Pop-up palette": "彈出調色盤",
+      "Recent brushes": "最近使用的筆刷",
+      "Recent colours": "最近使用的顏色"
+    }
+  }
 }

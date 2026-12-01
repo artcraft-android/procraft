@@ -2,6 +2,8 @@
 //! down: Cut, Copy, Copy All, Duplicate, Cut & Paste and Paste, a little below the middle of the
 //! window; a tap off it or its ✕ closes it.
 
+use procraft_core::tr;
+
 use egui::{Align2, Id, Order, Rect, Sense, pos2, vec2};
 
 use crate::icons::{self, Icon};
@@ -52,7 +54,7 @@ pub fn show(ctx: &egui::Context, look: &mut Look, can_paste: bool) -> Option<Cho
         let grabber = Rect::from_center_size(pos2(panel.center().x, panel.top() + 5.0 + 2.0), vec2(40.0, 4.0));
         painter.rect_filled(grabber, 2, argb(GRABBER));
         let title = pos2(panel.left() + 18.0, panel.top() + 12.0);
-        text(painter, title, Align2::LEFT_TOP, "Copy & Paste", 22.0, Weight::Bold, argb(TITLE_INK));
+        text(painter, title, Align2::LEFT_TOP, tr("Copy & Paste"), 22.0, Weight::Bold, argb(TITLE_INK));
         let close = Rect::from_min_size(panel.min + vec2(453.0, 6.0), vec2(40.0, 40.0));
         painter.circle_filled(close.center(), 20.0, argb(CLOSE_FILL));
         look.icon(ui, &icons::CROSS, close.center(), 18.0, argb(BUTTON_INK));
@@ -60,12 +62,12 @@ pub fn show(ctx: &egui::Context, look: &mut Look, can_paste: bool) -> Option<Cho
             chosen = Some(Choice::Close);
         }
         let buttons: [(&Icon, &str, Choice, bool); 6] = [
-            (&icons::COPY_CUT, "Cut", Choice::Cut, true),
-            (&icons::COPY_ONE, "Copy", Choice::Copy, true),
-            (&icons::COPY_ALL, "Copy All", Choice::CopyAll, true),
-            (&icons::COPY_DUPLICATE, "Duplicate", Choice::Duplicate, true),
-            (&icons::CUT_PASTE, "Cut & Paste", Choice::CutAndPaste, true),
-            (&icons::PASTE_DOWN, "Paste", Choice::Paste, can_paste),
+            (&icons::COPY_CUT, tr("Cut"), Choice::Cut, true),
+            (&icons::COPY_ONE, tr("Copy"), Choice::Copy, true),
+            (&icons::COPY_ALL, tr("Copy All"), Choice::CopyAll, true),
+            (&icons::COPY_DUPLICATE, tr("Duplicate"), Choice::Duplicate, true),
+            (&icons::CUT_PASTE, tr("Cut & Paste"), Choice::CutAndPaste, true),
+            (&icons::PASTE_DOWN, tr("Paste"), Choice::Paste, can_paste),
         ];
         for (i, (icon, label, choice, enabled)) in buttons.into_iter().enumerate() {
             let rect = Rect::from_min_size(panel.min + vec2(BUTTON.0 * i as f32, 48.0), vec2(BUTTON.0, BUTTON.1));

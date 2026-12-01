@@ -14,6 +14,7 @@ include:
     enable: ${PROCRAFT_WIDGET}
 options:
   bundleIdPrefix: io.github.artcraftandroid
+  preGenCommand: bash localize.sh
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
@@ -44,13 +45,18 @@ targets:
       - path: ../android/app/src/main/assets/licenses.txt
         buildPhase: resources
       # its page in the system's Settings
-      - path: Settings.bundle
+      - path: Generated/Localizations/Settings.bundle
         type: folder
+        buildPhase: resources
+      - path: Generated/Localizations/App
         buildPhase: resources
       # the app's picture, for About
       - path: ../android/app/src/main/res/drawable-nodpi/procraft_mark.png
         buildPhase: resources
     preBuildScripts:
+      - name: App localizations
+        script: bash "$PROJECT_DIR/localize.sh" "$PROJECT_DIR/Generated/Localizations" app
+        basedOnDependencyAnalysis: false
       - name: The core and its bindings (Rust)
         script: bash "$PROJECT_DIR/build-rust.sh"
         basedOnDependencyAnalysis: false
@@ -58,6 +64,7 @@ targets:
       path: Generated/Info.plist
       properties:
         CFBundleDisplayName: ProCraft
+        CFBundleLocalizations: [en, ar, bn, de, es, es-419, es-ES, fil, fr, hi, id, it, ja, ko, mr, ms, pa-Guru, pl, pt-BR, ru, sw, ta, te, th, tr, uk, ur, vi, zh-Hans, zh-Hant]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false

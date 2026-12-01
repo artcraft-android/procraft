@@ -16,7 +16,7 @@ const ORDER_FILE: &str = "order.txt";
 /// run of the app (its process) makes it: the folder isn't an artwork until it goes, and one left by
 /// a run that has ended (the app stopped mid-import) is taken away when the gallery next opens.
 const IMPORTING: &str = "import.run";
-const UNTITLED: &str = "Untitled Artwork";
+const UNTITLED: &str = crate::message!("Untitled Artwork");
 const STACK: &str = "Stack";
 /// The stack the gallery's recovery puts what it finds in.
 const RECOVERED: &str = "Recovered Artworks";
@@ -264,10 +264,6 @@ pub struct GalleryPick {
     pub delete_message: String,
 }
 
-fn artworks_told(n: usize) -> String {
-    if n == 1 { "1 artwork".to_owned() } else { format!("{n} artworks") }
-}
-
 /// Of the `entries` shown (the gallery's, or `in_stack` a stack's), those `picked` (by folder) as
 /// Select's actions take them; folders no longer shown are left out.
 #[uniffi::export]
@@ -288,19 +284,42 @@ pub fn gallery_pick(entries: Vec<GalleryEntry>, picked: Vec<String>, in_stack: b
         })
         .collect();
     let n = chosen.len();
-    let undone = "This can't be undone.";
+    let count = artworks.len();
     let (delete_title, delete_message) = match stacks.as_slice() {
-        [] => (format!("Delete {}?", artworks_told(n)), undone.to_owned()),
-        [(name, count)] if n == 1 => {
-            let go = if *count == 1 { "goes" } else { "go" };
-            (format!("Delete \u{201c}{name}\u{201d}?"), format!("Its {} {go} with it. {undone}", artworks_told(*count)))
-        }
-        _ if stacks.len() == n => {
-            (format!("Delete {n} stacks?"), format!("Their {} go with them. {undone}", artworks_told(artworks.len())))
-        }
+        [] => (
+            if n == 1 {
+                crate::tr("Delete 1 artwork?").to_owned()
+            } else {
+                crate::trf("Delete {0} artworks?", &[("0", &n)])
+            },
+            crate::tr("This can't be undone.").to_owned(),
+        ),
+        [(name, count)] if n == 1 => (
+            crate::trf("Delete \u{201c}{0}\u{201d}?", &[("0", name)]),
+            if *count == 1 {
+                crate::tr("Its 1 artwork goes with it. This can't be undone.").to_owned()
+            } else {
+                crate::trf("Its {0} artworks go with it. This can't be undone.", &[("0", count)])
+            },
+        ),
+        _ if stacks.len() == n => (
+            crate::trf("Delete {0} stacks?", &[("0", &n)]),
+            if count == 1 {
+                crate::tr("Their 1 artwork go with them. This can't be undone.").to_owned()
+            } else {
+                crate::trf("Their {0} artworks go with them. This can't be undone.", &[("0", &count)])
+            },
+        ),
         _ => (
-            format!("Delete {n} items?"),
-            format!("The stacks' artworks go with them, {} in all. {undone}", artworks_told(artworks.len())),
+            crate::trf("Delete {0} items?", &[("0", &n)]),
+            if count == 1 {
+                crate::tr("The stacks' artworks go with them, 1 artwork in all. This can't be undone.").to_owned()
+            } else {
+                crate::trf(
+                    "The stacks' artworks go with them, {0} artworks in all. This can't be undone.",
+                    &[("0", &count)],
+                )
+            },
         ),
     };
     GalleryPick {
@@ -482,7 +501,7 @@ fn read_artwork(dir: &Path) -> Option<GalleryArtwork> {
     let side = |k: &str| document.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0) as u32;
     Some(GalleryArtwork {
         dir: dir.to_string_lossy().into_owned(),
-        name: json.get("name").and_then(serde_json::Value::as_str).unwrap_or(UNTITLED).to_owned(),
+        name: json.get("name").and_then(serde_json::Value::as_str).unwrap_or(crate::tr(UNTITLED)).to_owned(),
         width: side("width"),
         height: side("height"),
         modified_ms: modified(&file),
@@ -537,7 +556,7 @@ fn mend_artwork(dir: &Path) -> bool {
 fn write_order(at: &Path, order: &[String]) {
     let text: String = order.iter().map(|n| format!("{n}\n")).collect();
     let kept = crate::project::write_atomically(&at.join(ORDER_FILE), |p| {
-        crate::storage::write(p, &text).map_err(|e| crate::project::file_error("keeping the order", e))
+        crate::storage::write(p, &text).map_err(|e| crate::project::file_error(crate::message!("keeping the order"), e))
     });
     if let Err(e) = kept {
         log::warn!("{e}");
@@ -549,7 +568,7 @@ fn write_stack_name(dir: &Path, name: &str) -> bool {
     let name = if name.trim().is_empty() { STACK } else { name.trim() };
     let text = serde_json::json!({ "name": name }).to_string();
     let named = crate::project::write_atomically(&dir.join(STACK_FILE), |p| {
-        crate::storage::write(p, &text).map_err(|e| crate::project::file_error("naming the stack", e))
+        crate::storage::write(p, &text).map_err(|e| crate::project::file_error(crate::message!("naming the stack"), e))
     });
     named.inspect_err(|e| log::warn!("{e}")).is_ok()
 }
@@ -789,11 +808,12 @@ impl ArtworkStore {
                 .collect();
             write_order(&copy, &inside);
             let named = || {
-                let file =
-                    fs::read(dir.join(STACK_FILE)).map_err(|e| crate::project::file_error("naming the stack", e));
+                let file = fs::read(dir.join(STACK_FILE))
+                    .map_err(|e| crate::project::file_error(crate::message!("naming the stack"), e));
                 file.and_then(|bytes| {
                     crate::project::write_atomically(&copy.join(STACK_FILE), |p| {
-                        crate::storage::write(p, &bytes).map_err(|e| crate::project::file_error("naming the stack", e))
+                        crate::storage::write(p, &bytes)
+                            .map_err(|e| crate::project::file_error(crate::message!("naming the stack"), e))
                     })
                 })
                 .inspect_err(|e| log::warn!("{e}"))
@@ -866,7 +886,8 @@ impl ArtworkStore {
             // written whole or not at all: cut short, the artwork couldn't be opened
             let text = json.to_string();
             let _ = crate::project::write_atomically(&file, |p| {
-                crate::storage::write(p, &text).map_err(|e| crate::project::file_error("renaming the artwork", e))
+                crate::storage::write(p, &text)
+                    .map_err(|e| crate::project::file_error(crate::message!("renaming the artwork"), e))
             });
         }
     }

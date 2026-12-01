@@ -2,6 +2,8 @@
 //! attached, that display shows the whole canvas fitted and centred on black, drawn again after
 //! each frame of the main window, and black while the gallery shows.
 
+use procraft_core::tr;
+
 use std::sync::Arc;
 
 use procraft_core::{CanvasSession, configure, screen_profile};
@@ -24,7 +26,7 @@ impl Projection {
     /// A borderless window filling `monitor`, its surface on `gpu`'s device.
     pub fn open(event_loop: &ActiveEventLoop, monitor: MonitorHandle, gpu: &Gpu) -> Option<Projection> {
         let attributes = Window::default_attributes()
-            .with_title("ProCraft")
+            .with_title(tr("ProCraft"))
             .with_decorations(false)
             // the keyboard stays with the main window
             .with_active(false);

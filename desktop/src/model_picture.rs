@@ -3,6 +3,8 @@
 //! wheel over it scale and turn it; off it, the model turns as ever. The core carries it onto the
 //! surface as it goes.
 
+use procraft_core::tr;
+
 use egui::{Color32, Id, LayerId, Order, Stroke, pos2};
 use procraft_core::CanvasSession;
 
@@ -27,12 +29,12 @@ pub fn show(ctx: &egui::Context, look: &mut Look, session: &CanvasSession) {
         painter.circle_filled(p, 6.0, Color32::WHITE);
     }
     let buttons = [
-        Button::new(&icons::FLIP_HORIZONTAL, "Flip Horizontal", 50.0),
-        Button::new(&icons::FLIP_VERTICAL, "Flip Vertical", 50.0),
-        Button::new(&icons::ROTATE45, "Rotate 45\u{b0}", 44.0),
-        Button::new(&icons::TRANSFORM_RESET, "Reset", 44.0),
-        Button::new(&icons::CROSS, "Cancel", 28.0),
-        Button::new(&icons::TICK, "Done", 28.0),
+        Button::new(&icons::FLIP_HORIZONTAL, tr("Flip Horizontal"), 50.0),
+        Button::new(&icons::FLIP_VERTICAL, tr("Flip Vertical"), 50.0),
+        Button::new(&icons::ROTATE45, tr("Rotate 45\u{b0}"), 44.0),
+        Button::new(&icons::TRANSFORM_RESET, tr("Reset"), 44.0),
+        Button::new(&icons::CROSS, tr("Cancel"), 28.0),
+        Button::new(&icons::TICK, tr("Done"), 28.0),
     ];
     match floating_toolbar(ctx, look, "model picture bar", BUTTON_ROOMY, &[], &buttons, 43.0) {
         Some(Tapped::Button(0)) => session.model_picture_flip(true),

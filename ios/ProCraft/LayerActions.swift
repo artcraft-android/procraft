@@ -135,7 +135,7 @@ extension CanvasModel {
             return
         }
         question = Question(
-            title: "Delete shared layer?", message: "\u{201C}\(l.name)\u{201D} is on every mesh of this texture set."
+            title: tr("Delete shared layer?"), message: tr("\u{201C}{0}\u{201D} is on every mesh of this texture set.", l.name)
         ) { [weak self] in self?.delete(l) }
     }
 
@@ -209,7 +209,7 @@ extension CanvasModel {
     func rasterize(_ l: LayerInfo) {
         _ = session.rasterizeLayer(id: l.id)
         refresh()
-        showNotice(l.text ? "Text rasterized" : "Layer rasterized", warning: true)
+        showNotice(l.text ? tr("Text rasterized") : tr("Layer rasterized"), warning: true)
     }
 
     /// A plugin's layer `l`: the strokes the selection takes (every one with nothing selected)
@@ -313,7 +313,7 @@ extension CanvasModel {
             let files = (try? session.exportChosenPngs(dir: folder.path)) ?? []
             DispatchQueue.main.async {
                 if files.isEmpty {
-                    self?.showNotice("The layers couldn't be exported.", warning: true)
+                    self?.showNotice(tr("The layers couldn't be exported."), warning: true)
                 } else {
                     Sharing.share(files.map { URL(fileURLWithPath: $0) })
                 }

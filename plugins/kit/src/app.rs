@@ -290,6 +290,13 @@ fn quoted(text: &str) -> String {
     out
 }
 
+/// Use `message!` with arguments for text rows and notices on interface 24 or later.
+#[doc(hidden)]
+pub fn message_with(source: &str, args: &[&dyn core::fmt::Display]) -> String {
+    let args: Vec<String> = args.iter().map(|arg| quoted(&arg.to_string())).collect();
+    format!("@procraft:i18n:[{},[{}]]", quoted(source), args.join(","))
+}
+
 impl Panel {
     pub fn new(title: &str) -> Panel {
         Panel { title: title.to_owned(), rows: Vec::new(), key_press: false, ring: false }

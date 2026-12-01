@@ -3,6 +3,8 @@
 //! mode and the modes as icons, 260 wide; no swatches, history or palette. It edits a colour of its
 //! own, which the screen that opened it takes as it changes.
 
+use procraft_core::tr;
+
 use crate::scroll::ScrollArea;
 use egui::{Align2, Color32, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 use procraft_core::{HueControl, Palettes, SLIDER_HUES, hue_at, hue_position};
@@ -120,7 +122,7 @@ impl CompactColours {
                     ui.painter(),
                     pos2(body.left() + 18.0, body.top() + 9.0),
                     Align2::LEFT_TOP,
-                    "Colors",
+                    tr("Colors"),
                     23.0,
                     Weight::Bold,
                     argb(PANEL_TITLE),

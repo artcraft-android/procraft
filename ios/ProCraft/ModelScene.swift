@@ -11,17 +11,17 @@ struct ModelEnvironment {
 
 /// The environments to light a model by, as the Lighting Studio lists them.
 let modelEnvironments = [
-    ModelEnvironment(label: "Studio", asset: "studio", icon: PcIcons.envStudio),
-    ModelEnvironment(label: "Coast", asset: "coast", icon: PcIcons.envCoast),
-    ModelEnvironment(label: "Auditorium", asset: "auditorium", icon: PcIcons.envAuditorium),
-    ModelEnvironment(label: "City", asset: "city", icon: PcIcons.envCity),
-    ModelEnvironment(label: "Nightlife", asset: "nightlife", icon: PcIcons.envNightlife),
-    ModelEnvironment(label: "Portside", asset: "portside", icon: PcIcons.envPortside),
-    ModelEnvironment(label: "Industrial", asset: "industrial", icon: PcIcons.envIndustrial),
-    ModelEnvironment(label: "Sunrise", asset: "sunrise", icon: PcIcons.envSunrise),
-    ModelEnvironment(label: "Beach", asset: "beach", icon: PcIcons.envBeach),
-    ModelEnvironment(label: "Mountain", asset: "mountain", icon: PcIcons.envMountain),
-    ModelEnvironment(label: "Daytime", asset: "daytime", icon: PcIcons.envDaytime),
+    ModelEnvironment(label: tr("Studio"), asset: "studio", icon: PcIcons.envStudio),
+    ModelEnvironment(label: tr("Coast"), asset: "coast", icon: PcIcons.envCoast),
+    ModelEnvironment(label: tr("Auditorium"), asset: "auditorium", icon: PcIcons.envAuditorium),
+    ModelEnvironment(label: tr("City"), asset: "city", icon: PcIcons.envCity),
+    ModelEnvironment(label: tr("Nightlife"), asset: "nightlife", icon: PcIcons.envNightlife),
+    ModelEnvironment(label: tr("Portside"), asset: "portside", icon: PcIcons.envPortside),
+    ModelEnvironment(label: tr("Industrial"), asset: "industrial", icon: PcIcons.envIndustrial),
+    ModelEnvironment(label: tr("Sunrise"), asset: "sunrise", icon: PcIcons.envSunrise),
+    ModelEnvironment(label: tr("Beach"), asset: "beach", icon: PcIcons.envBeach),
+    ModelEnvironment(label: tr("Mountain"), asset: "mountain", icon: PcIcons.envMountain),
+    ModelEnvironment(label: tr("Daytime"), asset: "daytime", icon: PcIcons.envDaytime),
 ]
 
 /// The environment a model is lit by unless another is chosen.
@@ -168,7 +168,7 @@ final class ModelScene {
         let hide = hiddenMeshes.indices.contains(index) ? !hiddenMeshes[index] : true
         session.setSubmeshHidden(index: UInt32(index), hidden: hide)
         readMeshes()
-        model.showDone(hide ? "Hide Submesh" : "Show Submesh")
+        model.showDone(hide ? tr("Hide Submesh") : tr("Show Submesh"))
     }
 
     /// Locks mesh `index` (or unlocks it), saying which.
@@ -176,7 +176,7 @@ final class ModelScene {
         let lock = lockedMeshes.indices.contains(index) ? !lockedMeshes[index] : true
         session.setSubmeshLocked(index: UInt32(index), locked: lock)
         readMeshes()
-        model.showDone(lock ? "Lock mesh" : "Unlock mesh")
+        model.showDone(lock ? tr("Lock mesh") : tr("Unlock mesh"))
     }
 
     /// Adds mesh `index` to those picked, or takes it away; meshes picked share a texture set.
@@ -184,7 +184,7 @@ final class ModelScene {
         if session.pickMoreSubmeshes(index: UInt32(index)) {
             readMeshes()
         } else {
-            model.showNotice("Those meshes aren't in the same texture set", warning: true)
+            model.showNotice(tr("Those meshes aren't in the same texture set"), warning: true)
         }
     }
 
@@ -284,11 +284,11 @@ final class ModelScene {
     /// Layer `l`'s content in `next` replaced by a picture, stretched over the texture.
     func replaceMap(_ l: LayerInfo, channel next: Int, with data: Data?) {
         guard let data, let image = GalleryModel.decode(data, p3: CanvasSpace.shared.p3)?.image else {
-            model.showNotice("This picture can't be opened.", warning: true)
+            model.showNotice(tr("This picture can't be opened."), warning: true)
             return
         }
         if session.replaceMaterialMap(id: l.id, channel: UInt32(next), image: image) {
-            model.showDone("Replace Material Map Content")
+            model.showDone(tr("Replace Material Map Content"))
         }
         follow()
         refreshChannelThumbnails(l.id)
@@ -381,14 +381,14 @@ final class ModelScene {
     /// Adds a light above the model; at the most there can be, says so instead.
     func addLight() {
         if !session.addModelLight() {
-            model.showNotice("A model can have four lights at most.")
+            model.showNotice(tr("A model can have four lights at most."))
         }
         lights = session.modelLights()
     }
 
     func duplicateLight(_ index: Int) {
         if !session.duplicateModelLight(index: UInt32(index)) {
-            model.showNotice("A model can have four lights at most.")
+            model.showNotice(tr("A model can have four lights at most."))
         }
         lights = session.modelLights()
     }

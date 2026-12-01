@@ -7,17 +7,17 @@ private var modesFill: Color { Look.shared.light ? Color(argb: 0xFFFF_FFFF) : Co
 private extension QuickShapeKind {
     var label: String {
         switch self {
-        case .line: "Line"
-        case .polyline: "Polyline"
-        case .arc: "Arc"
-        case .ellipse: "Ellipse"
-        case .circle: "Circle"
-        case .triangle: "Triangle"
-        case .equilateralTriangle: "Equilateral"
-        case .quadrilateral: "Quadrilateral"
-        case .rectangle: "Rectangle"
-        case .square: "Square"
-        case .curve: "Curve"
+        case .line: tr("Line")
+        case .polyline: tr("Polyline")
+        case .arc: tr("Arc")
+        case .ellipse: tr("Ellipse")
+        case .circle: tr("Circle")
+        case .triangle: tr("Triangle")
+        case .equilateralTriangle: tr("Equilateral")
+        case .quadrilateral: tr("Quadrilateral")
+        case .rectangle: tr("Rectangle")
+        case .square: tr("Square")
+        case .curve: tr("Curve")
         }
     }
 
@@ -52,7 +52,7 @@ struct QuickShapeBar: View {
                     // drawn in a 28 frame, shown as it is
                     PcIconView(info.kind.icon, size: 28, color: modeText)
                         .frame(width: 29, height: 28)
-                    Text(verbatim: model.quickShapeEditing ? "Editing" : info.kind.label)
+                    Text(verbatim: model.quickShapeEditing ? tr("Editing") : info.kind.label)
                         .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(modeText)
                         .lineLimit(1)

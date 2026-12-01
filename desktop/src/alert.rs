@@ -3,6 +3,8 @@
 //! Cancel beside the action, red when it destroys (an extra choice, blue, can sit between them,
 //! the panel widening for it). A tap beside the panel cancels.
 
+use procraft_core::tr;
+
 use std::time::Instant;
 
 use egui::emath::TSTransform;
@@ -43,13 +45,13 @@ const PAGE: Icon = Icon {
 /// 85 or exactly); a tap beside the panel makes none.
 pub fn pdf_quality() -> Asking {
     Asking {
-        title: "PDF quality".into(),
+        title: tr("PDF quality").into(),
         message: String::new(),
-        action: "Best".into(),
+        action: tr("Best").into(),
         icon: Some(&PAGE),
         destructive: false,
-        extra: Some("Better".into()),
-        first: Some("Good".into()),
+        extra: Some(tr("Better").into()),
+        first: Some(tr("Good").into()),
         alone: false,
     }
 }
@@ -119,7 +121,7 @@ impl Alert {
         self.ask(Asking {
             title: title.into(),
             message: message.into(),
-            action: "OK".into(),
+            action: tr("OK").into(),
             icon,
             destructive: false,
             extra: None,
@@ -189,7 +191,7 @@ impl Alert {
         let need = BUTTON_WIDTH * buttons + BUTTON_GAP * (buttons - 1.0) + SIDE * 2.0;
         let widest = |s: &str, size: f32, weight: Weight| {
             s.lines()
-                .map(|l| measure.layout_no_wrap(l.to_owned(), weight.font(size), argb(INK)).size().x)
+                .map(|l| crate::look::layout_no_wrap(&measure, l.to_owned(), weight.font(size), argb(INK)).size().x)
                 .fold(0.0, f32::max)
         };
         let title = widest(&asking.title, 26.0, Weight::Bold) + if asking.icon.is_some() { 24.0 + 8.0 } else { 0.0 };
@@ -227,7 +229,8 @@ impl Alert {
             let ink = argb(INK);
             // the title, after its icon, centred
             let title_y = panel.top() + 21.0 + 31.0 / 2.0;
-            let words = painter.layout_no_wrap(asking.title.clone(), Weight::Bold.font(26.0), ink).size().x;
+            let words =
+                crate::look::layout_no_wrap(painter, asking.title.clone(), Weight::Bold.font(26.0), ink).size().x;
             let icon_w = if asking.icon.is_some() { 24.0 + 8.0 } else { 0.0 };
             let left = panel.center().x - (icon_w + words) / 2.0;
             if let Some(icon) = asking.icon {
@@ -243,7 +246,12 @@ impl Alert {
                 ink,
             );
             if !asking.message.is_empty() {
-                ui.painter().galley(pos2(panel.center().x, panel.top() + 21.0 + 31.0 + 13.0), wrapped.clone(), ink);
+                crate::look::draw_layout(
+                    ui.painter(),
+                    pos2(panel.center().x, panel.top() + 21.0 + 31.0 + 13.0),
+                    wrapped.clone(),
+                    ink,
+                );
             }
             let top = panel.bottom() - 16.0 - BUTTON_HEIGHT;
             let action_fill = if asking.destructive { DESTROY_FILL } else { pc::ACCENT.into() };

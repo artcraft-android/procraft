@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraft.ui
 
+import io.github.artcraftandroid.procraft.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -131,14 +132,14 @@ private fun ActionButtons(vm: CanvasViewModel, fit: Pc.BarFit, upright: Boolean)
         // upright, the word reads up the column
         val turned = if (upright) Modifier.requiredSize(Pc.GalleryWidth, Pc.BarButtonHeight).graphicsLayer { rotationZ = -90f } else Modifier.offset(y = (-1).dp)
         Box(turned, contentAlignment = Alignment.CenterStart) {
-            Text("Gallery", color = Pc.BarText, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+            Text(tr("Gallery"), color = Pc.BarText, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
         }
     }
-    ActionButton(PcIcons.Actions, "Actions", fit.button, selected = vm.panel == Panel.ACTIONS, upright = upright) { vm.toggle(Panel.ACTIONS) }
-    ActionButton(PcIcons.Adjustments, "Adjustments", fit.button, selected = vm.panel == Panel.ADJUSTMENTS || vm.adjustment != null || vm.opacityLayer != null || vm.recoloring, upright = upright) { vm.adjustmentsPressed() }
+    ActionButton(PcIcons.Actions, tr("Actions"), fit.button, selected = vm.panel == Panel.ACTIONS, upright = upright) { vm.toggle(Panel.ACTIONS) }
+    ActionButton(PcIcons.Adjustments, tr("Adjustments"), fit.button, selected = vm.panel == Panel.ADJUSTMENTS || vm.adjustment != null || vm.opacityLayer != null || vm.recoloring, upright = upright) { vm.adjustmentsPressed() }
     // lit while the selection tool is open, or while something is selected
-    ActionButton(PcIcons.Selection, "Selection", fit.button, selected = vm.selecting || vm.hasSelection, glyph = 33.dp, upright = upright) { vm.toggleSelecting() }
-    ActionButton(PcIcons.Transform, "Transform", fit.button, selected = vm.transforming, glyph = 44.dp, upright = upright) { vm.toggleTransform() }
+    ActionButton(PcIcons.Selection, tr("Selection"), fit.button, selected = vm.selecting || vm.hasSelection, glyph = 33.dp, upright = upright) { vm.toggleSelecting() }
+    ActionButton(PcIcons.Transform, tr("Transform"), fit.button, selected = vm.transforming, glyph = 44.dp, upright = upright) { vm.toggleTransform() }
 }
 
 /** The tools, Layers and the colour: the top bar's right half, standing in a column while [upright]. */
@@ -149,7 +150,7 @@ private fun ToolButtons(vm: CanvasViewModel, fit: Pc.BarFit, upright: Boolean) {
     // painting an adjustment on (or cloning), the brush shows it
     ToolButton(
         if (vm.adjustPencil) PcIcons.BrushPaintedOn else PcIcons.Brush,
-        "Paint",
+        tr("Paint"),
         fit.button,
         selected = vm.adjustPencil || (!panelOpen && vm.tool == ToolKind.PAINT),
         onHold = { vm.toolHeld(ToolKind.PAINT) },
@@ -157,13 +158,13 @@ private fun ToolButtons(vm: CanvasViewModel, fit: Pc.BarFit, upright: Boolean) {
     ) {
         vm.toolPressed(ToolKind.PAINT)
     }
-    ToolButton(PcIcons.Smudge, "Smudge", fit.button, selected = !panelOpen && vm.tool == ToolKind.SMUDGE, onHold = { vm.toolHeld(ToolKind.SMUDGE) }, upright = upright) {
+    ToolButton(PcIcons.Smudge, tr("Smudge"), fit.button, selected = !panelOpen && vm.tool == ToolKind.SMUDGE, onHold = { vm.toolHeld(ToolKind.SMUDGE) }, upright = upright) {
         vm.toolPressed(ToolKind.SMUDGE)
     }
-    ToolButton(PcIcons.Erase, "Erase", fit.button, selected = !panelOpen && vm.tool == ToolKind.ERASE, onHold = { vm.toolHeld(ToolKind.ERASE) }, upright = upright) {
+    ToolButton(PcIcons.Erase, tr("Erase"), fit.button, selected = !panelOpen && vm.tool == ToolKind.ERASE, onHold = { vm.toolHeld(ToolKind.ERASE) }, upright = upright) {
         vm.toolPressed(ToolKind.ERASE)
     }
-    ToolButton(PcIcons.Layers, "Layers", fit.button, selected = vm.panel == Panel.LAYERS, upright = upright) { vm.toggle(Panel.LAYERS) }
+    ToolButton(PcIcons.Layers, tr("Layers"), fit.button, selected = vm.panel == Panel.LAYERS, upright = upright) { vm.toggle(Panel.LAYERS) }
     ColorButton(vm, fit.button, upright)
 }
 
@@ -195,7 +196,7 @@ internal fun barCorners(sides: io.github.artcraftandroid.procraft.core.BarSides,
         androidx.compose.animation.core.animateDpAsState(
             if (it) 0.dp else radius,
             androidx.compose.animation.core.tween(BarCornerMillis),
-            label = "bar corner",
+            label = tr("bar corner"),
         ).value
     }
 }
@@ -451,8 +452,8 @@ fun SideBar(
             val top = if (which == CanvasViewModel.SliderPanel.SIZE) SizeTrackTop else opacityTop
             SliderPanel(vm, which, Modifier.offset(x(SliderLeft + Pc.SliderWidth + SliderPanelGap, SliderPanelSide), top - SliderPanelRise))
         }
-        SideButton(PcIcons.Undo, "Undo", vm.canUndo, Modifier.offset(x(5.dp, 40.dp), 430.5.dp - shorter * 2)) { vm.undo() }
-        SideButton(PcIcons.Redo, "Redo", vm.canRedo, Modifier.offset(x(5.dp, 40.dp), 472.5.dp - shorter * 2)) { vm.redo() }
+        SideButton(PcIcons.Undo, tr("Undo"), vm.canUndo, Modifier.offset(x(5.dp, 40.dp), 430.5.dp - shorter * 2)) { vm.undo() }
+        SideButton(PcIcons.Redo, tr("Redo"), vm.canRedo, Modifier.offset(x(5.dp, 40.dp), 472.5.dp - shorter * 2)) { vm.redo() }
     }
 }
 
@@ -517,7 +518,7 @@ private fun SliderPanel(vm: CanvasViewModel, which: CanvasViewModel.SliderPanel,
         Text(
             androidx.compose.ui.text.buildAnnotatedString {
                 pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold))
-                append(if (size) "Size" else "Opacity")
+                append(if (size) tr("Size") else tr("Opacity"))
                 pop()
                 append(" ${sideSliderShownPercent(size, value)}%")
             },
@@ -534,7 +535,7 @@ private fun SliderPanel(vm: CanvasViewModel, which: CanvasViewModel.SliderPanel,
             Box(Modifier.offset(150.dp, 6.dp).size(32.dp).tap { vm.toggleNotch(size) }, contentAlignment = Alignment.Center) {
                 Icon(
                     if (onNotch) PcIcons.NotchRemove else PcIcons.NotchAdd,
-                    contentDescription = if (onNotch) "Remove" else "Save",
+                    contentDescription = if (onNotch) tr("Remove") else tr("Save"),
                     tint = SliderPanelInk,
                     modifier = Modifier.size(24.dp),
                 )

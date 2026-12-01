@@ -11,7 +11,7 @@ private let firstTries = 120
 
 /// What the replay and the export say when a frame isn't kept at all (not one this device can't
 /// decode).
-let timeLapseMissing = "Part of the time-lapse is missing from the artwork."
+let timeLapseMissing = tr("Part of the time-lapse is missing from the artwork.")
 
 // the canvas's surround and grid, light with the light interface
 private var replayFill: Color { Look.shared.light ? Color(argb: 0xFFCE_D1D2) : Color(argb: 0xFF25_2525) }
@@ -222,9 +222,9 @@ final class ArtworkTimeLapse {
     /// this device can't decode, or one that isn't all there.
     func whyNotMade() -> String {
         if frame(0) != nil {
-            return "The time-lapse video couldn't be made."
+            return tr("The time-lapse video couldn't be made.")
         }
-        return kept(0) ? "The time-lapse can't be read on this device." : timeLapseMissing
+        return kept(0) ? tr("The time-lapse can't be read on this device.") : timeLapseMissing
     }
 
     private func clipFrame(_ i: Int) -> UIImage? {
@@ -571,10 +571,10 @@ struct TimeLapseReplay: View {
 
     private var said: String? {
         if count == 0 {
-            return "Nothing recorded yet"
+            return tr("Nothing recorded yet")
         }
         guard unreadable, shown == nil else { return nil }
-        return missing ? String(timeLapseMissing.dropLast()) : "The time-lapse can't be read on this device"
+        return missing ? String(timeLapseMissing.dropLast()) : tr("The time-lapse can't be read on this device")
     }
 
     /// The surround's grid as the canvas draws it (1 1/3 pt lines every 16, none under the top bar).
@@ -615,7 +615,7 @@ struct TimeLapseReplay: View {
                         .foregroundStyle(Color(argb: 0xFF8E_8E93))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                ToolHeader(title: "Time-lapse Replay", buttons: [ToolHeaderButton(label: time) {}]) {
+                ToolHeader(title: tr("Time-lapse Replay"), buttons: [ToolHeaderButton(label: time) {}]) {
                     withAnimation(Motion.replayFade) { model.timeLapse.replaying = false }
                 }
                 // how far it has played

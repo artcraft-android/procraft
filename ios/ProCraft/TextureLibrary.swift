@@ -45,13 +45,13 @@ func textureName(_ control: PluginTexture, grains: [String]?, plugins: [PluginIn
     let v = Int(control.value)
     if v > 0 {
         guard let grains else { return "" }
-        return v < grains.count ? grains[v] : "None"
+        return v < grains.count ? grains[v] : tr("None")
     }
     let at = -1 - v
     if v < 0, at < control.own.count, let name = pictureName(control.own[at], in: plugins) {
         return name
     }
-    return "None"
+    return tr("None")
 }
 
 /// A plugin's picture as the core gives it (straight RGBA rows), for a tile.
@@ -155,7 +155,7 @@ struct TextureLibrary: View {
             }
         }
         if firstFree(control) != nil {
-            tiles.append(TextureTile(name: "Add a picture", image: nil, value: nil, file: nil))
+            tiles.append(TextureTile(name: tr("Add a picture"), image: nil, value: nil, file: nil))
         }
         return tiles
     }
@@ -214,12 +214,12 @@ struct TextureLibrary: View {
         let tiles = tiles(control)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
-                Text(verbatim: "Textures")
+                Text(verbatim: tr("Textures"))
                     .font(.system(size: 32, weight: .bold))
                     .foregroundStyle(texturesTitle)
                     .lineLimit(1)
                 Spacer(minLength: 0)
-                Text(verbatim: "Cancel")
+                Text(verbatim: tr("Cancel"))
                     .font(.system(size: 17))
                     .foregroundStyle(texturesDim)
                     .lineLimit(1)
@@ -261,9 +261,9 @@ struct TextureLibrary: View {
             AlertView(
                 content: deleting.map { _ in
                     AlertContent(
-                        title: "Delete this picture?",
-                        message: "It goes from the plugin's textures.",
-                        action: "Delete",
+                        title: tr("Delete this picture?"),
+                        message: tr("It goes from the plugin's textures."),
+                        action: tr("Delete"),
                         icon: PcIcons.trash
                     )
                 },

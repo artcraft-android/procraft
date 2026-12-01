@@ -32,10 +32,10 @@ struct FilterLayerList: View {
                     }
                 }
             }
-            .navigationTitle("Filter Layer")
+            .navigationTitle(tr("Filter Layer"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: onClose)
+                    Button(tr("Cancel"), action: onClose)
                 }
             }
         }

@@ -4,6 +4,8 @@
 //! (the middle held, the menus), while still held. The touch that opened it, still down, aims at
 //! the buttons (the one it aims at shows pressed) and lifted taps that one.
 
+use procraft_core::tr;
+
 use crate::scroll::ScrollArea;
 use std::time::{Duration, Instant};
 
@@ -446,16 +448,16 @@ impl QuickMenu {
         let sets =
             if matches!(self.page, Page::BrushSets | Page::Brushes(_)) { session.brush_library() } else { Vec::new() };
         let (title, back) = match self.page {
-            Page::Actions => ("Set Action", None),
-            Page::Adjustments => ("Adjustments", Some(Page::Actions)),
-            Page::BrushSets => ("Brush Set", Some(Page::Actions)),
-            Page::Brushes(_) => ("Brushes", Some(Page::BrushSets)),
+            Page::Actions => (tr("Set Action"), None),
+            Page::Adjustments => (tr("Adjustments"), Some(Page::Actions)),
+            Page::BrushSets => (tr("Brush Set"), Some(Page::Actions)),
+            Page::Brushes(_) => (tr("Brushes"), Some(Page::BrushSets)),
         };
         let rows: Vec<(String, bool, Tap)> = match self.page {
             Page::Actions => quick_actions_listed()
                 .into_iter()
                 .map(|row| match row {
-                    None => ("Adjustments".to_owned(), true, Tap::Go(Page::Adjustments)),
+                    None => (tr("Adjustments").to_owned(), true, Tap::Go(Page::Adjustments)),
                     Some(QuickAction::Brushes) => {
                         (quick_action_label(QuickAction::Brushes), true, Tap::Go(Page::BrushSets))
                     }
@@ -629,7 +631,7 @@ impl QuickMenu {
             ui.painter().rect_filled(panel, PICKER_CORNER, argb(PICKER_FILL));
             ui.allocate_rect(panel, Sense::click());
             let at = pos2(panel.left() + 21.0, panel.top() + 16.0);
-            text(ui.painter(), at, Align2::LEFT_TOP, "QuickMenu", 19.3, Weight::Bold, argb(PICKER_TITLE_INK));
+            text(ui.painter(), at, Align2::LEFT_TOP, tr("QuickMenu"), 19.3, Weight::Bold, argb(PICKER_TITLE_INK));
             let plus = pos2(panel.right() - 30.0, panel.top() + 28.0);
             for bar in [vec2(PLUS, PLUS_WEIGHT), vec2(PLUS_WEIGHT, PLUS)] {
                 ui.painter().rect_filled(Rect::from_center_size(plus, bar), PLUS_WEIGHT / 2.0, argb(PLUS_INK));
@@ -737,7 +739,7 @@ impl QuickMenu {
                                     &painter,
                                     button.center(),
                                     Align2::CENTER_CENTER,
-                                    "Delete",
+                                    tr("Delete"),
                                     13.0,
                                     Weight::SemiBold,
                                     white,

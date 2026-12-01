@@ -144,7 +144,7 @@ extension CanvasModel {
         let store = Self.paletteStore
         setPalettes(store.list(), defaultPalette: Int(store.defaultPalette()))
         if store.takeFailure() != nil {
-            showNotice("The palettes couldn't be kept.", warning: true)
+            showNotice(tr("The palettes couldn't be kept."), warning: true)
         }
     }
 
@@ -194,7 +194,7 @@ extension CanvasModel {
         if (try? bytes.write(to: file, options: .atomic)) != nil {
             Sharing.share([file])
         } else {
-            showNotice("The palette couldn't be exported.", warning: true)
+            showNotice(tr("The palette couldn't be exported."), warning: true)
         }
     }
 
@@ -206,7 +206,7 @@ extension CanvasModel {
             bytes = try url.readPickedOrWhy()
         } catch {
             url.dropPickedCopy()
-            ImportProblem.tell("\(url.lastPathComponent): this file couldn't be read.", reason: ImportProblem.reason(error))
+            ImportProblem.tell(tr("{0}: this file couldn't be read.", url.lastPathComponent), reason: ImportProblem.reason(error))
             return
         }
         url.dropPickedCopy()
@@ -226,7 +226,7 @@ extension CanvasModel {
                 if added {
                     self?.refreshPalettes()
                 } else {
-                    self?.showNotice("This picture can't be read.", warning: true)
+                    self?.showNotice(tr("This picture can't be read."), warning: true)
                 }
             }
         }

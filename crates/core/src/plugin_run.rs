@@ -560,50 +560,72 @@ impl Hook {
     /// What it lets a plugin do, for the screen that asks whether to import one.
     pub(crate) fn sentence(self) -> &'static str {
         match self {
-            Hook::Position => "This plugin can change where your strokes land.",
-            Hook::PickLayer => "This plugin can make the eyedropper read the current layer alone.",
-            Hook::InterfaceScale => "This plugin can make the interface bigger or smaller.",
-            Hook::PasteMask => "This plugin can put what you paste into the current mask.",
-            Hook::FillMask => "This plugin can take parts out of a ColorDrop fill.",
-            Hook::FillAllLayers => "This plugin can make ColorDrop fill by every layer you see.",
-            Hook::RadialSegments => "This plugin can change how many parts radial symmetry makes.",
-            Hook::HideUndoNotice => "This plugin can hide the notice undo and redo show.",
-            Hook::InterfaceColour => "This plugin can change the interface's colours.",
-            Hook::PinPanels => "This plugin can keep panels open while you paint.",
-            Hook::OpacityTogether => "This plugin can change the opacity of all the layers you've picked at once.",
-            Hook::RandomiseBrush => "This plugin can set a brush's settings at random in the brush studio.",
-            Hook::ColourTriangle => "This plugin can change how the colour panel's Classic picker looks.",
-            Hook::QuickshapeCurve => "This plugin can make QuickShape snap strokes to curves.",
-            Hook::StrokeSound => "This plugin can play a sound as you draw.",
-            Hook::Inbetween => "This plugin can draw frames between your animation's frames.",
-            Hook::Picker => "This plugin can draw the colour panel's Classic picker its own way.",
-            Hook::StrokeKept => "This plugin can act on your artwork each time you finish a stroke.",
-            Hook::LayerAdded => "This plugin can act on your artwork each time you add a layer.",
-            Hook::KeyShortcut => "This plugin can change what your keyboard's keys do.",
-            Hook::KeepClear => "This plugin can keep the interface clear of the status bar and the camera.",
-            Hook::Layers => "This plugin can add kinds of layer whose strokes it keeps, and draw them again.",
-            Hook::Brushes => "This plugin can read brush files and draw their brushes its own way.",
-            Hook::InterfacePartScale => "This plugin can make parts of the interface bigger or smaller.",
-            Hook::FloatingPickerOnly => "This plugin can show the floating colour window with its picker alone.",
-            Hook::HideNotices => "This plugin can hide the notices shown when something is done.",
-            Hook::FloatingPanels => "This plugin can let panels float in windows of their own.",
-            Hook::GestureLock => "This plugin can keep two-finger gestures from turning the canvas.",
-            Hook::ViewLook => "This plugin can change how the canvas looks on the screen, never the artwork.",
-            Hook::Paper => "This plugin can give the canvas a paper that your strokes and its background show.",
-            Hook::ReferenceWindows => "This plugin can let more than one Reference window be open.",
-            Hook::Pressure => "This plugin can change how hard your strokes press, a finger's too.",
-            Hook::BrushPreviewColour => "This plugin can draw the brush library's sample strokes in another colour.",
-            Hook::LayerLabel => "This plugin can show a colour on the rows of layers it has marked.",
-            Hook::SurroundPicture => "This plugin can show a picture you pick round the canvas.",
-            Hook::SliderLook => "This plugin can change how the side bar's sliders look.",
-            Hook::StrokeFill => "This plugin can make your strokes fill what they go round.",
-            Hook::ColourPanel => "This plugin can change how the colour panel's sliders and swatch work.",
-            Hook::ViewDimOthers => "This plugin can dim the layers but the one you're on, on the screen alone.",
-            Hook::PanelLayout => "This plugin can snap, fold and dock the floating panels.",
-            Hook::ArtworkSaved => "This plugin can keep a copy of each artwork you save in a folder you pick.",
-            Hook::VideoExported => "This plugin can put the time-lapse videos you export in a folder you pick.",
-            Hook::GalleryOpened => "This plugin can bring artworks from a folder you pick into your gallery.",
-            Hook::ViewSmooth => "This plugin can show the canvas smoothed when zoomed in, on the screen alone.",
+            Hook::Position => crate::tr("This plugin can change where your strokes land."),
+            Hook::PickLayer => crate::tr("This plugin can make the eyedropper read the current layer alone."),
+            Hook::InterfaceScale => crate::tr("This plugin can make the interface bigger or smaller."),
+            Hook::PasteMask => crate::tr("This plugin can put what you paste into the current mask."),
+            Hook::FillMask => crate::tr("This plugin can take parts out of a ColorDrop fill."),
+            Hook::FillAllLayers => crate::tr("This plugin can make ColorDrop fill by every layer you see."),
+            Hook::RadialSegments => crate::tr("This plugin can change how many parts radial symmetry makes."),
+            Hook::HideUndoNotice => crate::tr("This plugin can hide the notice undo and redo show."),
+            Hook::InterfaceColour => crate::tr("This plugin can change the interface's colours."),
+            Hook::PinPanels => crate::tr("This plugin can keep panels open while you paint."),
+            Hook::OpacityTogether => {
+                crate::tr("This plugin can change the opacity of all the layers you've picked at once.")
+            }
+            Hook::RandomiseBrush => crate::tr("This plugin can set a brush's settings at random in the brush studio."),
+            Hook::ColourTriangle => crate::tr("This plugin can change how the colour panel's Classic picker looks."),
+            Hook::QuickshapeCurve => crate::tr("This plugin can make QuickShape snap strokes to curves."),
+            Hook::StrokeSound => crate::tr("This plugin can play a sound as you draw."),
+            Hook::Inbetween => crate::tr("This plugin can draw frames between your animation's frames."),
+            Hook::Picker => crate::tr("This plugin can draw the colour panel's Classic picker its own way."),
+            Hook::StrokeKept => crate::tr("This plugin can act on your artwork each time you finish a stroke."),
+            Hook::LayerAdded => crate::tr("This plugin can act on your artwork each time you add a layer."),
+            Hook::KeyShortcut => crate::tr("This plugin can change what your keyboard's keys do."),
+            Hook::KeepClear => crate::tr("This plugin can keep the interface clear of the status bar and the camera."),
+            Hook::Layers => {
+                crate::tr("This plugin can add kinds of layer whose strokes it keeps, and draw them again.")
+            }
+            Hook::Brushes => crate::tr("This plugin can read brush files and draw their brushes its own way."),
+            Hook::InterfacePartScale => crate::tr("This plugin can make parts of the interface bigger or smaller."),
+            Hook::FloatingPickerOnly => {
+                crate::tr("This plugin can show the floating colour window with its picker alone.")
+            }
+            Hook::HideNotices => crate::tr("This plugin can hide the notices shown when something is done."),
+            Hook::FloatingPanels => crate::tr("This plugin can let panels float in windows of their own."),
+            Hook::GestureLock => crate::tr("This plugin can keep two-finger gestures from turning the canvas."),
+            Hook::ViewLook => {
+                crate::tr("This plugin can change how the canvas looks on the screen, never the artwork.")
+            }
+            Hook::Paper => {
+                crate::tr("This plugin can give the canvas a paper that your strokes and its background show.")
+            }
+            Hook::ReferenceWindows => crate::tr("This plugin can let more than one Reference window be open."),
+            Hook::Pressure => crate::tr("This plugin can change how hard your strokes press, a finger's too."),
+            Hook::BrushPreviewColour => {
+                crate::tr("This plugin can draw the brush library's sample strokes in another colour.")
+            }
+            Hook::LayerLabel => crate::tr("This plugin can show a colour on the rows of layers it has marked."),
+            Hook::SurroundPicture => crate::tr("This plugin can show a picture you pick round the canvas."),
+            Hook::SliderLook => crate::tr("This plugin can change how the side bar's sliders look."),
+            Hook::StrokeFill => crate::tr("This plugin can make your strokes fill what they go round."),
+            Hook::ColourPanel => crate::tr("This plugin can change how the colour panel's sliders and swatch work."),
+            Hook::ViewDimOthers => {
+                crate::tr("This plugin can dim the layers but the one you're on, on the screen alone.")
+            }
+            Hook::PanelLayout => crate::tr("This plugin can snap, fold and dock the floating panels."),
+            Hook::ArtworkSaved => {
+                crate::tr("This plugin can keep a copy of each artwork you save in a folder you pick.")
+            }
+            Hook::VideoExported => {
+                crate::tr("This plugin can put the time-lapse videos you export in a folder you pick.")
+            }
+            Hook::GalleryOpened => {
+                crate::tr("This plugin can bring artworks from a folder you pick into your gallery.")
+            }
+            Hook::ViewSmooth => {
+                crate::tr("This plugin can show the canvas smoothed when zoomed in, on the screen alone.")
+            }
         }
     }
 
@@ -756,12 +778,12 @@ pub(crate) enum Stop {
 impl Stop {
     pub(crate) fn text(self) -> &'static str {
         match self {
-            Stop::TooSlow => "Switched off: it took too long.",
-            Stop::Crashed => "Switched off: it crashed.",
-            Stop::Memory => "Switched off: it asked for too much memory.",
-            Stop::Nonsense => "Switched off: it gave an answer that makes no sense.",
-            Stop::Damaged => "Can't run: its files don't hold up.",
-            Stop::Cancelled => "Stopped: what it was doing was cancelled.",
+            Stop::TooSlow => crate::message!("Switched off: it took too long."),
+            Stop::Crashed => crate::message!("Switched off: it crashed."),
+            Stop::Memory => crate::message!("Switched off: it asked for too much memory."),
+            Stop::Nonsense => crate::message!("Switched off: it gave an answer that makes no sense."),
+            Stop::Damaged => crate::message!("Can't run: its files don't hold up."),
+            Stop::Cancelled => crate::message!("Stopped: what it was doing was cancelled."),
         }
     }
 }
@@ -1516,10 +1538,11 @@ impl Running {
     }
 
     /// It is the plugin `id`'s code: what only that plugin's own may reach goes by it.
-    pub(crate) fn own(&mut self, id: &str) {
+    pub(crate) fn own(&mut self, id: &str, messages: crate::i18n::PluginMessages) {
         let host = self.store.data_mut();
         host.owner = id.to_owned();
         host.marks = id.to_owned();
+        host.messages = messages;
     }
 
     /// The marks it keeps with layers go by `id`: a plugin's it took the place of (interface 16).

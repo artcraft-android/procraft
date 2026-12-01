@@ -6,6 +6,8 @@
 //! - Opening an artwork whose opening ended the app last time: Open Anyway, or Share Log, which
 //!   shows the log to send on and asks again, or Cancel.
 
+use procraft_core::tr;
+
 use crate::alert::{Alert, Answer, Asking};
 use crate::look::Look;
 
@@ -57,11 +59,11 @@ fn leave_asking(title: &str, said: &str) -> Asking {
     Asking {
         title: title.into(),
         message: said.into(),
-        action: "Leave Without Saving".into(),
+        action: tr("Leave Without Saving").into(),
         icon: None,
         destructive: true,
         extra: None,
-        first: Some("Stay".into()),
+        first: Some(tr("Stay").into()),
         alone: false,
     }
 }
@@ -120,10 +122,10 @@ fn open_anyway_asking(said: String) -> Asking {
     Asking {
         title: procraft_core::opening_ended_app_title(),
         message: said,
-        action: "Open Anyway".into(),
+        action: tr("Open Anyway").into(),
         icon: None,
         destructive: false,
-        extra: Some("Share Log".into()),
+        extra: Some(tr("Share Log").into()),
         first: None,
         alone: false,
     }

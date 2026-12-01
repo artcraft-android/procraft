@@ -138,7 +138,7 @@ final class TextTool {
         model.closePanels()
         let c = model.colorRgb()
         let base = TextInfo(
-            text: "Text", font: "sans-serif", style: "Medium", size: 0, kerning: 0, tracking: 0, leading: 0, baseline: 0,
+            text: tr("Text"), font: "sans-serif", style: "Medium", size: 0, kerning: 0, tracking: 0, leading: 0, baseline: 0,
             opacity: 1, align: .center, underline: false, outline: false, vertical: false, allCaps: false,
             r: Float((c >> 16) & 255) / 255, g: Float((c >> 8) & 255) / 255, b: Float(c & 255) / 255,
             x: 0, y: 0, width: 0, runs: []
@@ -334,17 +334,17 @@ final class TextTool {
             bytes = try url.readPickedOrWhy()
         } catch {
             url.dropPickedCopy()
-            ImportProblem.tell("\(url.lastPathComponent): this file couldn't be read.", reason: ImportProblem.reason(error))
+            ImportProblem.tell(tr("{0}: this file couldn't be read.", url.lastPathComponent), reason: ImportProblem.reason(error))
             return
         }
         url.dropPickedCopy()
         guard let typeface = importTextFont(bytes: bytes, fileName: url.lastPathComponent) else {
-            ImportProblem.tell("\(url.lastPathComponent): this isn't a font that can be used.")
+            ImportProblem.tell(tr("{0}: this isn't a font that can be used.", url.lastPathComponent))
             return
         }
         families = textTypefaces()
         restyle(.font(family: typeface.family))
-        model.showDone("Font imported")
+        model.showDone(tr("Font imported"))
     }
 
     /// Letters chosen by `taps` quick taps in a row at window point `p` on the text: one puts the
@@ -419,7 +419,7 @@ final class TextTool {
             info = text
         }
         render()
-        model.showNotice((undo ? "Undo " : "Redo ") + name, kind: .step)
+        model.showNotice(undo ? tr("Undo {0}", tr(name)) : tr("Redo {0}", tr(name)), kind: .step)
         model.refresh()
         return true
     }
@@ -529,7 +529,7 @@ private struct TextInputHost: UIViewRepresentable {
         let bar = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 44))
         bar.backgroundColor = UIColor(Look.shared.light ? Color(argb: 0xFFE9_ECED) : Color(argb: 0xFF2B_2B2B))
         let button = UIButton(type: .system)
-        button.setTitle("Edit style", for: .normal)
+        button.setTitle(tr("Edit style"), for: .normal)
         button.setTitleColor(UIColor(sheetInk), for: .normal)
         button.titleLabel?.font = .systemFont(ofSize: 15)
         button.addTarget(coordinator, action: #selector(Coordinator.editStyle), for: .touchUpInside)
@@ -928,8 +928,8 @@ private struct TextStyleSheet: View {
             .background(RoundedRectangle(cornerRadius: 12, style: .circular).fill(sheetCapsule))
             Spacer(minLength: 0)
             HStack(spacing: 0) {
-                word("Import") { fontAsked = true }
-                word("Cancel") { tool.cancelStyle() }
+                word(tr("Import")) { fontAsked = true }
+                word(tr("Cancel")) { tool.cancelStyle() }
             }
             .frame(height: 43)
             .background(Capsule().fill(sheetCapsule))
@@ -958,7 +958,7 @@ private struct TextStyleSheet: View {
     private var switcher: some View {
         HStack(spacing: 12) {
             ForEach(0 ..< 2, id: \.self) { i in
-                Text(verbatim: i == 0 ? "Typeface" : "Design")
+                Text(verbatim: i == 0 ? tr("Typeface") : tr("Design"))
                     .font(.system(size: 13))
                     .foregroundStyle(i == page ? Color.white : capsuleInk)
                     .frame(width: 156, height: 30)
@@ -988,7 +988,7 @@ private struct TextStyleSheet: View {
 
     private var fontCard: some View {
         let look = tool.shownLook(info)
-        return SheetCard(title: "Font", shape: UnevenRoundedRectangle(topLeadingRadius: cardCorner, bottomLeadingRadius: cardCorner, style: .circular)) {
+        return SheetCard(title: tr("Font"), shape: UnevenRoundedRectangle(topLeadingRadius: cardCorner, bottomLeadingRadius: cardCorner, style: .circular)) {
             rows(tool.families.count) { i in
                 let f = tool.families[i]
                 return Cell(name: f.name, selected: f.family == look.font, font: .custom(f.name, size: 15)) {
@@ -1000,7 +1000,7 @@ private struct TextStyleSheet: View {
 
     private var styleCard: some View {
         let look = tool.shownLook(info)
-        return SheetCard(title: "Style", shape: UnevenRoundedRectangle(bottomTrailingRadius: cardCorner, topTrailingRadius: cardCorner, style: .circular)) {
+        return SheetCard(title: tr("Style"), shape: UnevenRoundedRectangle(bottomTrailingRadius: cardCorner, topTrailingRadius: cardCorner, style: .circular)) {
             rows(tool.styles.count) { i in
                 let s = tool.styles[i]
                 return Cell(name: s, selected: s == look.style, font: .system(size: 15)) {
@@ -1017,24 +1017,24 @@ private struct TextStyleSheet: View {
     private var designCard: some View {
         // the letters chosen's, but the leading the whole text's
         let look = tool.shownLook(info)
-        return SheetCard(title: "Design", shape: RoundedRectangle(cornerRadius: cardCorner, style: .circular)) {
+        return SheetCard(title: tr("Design"), shape: RoundedRectangle(cornerRadius: cardCorner, style: .circular)) {
             VStack(spacing: 0) {
-                DesignRow(label: "Size", value: sizeToSlider(look.size), shown: String(format: "%.1fpt", pt(look.size)), fromMiddle: false) { v in
+                DesignRow(label: tr("Size"), value: sizeToSlider(look.size), shown: String(format: "%.1fpt", pt(look.size)), fromMiddle: false) { v in
                     tool.restyle(.size(size: sliderToSize(v)))
                 }
-                DesignRow(label: "Kerning", value: look.kerning / 2 + 0.5, shown: String(format: "%.1f%%", look.kerning * 100)) { v in
+                DesignRow(label: tr("Kerning"), value: look.kerning / 2 + 0.5, shown: String(format: "%.1f%%", look.kerning * 100)) { v in
                     tool.restyle(.kerning(value: v * 2 - 1))
                 }
-                DesignRow(label: "Tracking", value: look.tracking / 2 + 0.5, shown: String(format: "%.1f%%", look.tracking * 100)) { v in
+                DesignRow(label: tr("Tracking"), value: look.tracking / 2 + 0.5, shown: String(format: "%.1f%%", look.tracking * 100)) { v in
                     tool.restyle(.tracking(value: v * 2 - 1))
                 }
-                DesignRow(label: "Leading", value: info.leading / 2 + 0.5, shown: "\(wholeNumber(pt(info.leading * info.size)))pt") { v in
+                DesignRow(label: tr("Leading"), value: info.leading / 2 + 0.5, shown: "\(wholeNumber(pt(info.leading * info.size)))pt") { v in
                     tool.change { $0.leading = v * 2 - 1 }
                 }
-                DesignRow(label: "Baseline", value: look.baseline / 2 + 0.5, shown: "\(wholeNumber(pt(look.baseline * look.size)))pt") { v in
+                DesignRow(label: tr("Baseline"), value: look.baseline / 2 + 0.5, shown: "\(wholeNumber(pt(look.baseline * look.size)))pt") { v in
                     tool.restyle(.baseline(value: v * 2 - 1))
                 }
-                DesignRow(label: "Opacity", value: look.opacity, shown: String(format: "%.1f%%", look.opacity * 100), fromMiddle: false) { v in
+                DesignRow(label: tr("Opacity"), value: look.opacity, shown: String(format: "%.1f%%", look.opacity * 100), fromMiddle: false) { v in
                     tool.restyle(.opacity(value: v))
                 }
             }
@@ -1059,7 +1059,7 @@ private struct TextStyleSheet: View {
         let perRow = wide ? 4 : 2
         // underline and outline the letters chosen's (on for all of them unless all have it already)
         let look = tool.shownLook(info)
-        return SheetCard(title: "Attributes", shape: RoundedRectangle(cornerRadius: cardCorner, style: .circular)) {
+        return SheetCard(title: tr("Attributes"), shape: RoundedRectangle(cornerRadius: cardCorner, style: .circular)) {
             VStack(spacing: wide ? 20 : 4) {
                 ForEach(Array(stride(from: 0, to: aligns.count, by: perRow)), id: \.self) { first in
                     HStack(spacing: 4) {
@@ -1078,7 +1078,7 @@ private struct TextStyleSheet: View {
                 looks
                 HStack(spacing: 0) {
                     // two serif capitals all but touching
-                    Text(verbatim: "TT")
+                    Text(verbatim: tr("TT"))
                         .font(.system(size: 26.5, design: .serif))
                         .tracking(-0.5)
                         .foregroundStyle(sheetInk)

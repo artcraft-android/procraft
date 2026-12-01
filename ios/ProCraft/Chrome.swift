@@ -53,7 +53,7 @@ private struct ActionButtons: View {
     let upright: Bool
 
     var body: some View {
-        Text("Gallery")
+        Text(tr("Gallery"))
             .font(.system(size: 18, weight: .medium))
             .foregroundStyle(Pc.barText)
             .lineLimit(1)
@@ -646,7 +646,7 @@ private struct SliderPanelView: View {
                 }
             }
             // the size as its share of the brush's size range, the opacity as it is (the core's)
-            (Text(verbatim: size ? "Size" : "Opacity").bold() + Text(verbatim: " \(sideSliderShownPercent(size: size, value: value))%"))
+            (Text(verbatim: size ? tr("Size") : tr("Opacity")).bold() + Text(verbatim: " \(sideSliderShownPercent(size: size, value: value))%"))
                 .font(.system(size: 19))
                 .foregroundStyle(sliderPanelInk)
                 .lineLimit(1)

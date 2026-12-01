@@ -39,10 +39,10 @@ private enum SizeUnit: CaseIterable {
 
     var label: String {
         switch self {
-        case .millimeters: "Millimeters"
-        case .centimeters: "Centimeters"
-        case .inches: "Inches"
-        case .pixels: "Pixels"
+        case .millimeters: tr("Millimeters")
+        case .centimeters: tr("Centimeters")
+        case .inches: tr("Inches")
+        case .pixels: tr("Pixels")
         }
     }
 
@@ -66,10 +66,10 @@ private enum Field {
 }
 
 private let sections: [(label: String, icon: PcIcon, size: CGFloat)] = [
-    ("Dimensions", PcIcons.infoDimensions, 50),
-    ("Color profile", PcIcons.infoProfile, 35),
-    ("Time-lapse settings", PcIcons.infoVideo, 60),
-    ("Canvas properties", PcIcons.tabCanvas, 40),
+    (tr("Dimensions"), PcIcons.infoDimensions, 50),
+    (tr("Color profile"), PcIcons.infoProfile, 35),
+    (tr("Time-lapse settings"), PcIcons.infoVideo, 60),
+    (tr("Canvas properties"), PcIcons.tabCanvas, 40),
 ]
 
 /// Custom Canvas, full screen: a panel of sections (dimensions, colour profile, time-lapse settings,
@@ -106,7 +106,7 @@ struct CustomCanvas: View {
         self.model = model
         self.onMade = onMade
         let start = model.editingPreset.map { model.presets[$0] } ?? CanvasPreset(
-            name: "Untitled Canvas", unit: "px", sizeWidth: 1080, sizeHeight: 1080, dpi: 300, background: 0xFF_FFFF,
+            name: tr("Untitled Canvas"), unit: "px", sizeWidth: 1080, sizeHeight: 1080, dpi: 300, background: 0xFF_FFFF,
             backgroundHidden: false, timeLapseResolution: 0, timeLapseQuality: 1, timeLapseHevc: false,
             profile: "sRGB IEC61966-2.1"
         )
@@ -131,7 +131,7 @@ struct CustomCanvas: View {
     private func preset() -> CanvasPreset {
         let shown = name.trimmingCharacters(in: .whitespaces)
         return CanvasPreset(
-            name: shown.isEmpty ? "Untitled Canvas" : shown, unit: unit.key, sizeWidth: width, sizeHeight: height,
+            name: shown.isEmpty ? tr("Untitled Canvas") : shown, unit: unit.key, sizeWidth: width, sizeHeight: height,
             dpi: dpi, background: background, backgroundHidden: hidden, timeLapseResolution: resolution,
             timeLapseQuality: quality, timeLapseHevc: hevc, profile: profile
         )
@@ -261,7 +261,7 @@ struct CustomCanvas: View {
         HStack(spacing: 0) {
             ForEach(0 ..< 2, id: \.self) { i in
                 let on = cmyk == (i == 1)
-                Text(verbatim: i == 0 ? "RGB" : "CMYK")
+                Text(verbatim: i == 0 ? tr("RGB") : tr("CMYK"))
                     .font(.system(size: 15))
                     .foregroundStyle(on ? Color.white : switchIdle)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -277,7 +277,7 @@ struct CustomCanvas: View {
 
     private var rail: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: "Custom Canvas")
+            Text(verbatim: tr("Custom Canvas"))
                 .font(.system(size: 22, weight: .bold))
                 .foregroundStyle(ink)
                 .padding(.leading, 24)
@@ -341,23 +341,23 @@ struct CustomCanvas: View {
             let p = preset()
             VStack(spacing: 24) {
                 group {
-                    sizeRow("Width", field == .width && !typed.isEmpty ? typed : presetNumber(v: width), unit: unit.mark, editing: field == .width) {
+                    sizeRow(tr("Width"), field == .width && !typed.isEmpty ? typed : presetNumber(v: width), unit: unit.mark, editing: field == .width) {
                         commit()
                         field = .width
                     }
                     line
-                    sizeRow("Height", field == .height && !typed.isEmpty ? typed : presetNumber(v: height), unit: unit.mark, editing: field == .height) {
+                    sizeRow(tr("Height"), field == .height && !typed.isEmpty ? typed : presetNumber(v: height), unit: unit.mark, editing: field == .height) {
                         commit()
                         field = .height
                     }
                 }
                 group {
-                    sizeRow("DPI", field == .dpi && !typed.isEmpty ? typed : "\(wholeNumber(dpi))", unit: "", editing: field == .dpi) {
+                    sizeRow(tr("DPI"), field == .dpi && !typed.isEmpty ? typed : "\(wholeNumber(dpi))", unit: "", editing: field == .dpi) {
                         commit()
                         field = .dpi
                     }
                     line
-                    sizeRow("Maximum Layers", "\(layersFor(width: presetWidth(preset: p), height: presetHeight(preset: p)))", unit: "", editing: false) {}
+                    sizeRow(tr("Maximum Layers"), "\(layersFor(width: presetWidth(preset: p), height: presetHeight(preset: p)))", unit: "", editing: false) {}
                 }
             }
         case 1:
@@ -385,7 +385,7 @@ struct CustomCanvas: View {
                     }
                 }
                 group {
-                    let levels = ["Low quality", "Good quality", "Studio quality", "Lossless"]
+                    let levels = [tr("Low quality"), tr("Good quality"), tr("Studio quality"), tr("Lossless")]
                     ForEach(levels.indices, id: \.self) { i in
                         if i > 0 {
                             line
@@ -401,7 +401,7 @@ struct CustomCanvas: View {
             VStack(spacing: 24) {
                 group {
                     HStack(spacing: 0) {
-                        Text(verbatim: "Background color")
+                        Text(verbatim: tr("Background color"))
                             .font(.system(size: 15))
                             .foregroundStyle(ink)
                         Spacer(minLength: 0)
@@ -416,7 +416,7 @@ struct CustomCanvas: View {
                     .onTapGesture(perform: pickBackground)
                 }
                 group {
-                    switchLine("Background hidden", on: hidden) { hidden.toggle() }
+                    switchLine(tr("Background hidden"), on: hidden) { hidden.toggle() }
                 }
             }
         }
@@ -453,9 +453,9 @@ struct CustomCanvas: View {
                 Spacer(minLength: 0)
                 // Cancel, and Import beside it on the colour profile page
                 HStack(spacing: 0) {
-                    capsuleWord("Cancel") { model.closeCustom() }
+                    capsuleWord(tr("Cancel")) { model.closeCustom() }
                     if section == 1 {
-                        capsuleWord("Import") { profileAsked = true }
+                        capsuleWord(tr("Import")) { profileAsked = true }
                     }
                 }
                 .frame(height: 43)
@@ -537,12 +537,12 @@ struct CustomCanvas: View {
         #endif
         .filePicker(isPresented: $profileAsked, types: [.item]) { urls in
             guard let url = urls.first, let bytes = url.readPicked() else {
-                ImportProblem.tell("This file couldn't be read.")
+                ImportProblem.tell(tr("This file couldn't be read."))
                 return
             }
             url.dropPickedCopy()
             guard let imported = importProfile(bytes: bytes) else {
-                ImportProblem.tell("This file isn't a colour profile that can be used.")
+                ImportProblem.tell(tr("This file isn't a colour profile that can be used."))
                 return
             }
             profile = imported

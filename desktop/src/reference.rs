@@ -4,6 +4,8 @@
 //! picture, and a click on it slides them away and back. Each artwork keeps its own window (the
 //! core saves it with the artwork): shown, what it shows, its size and place, and its picture.
 
+use procraft_core::tr;
+
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -466,8 +468,8 @@ impl Reference {
 
     fn import(&mut self, ctx: &egui::Context, session: &CanvasSession) {
         let Some(path) = crate::files::dialog()
-            .set_title("Import Image")
-            .add_filter("Pictures", &["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"])
+            .set_title(tr("Import Image"))
+            .add_filter(tr("Pictures"), &["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"])
             .pick_file()
         else {
             return;
@@ -483,7 +485,7 @@ impl Reference {
                     session.set_reference_picture_at(self.index, png.into_inner());
                 }
             }
-            Err(_) => crate::files::tell("Can't import it", "This picture can't be opened."),
+            Err(_) => crate::files::tell(tr("Can't import it"), tr("This picture can't be opened.")),
         }
     }
 
@@ -584,7 +586,7 @@ impl Reference {
                     ui.painter(),
                     button.center(),
                     Align2::CENTER_CENTER,
-                    "Import Image",
+                    tr("Import Image"),
                     16.0,
                     Weight::Regular,
                     argb(MUTED),
@@ -626,7 +628,7 @@ impl Reference {
                     painter,
                     pos2(bar.left() + 20.0, bar.top() + 24.0),
                     Align2::LEFT_CENTER,
-                    "Reference",
+                    tr("Reference"),
                     22.0,
                     Weight::Bold,
                     argb(TITLE),
@@ -656,7 +658,7 @@ impl Reference {
                 }
                 if self.mode == Mode::Image && self.image.is_some() {
                     let mut right = left_of - 6.0;
-                    for (label, id) in [("Import", "import"), ("Clear", "clear")] {
+                    for (label, id) in [(tr("Import"), "import"), (tr("Clear"), "clear")] {
                         let shown = text(
                             ui.painter(),
                             pos2(right, bar.center().y),
@@ -687,7 +689,7 @@ impl Reference {
                 ui.interact(bottom.intersect(window), ui.scope_id().with("bottom bar"), Sense::click_and_drag());
                 let track = Rect::from_center_size(bottom.center(), vec2(270.0, 35.0));
                 ui.painter().rect_filled(track, 17.5, argb(SEGMENT_TRACK));
-                let mut kinds = vec![(Mode::Canvas, "Canvas"), (Mode::Image, "Image")];
+                let mut kinds = vec![(Mode::Canvas, tr("Canvas")), (Mode::Image, tr("Image"))];
                 if session.model_info().is_some() && self.index == 0 {
                     kinds.push((Mode::Model, "3D"));
                 }

@@ -74,15 +74,15 @@ private func galleryColumnCount(_ screen: CGSize) -> Int {
 /// A title row button's name, as More's list shows it.
 private func galleryActionLabel(_ action: GalleryAction) -> String {
     switch action {
-    case .select: "Select"
-    case .`import`: "Import"
-    case .photo: "Photo"
-    case .stack: "Stack"
-    case .preview: "Preview"
-    case .share: "Share"
-    case .duplicate: "Duplicate"
-    case .delete: "Delete"
-    case .more: "More"
+    case .select: tr("Select")
+    case .`import`: tr("Import")
+    case .photo: tr("Photo")
+    case .stack: tr("Stack")
+    case .preview: tr("Preview")
+    case .share: tr("Share")
+    case .duplicate: tr("Duplicate")
+    case .delete: tr("Delete")
+    case .more: tr("More")
     }
 }
 
@@ -470,7 +470,7 @@ struct GalleryView: View {
 
     private func startRecovery() {
         guard recovery == nil else { return }
-        let said = "Looking for lost or corrupted artworks"
+        let said = tr("Looking for lost or corrupted artworks")
         Task { @MainActor in
             let search = Task { @MainActor in await model.recoverLost() }
             for step in 0 ..< recoverySearchSteps {
@@ -572,7 +572,7 @@ struct GalleryView: View {
     @ViewBuilder private var alerts: some View {
         AlertView(
             content: deleting.map {
-                AlertContent(title: "Delete “\($0.name)”?", message: "This can't be undone.", action: "Delete", icon: PcIcons.trash)
+                AlertContent(title: tr("Delete “{0}”?", $0.name), message: tr("This can't be undone."), action: tr("Delete"), icon: PcIcons.trash)
             },
             onCancel: { deleting = nil },
             onAction: {
@@ -585,7 +585,7 @@ struct GalleryView: View {
         // what Select picked (a stack with its artworks), or a stack swiped to: the core's words
         AlertView(
             content: deletingSelected.map {
-                AlertContent(title: $0.deleteTitle, message: $0.deleteMessage, action: "Delete", icon: PcIcons.trash)
+                AlertContent(title: $0.deleteTitle, message: $0.deleteMessage, action: tr("Delete"), icon: PcIcons.trash)
             },
             onCancel: { deletingSelected = nil },
             onAction: {
@@ -598,7 +598,7 @@ struct GalleryView: View {
         )
         AlertView(
             content: deletingStack.map {
-                AlertContent(title: $0.deleteTitle, message: $0.deleteMessage, action: "Delete", icon: PcIcons.trash)
+                AlertContent(title: $0.deleteTitle, message: $0.deleteMessage, action: tr("Delete"), icon: PcIcons.trash)
             },
             onCancel: { deletingStack = nil },
             onAction: {
@@ -615,7 +615,7 @@ struct GalleryView: View {
             content: model.endedOpening != nil ? AlertContent(
                 title: openingEndedAppTitle(),
                 message: openingEndedAppSaid(lowMemory: false),
-                action: "Open Anyway", destructive: false, extra: "Share Log"
+                action: tr("Open Anyway"), destructive: false, extra: tr("Share Log")
             ) : nil,
             onCancel: model.keepClosed,
             onAction: model.openAnyway,
@@ -623,8 +623,8 @@ struct GalleryView: View {
         )
         AlertView(
             content: pdfFor != nil ? AlertContent(
-                title: "PDF quality", action: "Best", icon: PcIcons.page, destructive: false,
-                cancel: "Good", extra: "Better"
+                title: tr("PDF quality"), action: tr("Best"), icon: PcIcons.page, destructive: false,
+                cancel: tr("Good"), extra: tr("Better")
             ) : nil,
             onCancel: { pdfFor = nil },
             onAction: { sharePdf(PdfQuality.best) },
@@ -671,8 +671,8 @@ struct GalleryView: View {
                     failure = saveFailureSaid(reason: reason)
                 }
             }
-            .alert("Can't open the artwork", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-                Button("OK", role: .cancel) {}
+            .alert(tr("Can't open the artwork"), isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+                Button(tr("OK"), role: .cancel) {}
             } message: {
                 Text(verbatim: failure ?? "")
             }
@@ -729,7 +729,7 @@ struct GalleryView: View {
                 if model.loadingArtwork, slowOpening {
                     ZStack {
                         openingVeil
-                        Text(verbatim: "Opening…")
+                        Text(verbatim: tr("Opening…"))
                             .font(.system(size: 17))
                             .foregroundStyle(Pc.text)
                     }
@@ -747,13 +747,13 @@ struct GalleryView: View {
             }
             .overlay { alerts }
             .overlay {
-                ProgressCard(shown: model.exportShown, title: "Exporting", glyph: PcIcons.tabShare, onCancel: model.cancelExport)
+                ProgressCard(shown: model.exportShown, title: tr("Exporting"), glyph: PcIcons.tabShare, onCancel: model.cancelExport)
             }
             .overlay {
-                ProgressCard(shown: model.importShown, title: "Importing", glyph: PcIcons.tabImport, onCancel: model.cancelImport)
+                ProgressCard(shown: model.importShown, title: tr("Importing"), glyph: PcIcons.tabImport, onCancel: model.cancelImport)
             }
             .overlay {
-                ProgressCard(shown: recovery, title: "Gallery Recovery", glyph: PcIcons.tabImport, onCancel: nil)
+                ProgressCard(shown: recovery, title: tr("Gallery Recovery"), glyph: PcIcons.tabImport, onCancel: nil)
             }
     }
 
@@ -764,7 +764,7 @@ struct GalleryView: View {
                 VStack(spacing: 0) {
                     header(screen.size)
                     if model.entries.isEmpty {
-                        Text(verbatim: "Tap + to start a new canvas")
+                        Text(verbatim: tr("Tap + to start a new canvas"))
                             .font(.system(size: 17))
                             .foregroundStyle(Pc.galleryText)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -848,7 +848,7 @@ struct GalleryView: View {
                 about = true
             case "gallery-recovery":
                 about = true
-                recovery = ProgressShown(progress: 0.6, detail: "Looking for lost or corrupted artworks")
+                recovery = ProgressShown(progress: 0.6, detail: tr("Looking for lost or corrupted artworks"))
             case "gallery-press":
                 model.pressed = first?.dir
             case "gallery-lift":
@@ -983,7 +983,7 @@ private struct GalleryHeader: View {
                 .padding(.top, 12)
             } else {
                 // as wide as there is room beside the capsule, centred on the line it has at its size
-                GalleryTitle(text: "ProCraft", ink: Pc.galleryTitle, fit: fit)
+                GalleryTitle(text: tr("ProCraft"), ink: Pc.galleryTitle, fit: fit)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onAbout)
                     .frame(height: titleFont.lineHeight)
@@ -1068,7 +1068,7 @@ private struct SwipeActions: View {
 
     var body: some View {
         HStack(spacing: swipePillGap) {
-            pill("Share") { onShare(shareAt) }
+            pill(tr("Share")) { onShare(shareAt) }
                 .background {
                     GeometryReader { place in
                         Color.clear.onChange(of: place.frame(in: .global), initial: true) { _, frame in
@@ -1076,8 +1076,8 @@ private struct SwipeActions: View {
                         }
                     }
                 }
-            pill("Duplicate", action: onDuplicate)
-            pill("Delete", delete: true, action: onDelete)
+            pill(tr("Duplicate"), action: onDuplicate)
+            pill(tr("Delete"), delete: true, action: onDelete)
         }
         .frame(width: width * 3 + swipePillGap * 2)
     }
@@ -1222,7 +1222,7 @@ private struct ArtworkCell: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .padding(.top, 12)
-            Text(verbatim: "\(artwork.width) × \(artwork.height)px")
+            Text(verbatim: tr("{0} × {1}px", artwork.width, artwork.height))
                 .font(.system(size: 10))
                 .foregroundStyle(Pc.gallerySize)
         }
@@ -1262,7 +1262,7 @@ private struct StackCell: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .padding(.top, 12)
-            Text(verbatim: "\(artworks.count) artworks")
+            Text(verbatim: tr("{0} artworks", artworks.count))
                 .font(.system(size: 10))
                 .foregroundStyle(Pc.gallerySize)
         }

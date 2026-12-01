@@ -4,6 +4,8 @@
 //! its own (or the keyboard), in millimetres, centimetres, inches or pixels; the background's colour
 //! is picked on the compact picker.
 
+use procraft_core::tr;
+
 use egui::{Align2, Color32, Id, Order, Pos2, Rect, Sense, Stroke, UiBuilder, pos2, vec2};
 use procraft_core::{
     CanvasPreset, Palettes, SRGB, cmyk_profiles, color_profiles, is_cmyk_profile, layers_for, per_inch, preset_height,
@@ -41,14 +43,18 @@ const PAGE_TOP: f32 = 120.0;
 const TYPED_BOTTOM: f32 = PAGE_TOP + ROW * 2.0 + 1.0 + 24.0 + ROW;
 
 /// The units sizes are typed in: the key's name, the unit's (as presets keep it) and its mark.
-const UNITS: [(&str, &str, &str); 4] =
-    [("Millimeters", "mm", "mm"), ("Centimeters", "cm", "cm"), ("Inches", "in", "\u{2033}"), ("Pixels", "px", "px")];
+const UNITS: [(&str, &str, &str); 4] = [
+    (procraft_core::message!("Millimeters"), "mm", "mm"),
+    (procraft_core::message!("Centimeters"), "cm", "cm"),
+    (procraft_core::message!("Inches"), "in", "\u{2033}"),
+    (procraft_core::message!("Pixels"), "px", "px"),
+];
 
 const SECTIONS: [(&str, &Icon, f32); 4] = [
-    ("Dimensions", &icons::INFO_DIMENSIONS, 50.0),
-    ("Color profile", &icons::INFO_PROFILE, 35.0),
-    ("Time-lapse settings", &icons::INFO_VIDEO, 60.0),
-    ("Canvas properties", &icons::TAB_CANVAS, 40.0),
+    (procraft_core::message!("Dimensions"), &icons::INFO_DIMENSIONS, 50.0),
+    (procraft_core::message!("Color profile"), &icons::INFO_PROFILE, 35.0),
+    (procraft_core::message!("Time-lapse settings"), &icons::INFO_VIDEO, 60.0),
+    (procraft_core::message!("Canvas properties"), &icons::TAB_CANVAS, 40.0),
 ];
 
 /// The fields the keypad types into.
@@ -99,7 +105,7 @@ impl CustomCanvas {
             None => (
                 None,
                 CanvasPreset {
-                    name: "Untitled Canvas".into(),
+                    name: tr("Untitled Canvas").into(),
                     unit: "px".into(),
                     size_width: 1080.0,
                     size_height: 1080.0,
@@ -135,7 +141,8 @@ impl CustomCanvas {
     }
 
     fn preset(&self) -> CanvasPreset {
-        let name = if self.name.trim().is_empty() { "Untitled Canvas".to_owned() } else { self.name.trim().to_owned() };
+        let name =
+            if self.name.trim().is_empty() { tr("Untitled Canvas").to_owned() } else { self.name.trim().to_owned() };
         CanvasPreset {
             name,
             unit: UNITS.get(self.unit).map_or("px", |u| u.1).to_owned(),
@@ -225,7 +232,7 @@ impl CustomCanvas {
             let rail =
                 Rect::from_min_max(screen.min + vec2(10.0, 10.0), pos2(screen.left() + 329.0, screen.bottom() - 10.0));
             painter.rect_filled(rail, 20.0, argb(PANEL));
-            text(&painter, rail.min + vec2(24.0, 16.0), Align2::LEFT_TOP, "Custom Canvas", 22.0, Weight::Bold, ink);
+            text(&painter, rail.min + vec2(24.0, 16.0), Align2::LEFT_TOP, tr("Custom Canvas"), 22.0, Weight::Bold, ink);
             for (i, (label, icon, size)) in SECTIONS.into_iter().enumerate() {
                 let row = Rect::from_min_size(
                     pos2(rail.left() + 8.0, rail.top() + 59.0 + 62.0 * i as f32),
@@ -242,7 +249,7 @@ impl CustomCanvas {
                     &painter,
                     pos2(rail.left() + 69.0, row.center().y),
                     Align2::LEFT_CENTER,
-                    label,
+                    tr(label),
                     15.0,
                     Weight::Regular,
                     colour,
@@ -276,7 +283,11 @@ impl CustomCanvas {
             name_focused = edit.response.has_focus();
             // Cancel, and Import beside it on the colour profile page, then Done
             let tick = Rect::from_min_size(pos2(screen.right() - 20.0 - 44.0, screen.top() + 20.0), vec2(44.0, 45.0));
-            let words: &[&str] = if self.section == 1 { &["Cancel", "Import"] } else { &["Cancel"] };
+            let words: &[&str] = if self.section == 1 {
+                &[procraft_core::message!("Cancel"), procraft_core::message!("Import")]
+            } else {
+                &[procraft_core::message!("Cancel")]
+            };
             match capsule_words(ui, tick.left() - 13.0, screen.top() + 21.0, words, CAPSULE_INK.into()) {
                 Some("Cancel") => done = Some(Done::Cancel),
                 Some(_) => {
@@ -354,15 +365,15 @@ impl CustomCanvas {
         };
         let first = group(ui, page.left_top(), page.width(), 2);
         let rows = [
-            ("Width", shown(self, Field::Width, preset_number(self.width)), mark, Some(Field::Width)),
-            ("Height", shown(self, Field::Height, preset_number(self.height)), mark, Some(Field::Height)),
+            (tr("Width"), shown(self, Field::Width, preset_number(self.width)), mark, Some(Field::Width)),
+            (tr("Height"), shown(self, Field::Height, preset_number(self.height)), mark, Some(Field::Height)),
         ];
         let second_top = first.bottom() + 24.0;
         let p = self.preset();
         let layers = layers_for(preset_width(p.clone()), preset_height(p)).to_string();
         let more = [
             ("DPI", shown(self, Field::Dpi, format!("{}", self.dpi.round() as i64)), "", Some(Field::Dpi)),
-            ("Maximum Layers", layers, "", None),
+            (tr("Maximum Layers"), layers, "", None),
         ];
         group(ui, pos2(page.left(), second_top), page.width(), 2);
         for (k, (label, value, unit, f)) in rows.into_iter().chain(more).enumerate() {
@@ -477,7 +488,7 @@ impl CustomCanvas {
             }
         }
         let top = page.top() + (ROW + 1.0) * 3.0 - 1.0 + 24.0;
-        let qualities = ["Low quality", "Good quality", "Studio quality", "Lossless"];
+        let qualities = [tr("Low quality"), tr("Good quality"), tr("Studio quality"), tr("Lossless")];
         group(ui, pos2(page.left(), top), page.width(), 4);
         for (i, label) in qualities.into_iter().enumerate() {
             let row = Rect::from_min_size(pos2(page.left(), top + (ROW + 1.0) * i as f32), vec2(page.width(), ROW));
@@ -502,7 +513,7 @@ impl CustomCanvas {
             ui.painter(),
             pos2(row.left() + 16.0, row.center().y),
             Align2::LEFT_CENTER,
-            "Background color",
+            tr("Background color"),
             15.0,
             Weight::Regular,
             ink,
@@ -519,7 +530,7 @@ impl CustomCanvas {
         let top = row.bottom() + 24.0;
         group(ui, pos2(page.left(), top), page.width(), 1);
         let row = Rect::from_min_size(pos2(page.left(), top), vec2(page.width(), ROW));
-        if switch_line(ui, row, "Background hidden", self.hidden, "hidden") {
+        if switch_line(ui, row, tr("Background hidden"), self.hidden, "hidden") {
             self.hidden = !self.hidden;
         }
     }
@@ -551,7 +562,7 @@ impl CustomCanvas {
             let rect = Rect::from_min_size(pos2(left, top + (h + down) * i as f32), vec2(w, h));
             let chosen = i == self.unit;
             let (fill, colour) = if chosen { (UNIT_CHOSEN, argb(UNIT_CHOSEN_INK)) } else { (KEY, ink) };
-            if key(label, rect, fill, colour, 15.0, ("unit", i)) && !chosen {
+            if key(tr(label), rect, fill, colour, 15.0, ("unit", i)) && !chosen {
                 self.commit();
                 self.convert(i);
             }
@@ -614,7 +625,7 @@ pub(crate) fn capsule_words<'a>(
 ) -> Option<&'a str> {
     let galleys: Vec<_> = words
         .iter()
-        .map(|w| ui.painter().layout_no_wrap((*w).to_owned(), Weight::Regular.font(17.0), argb(ink)))
+        .map(|w| crate::look::layout_no_wrap(ui.painter(), tr(w).to_owned(), Weight::Regular.font(17.0), argb(ink)))
         .collect();
     let width: f32 = galleys.iter().map(|g| g.size().x + 26.0).sum();
     let capsule = Rect::from_min_size(pos2(right - width, top), vec2(width, 43.0));
@@ -625,7 +636,7 @@ pub(crate) fn capsule_words<'a>(
     for (word, galley) in words.iter().zip(galleys) {
         let button = Rect::from_min_size(pos2(x, top), vec2(galley.size().x + 26.0, 43.0));
         let at = button.center() - galley.size() / 2.0;
-        ui.painter().galley(at, galley.clone(), argb(ink));
+        crate::look::draw_layout(ui.painter(), at, galley.clone(), argb(ink));
         if ui.interact(button, ui.scope_id().with(("capsule", *word)), Sense::click()).clicked() {
             tapped = Some(*word);
         }

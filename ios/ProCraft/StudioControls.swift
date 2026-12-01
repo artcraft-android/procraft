@@ -68,7 +68,7 @@ struct StudioControlView: View {
                     }
                 )
                 Color.clear.frame(height: 4.5)
-                StudioToggle(studio: studio, key: link, label: "Link tip sizes", enabled: true)
+                StudioToggle(studio: studio, key: link, label: tr("Link tip sizes"), enabled: true)
             }
         case .pressureCurve:
             PressureCurve(
@@ -637,7 +637,7 @@ private struct KeypadPressure: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(height: 6)
-            KeypadSwitchRow(label: "Pressure", on: curve != nil) { on in
+            KeypadSwitchRow(label: tr("Pressure"), on: curve != nil) { on in
                 let next: [CGPoint]? = on ? [.zero, CGPoint(x: 1, y: 1)] : nil
                 curve = next
                 extras.setCurve(next)
@@ -673,7 +673,7 @@ private struct KeypadTilt: View {
         VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(height: 6)
             if let on {
-                KeypadSwitchRow(label: "Tilt", on: on) {
+                KeypadSwitchRow(label: tr("Tilt"), on: on) {
                     self.on = $0
                     extras.setTiltOn($0)
                 }
@@ -1103,7 +1103,7 @@ struct NodeMenu: View {
         let points = ask.points
         let index = min(max(ask.index, 0), max(points.count - 1, 0))
         let end = index == 0 || index == points.count - 1
-        let rows = end ? ["Reset"] : ["Delete", "Reset"]
+        let rows = end ? [message("Reset")] : [message("Delete"), message("Reset")]
         let at = points.isEmpty ? CGPoint.zero : points[index]
         let x = ask.box.minX + at.x * ask.box.width - width / 2
         let y = ask.box.minY + (1 - at.y) * ask.box.height - 11 - rowHeight * CGFloat(rows.count)
@@ -1113,7 +1113,7 @@ struct NodeMenu: View {
                 .onTapGesture(perform: onClose)
             VStack(spacing: 0) {
                 ForEach(rows, id: \.self) { row in
-                    Text(verbatim: row)
+                    Text(verbatim: tr(row))
                         .font(.system(size: 17))
                         .foregroundStyle(Color.white)
                         .lineLimit(1)
@@ -1165,7 +1165,7 @@ private struct BlendPicker: View {
         let current = wholeNumber(studio.value(key))
         let modes = key == "grain_blend" ? studio.grainModes : studio.brushModes
         // a file may give the grain a layer mode the list leaves out
-        let name = (modes + model.blendModeList).first { Int($0.id) == current }?.name ?? "Normal"
+        let name = (modes + model.blendModeList).first { Int($0.id) == current }?.label ?? tr("Normal")
         HStack(spacing: 0) {
             Text(verbatim: label)
                 .font(.system(size: 17))
@@ -1231,7 +1231,7 @@ struct BlendModeList: View {
                                 Color(argb: 0xFFCD_CDCD).frame(height: 1)
                             }
                             HStack(spacing: 0) {
-                                Text(verbatim: m.name)
+                                Text(verbatim: m.label)
                                     .font(.system(size: 17))
                                     .foregroundStyle(picked ? Color.white : ink)
                                     .lineLimit(1)
@@ -1328,7 +1328,7 @@ private struct SourceBox: View {
                     .lineLimit(1)
                     .padding(.leading, 8)
                     .padding(.top, 9.5)
-                Text(verbatim: "Edit")
+                Text(verbatim: tr("Edit"))
                     .font(.system(size: 17))
                     .foregroundStyle(StudioInk.buttonInk)
                     .lineLimit(1)
@@ -1473,7 +1473,7 @@ private struct AboutBrushView: View {
                 .frame(width: 96, height: 96)
                 .clipShape(Circle())
                 Color.clear.frame(height: 21)
-                Text(verbatim: "Made by \(author.isEmpty ? "ProCraft" : author)")
+                Text(verbatim: tr("Made by {0}", author.isEmpty ? "ProCraft" : author))
                     .font(.system(size: 20))
                     .foregroundStyle(StudioInk.aboutName)
                     .lineLimit(1)
@@ -1493,7 +1493,7 @@ private struct AboutBrushView: View {
             .frame(height: 295)
             .background(RoundedRectangle(cornerRadius: 20, style: .circular).fill(StudioInk.aboutCard))
             Color.clear.frame(height: 25)
-            Text(verbatim: "Create new reset point")
+            Text(verbatim: tr("Create new reset point"))
                 .font(.system(size: 17))
                 .foregroundStyle(StudioInk.aboutRowInk)
                 .lineLimit(1)
@@ -1504,7 +1504,7 @@ private struct AboutBrushView: View {
                 .onTapGesture { studio.newResetPoint() }
             Color.clear.frame(height: 11)
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: "Reset brush")
+                Text(verbatim: tr("Reset brush"))
                     .font(.system(size: 17))
                     .foregroundStyle(StudioInk.aboutRowInk)
                     .lineLimit(1)
@@ -1513,7 +1513,7 @@ private struct AboutBrushView: View {
                         PcIconView(PcIcons.menuTick, size: 20, color: .white)
                             .frame(width: 17, height: 17)
                             .background(Circle().fill(Pc.accent))
-                        Text(verbatim: "Last reset point: \(when(made))")
+                        Text(verbatim: tr("Last reset point: {0}", when(made)))
                             .font(.system(size: 13))
                             .foregroundStyle(StudioInk.aboutRowInk)
                             .lineLimit(1)

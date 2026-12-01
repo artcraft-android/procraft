@@ -8,7 +8,8 @@ use std::path::Path;
 use procraft_core::FrameRate;
 
 /// What is said where videos are made and read with ffmpeg and it isn't installed.
-pub const NO_FFMPEG: &str = "Making and opening videos needs ffmpeg: install it from your system's packages.";
+pub const NO_FFMPEG: &str =
+    procraft_core::message!("Making and opening videos needs ffmpeg: install it from your system's packages.");
 
 /// `bits_per_pixel` bits a pixel a second, at least a megabit.
 fn bit_rate(width: u32, height: u32, bits_per_pixel: u32) -> u32 {

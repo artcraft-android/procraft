@@ -163,7 +163,7 @@ impl Bindings {
     /// was another shortcut's; or why it can't be (a key the app keeps as it is).
     fn bind(&mut self, at: usize, press: Press) -> Result<Option<String>, String> {
         if let Some(kept) = self.shortcuts.iter().find(|s| s.fixed && s.presses.contains(&press)) {
-            return Err(format!("That key stays as it is: {}.", kept.does));
+            return Err(kit::message!("That key stays as it is: {0}.", kept.does));
         }
         let Some(named) = self.name_of(at).map(str::to_owned) else { return Ok(None) };
         let mut from = None;
@@ -328,21 +328,21 @@ impl State {
     fn list_panel(&mut self) -> Panel {
         let pages = self.pages();
         self.page = self.page.min(pages.len().saturating_sub(1));
-        let mut panel = Panel::new("Keyboard shortcuts");
+        let mut panel = Panel::new(kit::message!("Keyboard shortcuts"));
         self.rows.clear();
         if pages.is_empty() {
             self.rows.push(Row::Nothing);
-            return panel.text("There are no shortcuts to change.");
+            return panel.text(kit::message!("There are no shortcuts to change."));
         }
         let names: Vec<&str> = pages.iter().map(|(name, _)| name.as_str()).collect();
-        panel = panel.choice("Shortcuts", &names, self.page);
+        panel = panel.choice(kit::message!("Shortcuts"), &names, self.page);
         self.rows.push(Row::Page);
         for &at in pages.get(self.page).map(|(_, rows)| rows.as_slice()).unwrap_or_default() {
             panel = panel.keys(&self.label(at), &self.bindings.now(at));
             self.rows.push(Row::Shortcut(at));
         }
         if !self.bindings.bound.is_empty() {
-            panel = panel.button("Reset all");
+            panel = panel.button(kit::message!("Reset all"));
             self.rows.push(Row::ResetAll);
         }
         if let Some(note) = &self.note {
@@ -364,11 +364,11 @@ impl State {
     fn waiting_panel(&mut self, at: usize) -> Panel {
         let Some(shortcut) = self.bindings.shortcuts.get(at) else { return self.list_panel() };
         let mut panel = Panel::new(&short(&shortcut.does, LABEL))
-            .text("Press the new keys. Escape goes back.")
-            .keys("Now", &self.bindings.now(at))
-            .keys("As it came", &sent(&shortcut.presses))
-            .button("No keys")
-            .button("Back")
+            .text(kit::message!("Press the new keys. Escape goes back."))
+            .keys(kit::message!("Now"), &self.bindings.now(at))
+            .keys(kit::message!("As it came"), &sent(&shortcut.presses))
+            .button(kit::message!("No keys"))
+            .button(kit::message!("Back"))
             .key_press();
         self.rows = vec![Row::Nothing, Row::Nothing, Row::AsItCame, Row::NoKeys, Row::Back];
         // a turn's step, for both ways round
@@ -376,7 +376,7 @@ impl State {
             let steps: Vec<String> = TURN_STEPS.iter().map(|s| format!("{s}°")).collect();
             let steps: Vec<&str> = steps.iter().map(String::as_str).collect();
             let chosen = TURN_STEPS.iter().position(|&s| s == self.bindings.turn_step).unwrap_or(0);
-            panel = panel.choice("Step", &steps, chosen);
+            panel = panel.choice(kit::message!("Step"), &steps, chosen);
             self.rows.push(Row::TurnStep);
         }
         if let Some(note) = &self.note {
@@ -405,7 +405,7 @@ impl State {
             (Row::ResetAll, _) => {
                 self.bindings.bound.clear();
                 self.changed();
-                self.note = Some("Every shortcut is as it came.".to_owned());
+                self.note = Some(kit::message!("Every shortcut is as it came.").to_owned());
             }
             (Row::AsItCame, Some(at)) => {
                 self.bindings.reset(at);
@@ -446,7 +446,7 @@ impl State {
             Ok(from) => {
                 self.changed();
                 self.waiting = None;
-                self.note = from.map(|does| short(&format!("Taken from {does}."), 400));
+                self.note = from.map(|does| kit::message!("Taken from {0}.", does));
             }
             Err(why) => self.note = Some(why),
         }
@@ -524,7 +524,7 @@ mod tests {
     #[test]
     fn a_key_the_app_keeps_can_t_be_bound() {
         let mut b = bindings();
-        assert_eq!(b.bind(0, press("r")), Err("That key stays as it is: Turn the canvas.".to_owned()));
+        assert_eq!(b.bind(0, press("r")), Err(kit::message!("That key stays as it is: {0}.", "Turn the canvas")));
         assert!(b.bound.is_empty());
     }
 

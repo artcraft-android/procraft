@@ -168,14 +168,14 @@ final class TransformTool {
     func toggleAdvancedMesh() {
         advancedMesh.toggle()
         UserDefaults.standard.set(advancedMesh, forKey: Self.meshKey)
-        model.showDone("Advanced mesh " + (advancedMesh ? "on" : "off"))
+        model.showDone(advancedMesh ? tr("Advanced mesh on") : tr("Advanced mesh off"))
     }
 
     func changeGuides(_ g: GuideSettings) {
         if g.snapping != guides.snapping {
-            model.showDone("Snapping " + (g.snapping ? "on" : "off"))
+            model.showDone(g.snapping ? tr("Snapping on") : tr("Snapping off"))
         } else if g.magnetics != guides.magnetics {
-            model.showDone("Magnetics " + (g.magnetics ? "on" : "off"))
+            model.showDone(g.magnetics ? tr("Magnetics on") : tr("Magnetics off"))
         }
         guides = g
         model.session.transformSetGuides(guides: g)
@@ -444,9 +444,9 @@ private struct WarpOverlay: View {
 
 private func interpolationName(_ i: Interpolation, short: Bool) -> String {
     switch i {
-    case .nearest: short ? "Nearest" : "Nearest Neighbor"
-    case .bilinear: "Bilinear"
-    case .bicubic: "Bicubic"
+    case .nearest: short ? tr("Nearest") : tr("Nearest Neighbor")
+    case .bilinear: tr("Bilinear")
+    case .bicubic: tr("Bicubic")
     }
 }
 
@@ -462,28 +462,28 @@ struct TransformToolbar: View {
             layout: ToolbarLayout(screenWidth: screenWidth, count: 7, roomy: buttonRoomy, narrow: buttonNarrow),
             onBackground: { tool.popup = .none }
         ) {
-            ToolbarSegment(icon: PcIcons.freeform, label: "Freeform", selected: tool.kind == .freeform, iconSize: 43) { tool.choose(.freeform) }
-            ToolbarSegment(icon: PcIcons.uniform, label: "Uniform", selected: tool.kind == .uniform, iconSize: 43) { tool.choose(.uniform) }
-            ToolbarSegment(icon: PcIcons.distort, label: "Distort", selected: tool.kind == .distort, iconSize: 43) { tool.choose(.distort) }
-            ToolbarSegment(icon: PcIcons.warp, label: "Warp", selected: tool.kind == .warp, iconSize: 43) { tool.choose(.warp) }
+            ToolbarSegment(icon: PcIcons.freeform, label: tr("Freeform"), selected: tool.kind == .freeform, iconSize: 43) { tool.choose(.freeform) }
+            ToolbarSegment(icon: PcIcons.uniform, label: tr("Uniform"), selected: tool.kind == .uniform, iconSize: 43) { tool.choose(.uniform) }
+            ToolbarSegment(icon: PcIcons.distort, label: tr("Distort"), selected: tool.kind == .distort, iconSize: 43) { tool.choose(.distort) }
+            ToolbarSegment(icon: PcIcons.warp, label: tr("Warp"), selected: tool.kind == .warp, iconSize: 43) { tool.choose(.warp) }
         } buttons: { w in
             if tool.kind == .warp {
-                ToolbarButton(icon: PcIcons.advancedMesh, label: "Advanced Mesh", active: tool.advancedMesh, width: w, iconSize: 28.8) {
+                ToolbarButton(icon: PcIcons.advancedMesh, label: tr("Advanced Mesh"), active: tool.advancedMesh, width: w, iconSize: 28.8) {
                     tool.toggleAdvancedMesh()
                 }
             } else {
-                ToolbarButton(icon: PcIcons.snapping, label: "Snapping", active: popup == .snapping, width: w, iconSize: 44) {
+                ToolbarButton(icon: PcIcons.snapping, label: tr("Snapping"), active: popup == .snapping, width: w, iconSize: 44) {
                     tool.popup = popup == .snapping ? .none : .snapping
                 }
             }
-            ToolbarButton(icon: PcIcons.flipHorizontal, label: "Flip Horizontal", width: w, iconSize: 50) { tool.apply(.flipHorizontal) }
-            ToolbarButton(icon: PcIcons.flipVertical, label: "Flip Vertical", width: w, iconSize: 50) { tool.apply(.flipVertical) }
-            ToolbarButton(icon: PcIcons.rotate45, label: "Rotate 45°", width: w, iconSize: 44) { tool.apply(.rotate45) }
-            ToolbarButton(icon: PcIcons.fitToCanvas, label: "Fit to Canvas", width: w, iconSize: 35) { tool.apply(.fitToCanvas) }
+            ToolbarButton(icon: PcIcons.flipHorizontal, label: tr("Flip Horizontal"), width: w, iconSize: 50) { tool.apply(.flipHorizontal) }
+            ToolbarButton(icon: PcIcons.flipVertical, label: tr("Flip Vertical"), width: w, iconSize: 50) { tool.apply(.flipVertical) }
+            ToolbarButton(icon: PcIcons.rotate45, label: tr("Rotate 45°"), width: w, iconSize: 44) { tool.apply(.rotate45) }
+            ToolbarButton(icon: PcIcons.fitToCanvas, label: tr("Fit to Canvas"), width: w, iconSize: 35) { tool.apply(.fitToCanvas) }
             ToolbarButton(icon: PcIcons.interpolation, label: interpolationName(tool.interpolation, short: true), active: popup == .interpolation, width: w, iconSize: 44) {
                 tool.popup = popup == .interpolation ? .none : .interpolation
             }
-            ToolbarButton(icon: PcIcons.transformReset, label: "Reset", width: w, iconSize: 44) { tool.apply(.reset) }
+            ToolbarButton(icon: PcIcons.transformReset, label: tr("Reset"), width: w, iconSize: 44) { tool.apply(.reset) }
         }
     }
 }
@@ -517,7 +517,7 @@ private struct InterpolationMenu: View {
     let tool: TransformTool
 
     var body: some View {
-        ToolbarMenuTitle(text: "Interpolation")
+        ToolbarMenuTitle(text: tr("Interpolation"))
             .padding(.bottom, 10)
         ToolbarMenuGroup {
             let all: [Interpolation] = [.nearest, .bilinear, .bicubic]
@@ -561,29 +561,29 @@ private struct SnappingMenu: View {
 
     var body: some View {
         let g = tool.guides
-        ToolbarMenuTitle(text: "Settings")
+        ToolbarMenuTitle(text: tr("Settings"))
             .padding(.bottom, 4)
         ToolbarMenuGroup {
-            ToolbarSwitchRow(label: "Magnetics", on: g.magnetics) { changed(magnetics: !g.magnetics) }
+            ToolbarSwitchRow(label: tr("Magnetics"), on: g.magnetics) { changed(magnetics: !g.magnetics) }
             ToolbarMenuLine()
-            ToolbarSwitchRow(label: "Snapping", on: g.snapping) { changed(snapping: !g.snapping) }
+            ToolbarSwitchRow(label: tr("Snapping"), on: g.snapping) { changed(snapping: !g.snapping) }
         }
         .padding(.bottom, 10)
         ToolbarMenuGroup {
             // distance runs 1..50 points; at its default and below it reads as none
             PanelSlider(
-                label: "Distance",
+                label: tr("Distance"),
                 value: (g.distance - snapDistanceMin) / (snapDistanceMax - snapDistanceMin),
-                shown: g.distance <= snapDistanceDefault ? "None" : "\(wholeNumber(g.distance))",
+                shown: g.distance <= snapDistanceDefault ? tr("None") : "\(wholeNumber(g.distance))",
                 onChange: {
                     changed(distance: Float(wholeNumber(snapDistanceMin + $0 * (snapDistanceMax - snapDistanceMin))))
                 }
             )
             ToolbarMenuLine()
             PanelSlider(
-                label: "Velocity",
+                label: tr("Velocity"),
                 value: g.velocity / snapVelocityMax,
-                shown: g.velocity >= snapVelocityMax ? "Max" : "\(wholeNumber(g.velocity))",
+                shown: g.velocity >= snapVelocityMax ? tr("Max") : "\(wholeNumber(g.velocity))",
                 onChange: { changed(velocity: Float(wholeNumber($0 * snapVelocityMax))) }
             )
         }
@@ -719,7 +719,7 @@ private struct NumericPanel: View {
         Group {
             if open.angle {
                 HStack(spacing: 0) {
-                    Text(verbatim: "Angle")
+                    Text(verbatim: tr("Angle"))
                         .font(.system(size: 15))
                         .foregroundStyle(keyInk)
                         .padding(.leading, 12)
@@ -787,7 +787,7 @@ private struct NumericPanel: View {
                 side: open.right ? .left : .right
             ) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(verbatim: open.angle ? "Rotation" : "Dimensions")
+                    Text(verbatim: open.angle ? tr("Rotation") : tr("Dimensions"))
                         .font(.system(size: 20, weight: .bold))
                         .foregroundStyle(keyInk)
                         .padding(.leading, 10)

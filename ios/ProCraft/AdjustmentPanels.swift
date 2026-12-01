@@ -35,11 +35,11 @@ private let hueStops: [UInt32] = [
     0xFFFF_0000, 0xFFFF_FF00, 0xFF00_FF00, 0xFF00_FFFF, 0xFF00_00FF, 0xFFFF_00FF, 0xFFFF_0000,
 ]
 private let balancePairs: [(left: String, right: String, colours: [UInt32])] = [
-    ("Cyan", "Red", [0xFF00_FFFF, 0xFF80_8080, 0xFFFF_0000]),
-    ("Magenta", "Green", [0xFFFF_00FF, 0xFF80_8080, 0xFF00_FF00]),
-    ("Yellow", "Blue", [0xFFFF_FF00, 0xFF80_8080, 0xFF00_00FF]),
+    (tr("Cyan"), tr("Red"), [0xFF00_FFFF, 0xFF80_8080, 0xFFFF_0000]),
+    (tr("Magenta"), tr("Green"), [0xFFFF_00FF, 0xFF80_8080, 0xFF00_FF00]),
+    (tr("Yellow"), tr("Blue"), [0xFFFF_FF00, 0xFF80_8080, 0xFF00_00FF]),
 ]
-private let balanceTones = ["Shadows", "Midtones", "Highlights"]
+private let balanceTones = [tr("Shadows"), tr("Midtones"), tr("Highlights")]
 
 extension CanvasModel {
     /// Changes the open adjustment and reads what it shows.
@@ -175,9 +175,9 @@ private func value(_ list: [Float], _ i: Int) -> Float {
 /// A slider's value as shown: None at nothing, Max at all (`max`), else a percentage.
 func reading(_ v: Float, max: Bool = false) -> String {
     if v <= 0 {
-        return "None"
+        return tr("None")
     }
-    return max && v >= 1 ? "Max" : "\(wholeNumber(v * 100))%"
+    return max && v >= 1 ? tr("Max") : "\(wholeNumber(v * 100))%"
 }
 
 /// A labelled slider over a coloured track, its knob taking `knob` where it sits.
@@ -246,9 +246,9 @@ private struct HsbPanel: View {
         let b = value(shown.hsb, 2)
         let grey = 0.5 + 0.5 * Double(s)
         let rest = 0.5 - 0.5 * Double(s)
-        row("Hue", h, hueStops.map { Color(argb: $0) }, Color(hue: Double(h.truncatingRemainder(dividingBy: 1)), saturation: 1, brightness: 1)) { set($0, s, b) }
-        row("Saturation", s, [Color(argb: 0xFF80_8080), Color(argb: 0xFFFF_0000)], Color(red: grey, green: rest, blue: rest)) { set(h, $0, b) }
-        row("Brightness", b, [.black, .white], Color(white: Double(b))) { set(h, s, $0) }
+        row(tr("Hue"), h, hueStops.map { Color(argb: $0) }, Color(hue: Double(h.truncatingRemainder(dividingBy: 1)), saturation: 1, brightness: 1)) { set($0, s, b) }
+        row(tr("Saturation"), s, [Color(argb: 0xFF80_8080), Color(argb: 0xFFFF_0000)], Color(red: grey, green: rest, blue: rest)) { set(h, $0, b) }
+        row(tr("Brightness"), b, [.black, .white], Color(white: Double(b))) { set(h, s, $0) }
     }
 
     var body: some View {
@@ -295,7 +295,7 @@ private struct BalancePanel: View {
                 ForEach(0 ..< 3, id: \.self) { k in
                     row(k).frame(width: 251)
                 }
-                MoreButton(title: "Color Balance") {
+                MoreButton(title: tr("Color Balance")) {
                     OptionsGroup {
                         ForEach(balanceTones.indices, id: \.self) { i in
                             OptionsChoice(label: balanceTones[i], chosen: tone == i, height: 40, first: i == 0) { choose(i) }
@@ -440,7 +440,7 @@ private struct CurvesPanel: View {
                     graph(g.size)
                     if let i = tapped, points.indices.contains(i) {
                         // a pill 78 x 44 over the point, its bottom 14 above it
-                        Text(verbatim: "Delete")
+                        Text(verbatim: tr("Delete"))
                             .font(.system(size: 17))
                             .foregroundStyle(Color.white)
                             .lineLimit(1)
@@ -458,7 +458,7 @@ private struct CurvesPanel: View {
             .padding(8)
             VStack(spacing: 1) {
                 // a filter layer's curves have alpha too
-                ForEach(Array(["Gamma", "Red", "Green", "Blue", "Alpha"].prefix(max(1, min(5, Int(shown.curveChannels)))).enumerated()), id: \.offset) { i, name in
+                ForEach(Array([tr("Gamma"), tr("Red"), tr("Green"), tr("Blue"), tr("Alpha")].prefix(max(1, min(5, Int(shown.curveChannels)))).enumerated()), id: \.offset) { i, name in
                     let chosen = channel == i
                     Text(verbatim: name)
                         .font(.system(size: 16))
@@ -704,17 +704,17 @@ private struct GlitchPanel: View {
     let wide: Bool
 
     private static let kinds: [(kind: GlitchKind, row: Kind)] = [
-        (.artifact, Kind(icon: PcIcons.glitchArtifact, label: "Artifact", width: 111)),
-        (.wave, Kind(icon: PcIcons.glitchWave, label: "Wave", width: 99)),
-        (.signal, Kind(icon: PcIcons.glitchSignal, label: "Signal", width: 104)),
-        (.diverge, Kind(icon: PcIcons.glitchDiverge, label: "Diverge", width: 113)),
+        (.artifact, Kind(icon: PcIcons.glitchArtifact, label: tr("Artifact"), width: 111)),
+        (.wave, Kind(icon: PcIcons.glitchWave, label: tr("Wave"), width: 99)),
+        (.signal, Kind(icon: PcIcons.glitchSignal, label: tr("Signal"), width: 104)),
+        (.diverge, Kind(icon: PcIcons.glitchDiverge, label: tr("Diverge"), width: 113)),
     ]
 
     private var names: [String] {
         switch shown.glitchKind {
-        case .artifact, .signal: ["Amount", "Block Size", "Zoom"]
-        case .wave: ["Amplitude", "Frequency", "Zoom"]
-        case .diverge: ["Red shift", "Green shift", "Blue shift", "Zoom"]
+        case .artifact, .signal: [tr("Amount"), tr("Block Size"), tr("Zoom")]
+        case .wave: [tr("Amplitude"), tr("Frequency"), tr("Zoom")]
+        case .diverge: [tr("Red shift"), tr("Green shift"), tr("Blue shift"), tr("Zoom")]
         }
     }
 
@@ -779,9 +779,9 @@ private struct NoisePanel: View {
         KindsSwitch(
             width: 472,
             kinds: [
-                Kind(icon: PcIcons.noiseClouds, label: "Clouds", width: 149),
-                Kind(icon: PcIcons.noiseBillows, label: "Billows", width: 149),
-                Kind(icon: PcIcons.noiseRidges, label: "Ridges", width: 149),
+                Kind(icon: PcIcons.noiseClouds, label: tr("Clouds"), width: 149),
+                Kind(icon: PcIcons.noiseBillows, label: tr("Billows"), width: 149),
+                Kind(icon: PcIcons.noiseRidges, label: tr("Ridges"), width: 149),
             ],
             chosen: Self.kinds.firstIndex(of: shown.noiseKind) ?? 0,
             onChoose: { i in model.adjust { $0.adjustmentNoiseKind(kind: Self.kinds[i]) } }
@@ -810,13 +810,13 @@ private struct NoisePanel: View {
             VStack(spacing: 8) {
                 kindsSwitch
                 HStack(alignment: .top, spacing: 19) {
-                    slider("Scale", 0, width: 251)
-                    slider("Octaves", 1, width: 251)
-                    slider("Turbulence", 2, width: 251)
-                    MoreButton(title: "Channel") {
+                    slider(tr("Scale"), 0, width: 251)
+                    slider(tr("Octaves"), 1, width: 251)
+                    slider(tr("Turbulence"), 2, width: 251)
+                    MoreButton(title: tr("Channel")) {
                         OptionsGroup {
                             HStack(spacing: 0) {
-                                Text(verbatim: "Additive")
+                                Text(verbatim: tr("Additive"))
                                     .font(.system(size: 15))
                                     .foregroundStyle(ToolbarInk.menuText)
                                     .lineLimit(1)
@@ -831,8 +831,8 @@ private struct NoisePanel: View {
                         }
                         .padding(.bottom, 12)
                         OptionsGroup {
-                            OptionsChoice(label: "Single", chosen: !shown.noiseMulti, height: 44, first: true) { chooseMulti(false) }
-                            OptionsChoice(label: "Multi", chosen: shown.noiseMulti, height: 44, first: false) { chooseMulti(true) }
+                            OptionsChoice(label: tr("Single"), chosen: !shown.noiseMulti, height: 44, first: true) { chooseMulti(false) }
+                            OptionsChoice(label: tr("Multi"), chosen: shown.noiseMulti, height: 44, first: false) { chooseMulti(true) }
                         }
                     }
                 }
@@ -846,15 +846,15 @@ private struct NoisePanel: View {
                 kindsSwitch
                     .padding(.bottom, 8)
                 VStack(spacing: 8.5) {
-                    slider("Scale", 0, width: 500)
-                    slider("Octaves", 1, width: 500)
-                    slider("Turbulence", 2, width: 500)
+                    slider(tr("Scale"), 0, width: 500)
+                    slider(tr("Octaves"), 1, width: 500)
+                    slider(tr("Turbulence"), 2, width: 500)
                 }
                 .padding(.bottom, 12)
                 HStack(spacing: 0) {
                     ForEach([false, true], id: \.self) { multi in
                         let on = shown.noiseMulti == multi
-                        Text(verbatim: multi ? "Multi" : "Single")
+                        Text(verbatim: multi ? tr("Multi") : tr("Single"))
                             .font(.system(size: 15))
                             .foregroundStyle(on ? Color.white : modesText)
                             .lineLimit(1)
@@ -864,7 +864,7 @@ private struct NoisePanel: View {
                             .onTapGesture { chooseMulti(multi) }
                             .padding(.trailing, 7)
                     }
-                    Text(verbatim: "Additive")
+                    Text(verbatim: tr("Additive"))
                         .font(.system(size: 16))
                         .foregroundStyle(modesText)
                         .lineLimit(1)
@@ -899,18 +899,18 @@ private struct BloomPanel: View {
         if wide {
             // side by side, 301 wide and 39 apart
             HStack(spacing: 39) {
-                slider("Transition", 0, width: 301)
-                slider("Size", 1, width: 301)
-                slider("Burn", 2, width: 301)
+                slider(tr("Transition"), 0, width: 301)
+                slider(tr("Size"), 1, width: 301)
+                slider(tr("Burn"), 2, width: 301)
             }
             .frame(width: 981)
             .padding(.top, 24)
             .plate(1013, 95)
         } else {
             VStack(spacing: 8.5) {
-                slider("Transition", 0, width: 500)
-                slider("Size", 1, width: 500)
-                slider("Burn", 2, width: 500)
+                slider(tr("Transition"), 0, width: 500)
+                slider(tr("Size"), 1, width: 500)
+                slider(tr("Burn"), 2, width: 500)
             }
             .frame(width: 500)
             .padding(.top, 24)
@@ -930,9 +930,9 @@ private struct HalftonePanel: View {
         KindsSwitch(
             width: 475,
             kinds: [
-                Kind(icon: PcIcons.halftoneFull, label: "Full Color", width: 140),
-                Kind(icon: PcIcons.halftoneScreen, label: "Screen Print", width: 157),
-                Kind(icon: PcIcons.halftoneNews, label: "Newspaper", width: 151),
+                Kind(icon: PcIcons.halftoneFull, label: tr("Full Color"), width: 140),
+                Kind(icon: PcIcons.halftoneScreen, label: tr("Screen Print"), width: 157),
+                Kind(icon: PcIcons.halftoneNews, label: tr("Newspaper"), width: 151),
             ],
             chosen: Self.kinds.firstIndex(of: shown.halftoneKind) ?? 0,
             onChoose: { i in model.adjust { $0.adjustmentHalftoneKind(kind: Self.kinds[i]) } }
@@ -953,8 +953,8 @@ private struct PerspectivePanel: View {
         KindsSwitch(
             width: 460,
             kinds: [
-                Kind(icon: PcIcons.perspectivePositional, label: "Positional", width: 205),
-                Kind(icon: PcIcons.perspectiveDirectional, label: "Directional", width: 211.5),
+                Kind(icon: PcIcons.perspectivePositional, label: tr("Positional"), width: 205),
+                Kind(icon: PcIcons.perspectiveDirectional, label: tr("Directional"), width: 211.5),
             ],
             chosen: Self.kinds.firstIndex(of: shown.perspectiveKind) ?? 0,
             onChoose: { i in model.adjust { $0.adjustmentPerspectiveKind(kind: Self.kinds[i]) } }
@@ -972,13 +972,13 @@ private struct ChromaticPanel: View {
     private static let kinds: [ChromaticKind] = [.perspective, .displace]
 
     var body: some View {
-        let names = shown.chromaKind == .perspective ? ["Transition", "Fall off"] : ["Blur", "Transparency"]
+        let names = shown.chromaKind == .perspective ? [tr("Transition"), tr("Fall off")] : [tr("Blur"), tr("Transparency")]
         VStack(spacing: 12) {
             KindsSwitch(
                 width: 428,
                 kinds: [
-                    Kind(icon: PcIcons.chromaPerspective, label: "Perspective", width: 204),
-                    Kind(icon: PcIcons.chromaDisplace, label: "Displace", width: 204),
+                    Kind(icon: PcIcons.chromaPerspective, label: tr("Perspective"), width: 204),
+                    Kind(icon: PcIcons.chromaDisplace, label: tr("Displace"), width: 204),
                 ],
                 chosen: Self.kinds.firstIndex(of: shown.chromaKind) ?? 0,
                 onChoose: { i in model.adjust { $0.adjustmentChromaKind(kind: Self.kinds[i]) } }
@@ -1006,8 +1006,8 @@ struct AdjustModes: View {
     var body: some View {
         if model.adjustModesOpen {
             HStack(spacing: 1) {
-                mode("Layer", PcIcons.modeLayer, pencil: false, width: 27)
-                mode("Pencil", PcIcons.modePencil, pencil: true, width: 24)
+                mode(tr("Layer"), PcIcons.modeLayer, pencil: false, width: 27)
+                mode(tr("Pencil"), PcIcons.modePencil, pencil: true, width: 24)
             }
             .padding(2)
             .frame(width: 225, height: 36)

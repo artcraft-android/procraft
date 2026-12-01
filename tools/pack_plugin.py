@@ -137,7 +137,7 @@ def pack(name, out):
     os.makedirs(place, exist_ok=True)
     path = os.path.join(place, f'{name}{EXTENSION}')
     with zipfile.ZipFile(path, 'w') as file:
-        file.writestr(entry(MANIFEST), json.dumps(manifest, indent=2))
+        file.writestr(entry(MANIFEST), json.dumps(manifest, ensure_ascii=False, separators=(',', ':')))
         for inside, data in files.items():
             file.writestr(entry(inside), data)
     print(f"{path}: {', '.join(f'{len(data)} bytes of {inside}' for inside, data in files.items())}")

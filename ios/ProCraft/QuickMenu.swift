@@ -361,10 +361,10 @@ private struct ActionPicker: View {
     /// The page's title and where its way back goes.
     private var heading: (title: String, back: PickerPage?) {
         switch page {
-        case .actions: ("Set Action", nil)
-        case .adjustments: ("Adjustments", .actions)
-        case .brushSets: ("Brush Set", .actions)
-        case .brushes: ("Brushes", .brushSets)
+        case .actions: (tr("Set Action"), nil)
+        case .adjustments: (tr("Adjustments"), .actions)
+        case .brushSets: (tr("Brush Set"), .actions)
+        case .brushes: (tr("Brushes"), .brushSets)
         }
     }
 
@@ -373,7 +373,7 @@ private struct ActionPicker: View {
         case .actions:
             quickActionsListed().map { a in
                 guard let a else {
-                    return PickerRow(label: "Adjustments", more: true) { page = .adjustments }
+                    return PickerRow(label: tr("Adjustments"), more: true) { page = .adjustments }
                 }
                 let label = quickActionLabel(action: a)
                 if a == .brushes {
@@ -596,7 +596,7 @@ private struct MenusPopover: View {
             .frame(width: screen.width, height: screen.height)
             .allowsHitTesting(false)
             ZStack(alignment: .topLeading) {
-                Text(verbatim: "QuickMenu")
+                Text(verbatim: tr("QuickMenu"))
                     .font(.system(size: 19.3, weight: .bold))
                     .foregroundStyle(pickerTitleInk)
                     .lineLimit(1)
@@ -639,7 +639,7 @@ private struct MenusPopover: View {
         let width = pickerWidth - menusInset * 2
         return ZStack(alignment: .trailing) {
             // the Delete, shown as far as the row has moved off it
-            Text(verbatim: "Delete")
+            Text(verbatim: tr("Delete"))
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color.white)
                 .lineLimit(1)
@@ -783,7 +783,7 @@ struct CopyPastePanel: View {
                     .frame(width: 40, height: 4)
                     .padding(.top, 5)
                     .frame(maxWidth: .infinity)
-                Text(verbatim: "Copy & Paste")
+                Text(verbatim: tr("Copy & Paste"))
                     .font(.system(size: 22, weight: .bold))
                     .foregroundStyle(panelTitleInk())
                     .lineLimit(1)
@@ -796,12 +796,12 @@ struct CopyPastePanel: View {
                     .onTapGesture { model.copyPasteOpen = false }
                     .offset(x: 453, y: 6)
                 HStack(spacing: 0) {
-                    button(PcIcons.copyCut, "Cut", action: act(model.cutLayer))
-                    button(PcIcons.copyOne, "Copy", action: act(model.copyLayer))
-                    button(PcIcons.copyAll, "Copy All", action: act(model.copyCanvas))
-                    button(PcIcons.copyDuplicate, "Duplicate", action: act(model.duplicateCurrent))
-                    button(PcIcons.cutPaste, "Cut & Paste", action: act(model.cutAndPaste))
-                    button(PcIcons.pasteDown, "Paste", enabled: model.canPaste, action: act({ model.paste() }))
+                    button(PcIcons.copyCut, tr("Cut"), action: act(model.cutLayer))
+                    button(PcIcons.copyOne, tr("Copy"), action: act(model.copyLayer))
+                    button(PcIcons.copyAll, tr("Copy All"), action: act(model.copyCanvas))
+                    button(PcIcons.copyDuplicate, tr("Duplicate"), action: act(model.duplicateCurrent))
+                    button(PcIcons.cutPaste, tr("Cut & Paste"), action: act(model.cutAndPaste))
+                    button(PcIcons.pasteDown, tr("Paste"), enabled: model.canPaste, action: act({ model.paste() }))
                 }
                 .offset(y: 48)
             }

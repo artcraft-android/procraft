@@ -76,14 +76,14 @@ fn ring(
 
 /// The panel showing `ring`, the colour `current` and the brush `in_use` ringed where they are.
 fn panel(ring: &Ring, current: u32, in_use: Option<Brush>) -> Panel {
-    let mut panel = Panel::new("Pop-up palette").ring();
+    let mut panel = Panel::new(kit::message!("Pop-up palette")).ring();
     if !ring.colours.is_empty() {
         let chosen = ring.colours.iter().position(|&c| c == current & 0xFF_FFFF);
-        panel = panel.colours("Recent colours", &ring.colours, chosen);
+        panel = panel.colours(kit::message!("Recent colours"), &ring.colours, chosen);
     }
     if !ring.brushes.is_empty() {
         let chosen = in_use.and_then(|b| ring.brushes.iter().position(|&r| r == b));
-        panel = panel.brushes("Recent brushes", &ring.brushes, chosen);
+        panel = panel.brushes(kit::message!("Recent brushes"), &ring.brushes, chosen);
     }
     panel
 }

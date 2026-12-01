@@ -2,6 +2,7 @@
 //! deleted, and the whole library kept between sessions as each brush's origin and changes.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use procraft_engine::brush::{
     Author, Brush, FullGrain, GrainFile, Notches, PressureCurves, ResetPoint, ShapeFile, Source, StockImage,
@@ -20,6 +21,7 @@ use crate::{CanvasSession, State};
 #[derive(Clone)]
 pub(crate) struct LibrarySet {
     pub(crate) name: String,
+    pub(crate) stock_name: Option<bool>,
     pub(crate) brushes: Vec<Brush>,
     /// Where each brush came from: a shipped (set, index), or none for a new brush.
     pub(crate) origins: Vec<Option<(usize, usize)>>,
@@ -104,7 +106,73 @@ pub(crate) fn shipped_icon_name(icon: u32) -> Option<&'static str> {
     SHIPPED_ICONS.iter().find(|&&(_, i)| i == icon).map(|&(name, _)| name)
 }
 
+pub(crate) struct BundledBrushNames {
+    pub(crate) set: String,
+    pub(crate) brushes: Vec<String>,
+}
+
+pub(crate) static BUNDLED_BRUSH_NAMES: LazyLock<BTreeMap<String, BundledBrushNames>> = LazyLock::new(|| {
+    crate::bundled::BUNDLED
+        .iter()
+        .filter_map(|&(_, bytes)| {
+            let zip = procraft_engine::zip::ZipReader::new(bytes)?;
+            let (set, brushes) = brushfile::read_set(&zip.read(crate::plugin_file::BRUSH_SET)?)?;
+            let package = crate::plugin_file::read_package(bytes).ok()?;
+            let id = package.manifest.shape.brushes_id(&package.manifest.id).to_owned();
+            Some((id, BundledBrushNames { set, brushes: brushes.into_iter().map(|brush| brush.name).collect() }))
+        })
+        .collect()
+});
+
 impl LibrarySet {
+    fn bundled_names(&self) -> Option<&'static BundledBrushNames> {
+        BUNDLED_BRUSH_NAMES.get(self.plugin.as_deref()?)
+    }
+
+    fn assign_plugin_names(&mut self) {
+        let Some(names) = self.bundled_names() else { return };
+        self.stock_name.get_or_insert(self.name == names.set);
+        for brush in &mut self.brushes {
+            brush.stock_name.get_or_insert_with(|| names.brushes.contains(&brush.name));
+        }
+    }
+
+    pub(crate) fn set_has_stock_name(&self, shipped: &[BrushSet]) -> bool {
+        self.stock_name.unwrap_or_else(|| {
+            self.origins.iter().flatten().any(|&(set, _)| {
+                shipped.get(set).is_some_and(|source| source.name == self.name)
+                    || (set < LEGACY_SETS && self.name == LEGACY_SET)
+            })
+        })
+    }
+
+    pub(crate) fn brush_has_stock_name(&self, index: usize, brush: &Brush, shipped: &[BrushSet]) -> bool {
+        brush.stock_name.unwrap_or_else(|| {
+            self.origins
+                .get(index)
+                .copied()
+                .flatten()
+                .and_then(|(set, brush)| shipped.get(set)?.brushes.get(brush))
+                .is_some_and(|source| source.name == brush.name)
+        })
+    }
+
+    pub(crate) fn display_name(&self, shipped: &[BrushSet]) -> String {
+        if self.set_has_stock_name(shipped) {
+            crate::i18n::stock_brush_name(&self.name, true)
+        } else {
+            self.name.clone()
+        }
+    }
+
+    pub(crate) fn brush_display_name(&self, index: usize, brush: &Brush, shipped: &[BrushSet]) -> String {
+        if self.brush_has_stock_name(index, brush, shipped) {
+            crate::i18n::stock_brush_name(&brush.name, false)
+        } else {
+            brush.name.clone()
+        }
+    }
+
     /// The library as it ships: the stock sets in order, then ours from before in one set, theirs
     /// in shelf order.
     pub(crate) fn shipped(sets: &[BrushSet]) -> Vec<LibrarySet> {
@@ -115,6 +183,7 @@ impl LibrarySet {
             .skip(LEGACY_SETS)
             .map(|(s, set)| LibrarySet {
                 name: set.name.to_owned(),
+                stock_name: Some(true),
                 brushes: set.brushes.clone(),
                 origins: whole(s, set).collect(),
                 icon: shipped_icon(set.name),
@@ -125,6 +194,7 @@ impl LibrarySet {
         if !ours.is_empty() {
             shelf.push(LibrarySet {
                 name: LEGACY_SET.to_owned(),
+                stock_name: Some(true),
                 brushes: ours.iter().flat_map(|(_, set)| set.brushes.iter().cloned()).collect(),
                 origins: ours.iter().flat_map(|&(s, set)| whole(s, set)).collect(),
                 icon: shipped_icon(LEGACY_SET),
@@ -152,7 +222,7 @@ pub(crate) fn place_of(library: &[LibrarySet], origin: (usize, usize)) -> (usize
 
 /// What a new brush starts as.
 fn blank_brush() -> Brush {
-    Brush { name: "Untitled Brush".to_owned(), ..Brush::round_pen() }
+    Brush { name: crate::tr("Untitled Brush").to_owned(), ..Brush::round_pen() }
 }
 
 /// What a brush file gave a grain, as kept: its image's width and, if it has one at more than the
@@ -171,6 +241,8 @@ struct SavedBrush {
     #[serde(default)]
     from: Option<(usize, usize)>,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stock_name: Option<bool>,
     #[serde(default)]
     settings: BTreeMap<String, f32>,
     #[serde(default)]
@@ -341,6 +413,8 @@ impl Images<'_> {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SavedSet {
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stock_name: Option<bool>,
     brushes: Vec<SavedBrush>,
     /// The set's icon; kept libraries from before have none.
     #[serde(default)]
@@ -466,7 +540,7 @@ fn numbered_copy(name: &str, taken: impl Fn(&str) -> bool) -> String {
 }
 
 /// Said when Combine is tapped with a combined brush among the two.
-const COMBINED_ALREADY: &str = "A combined brush can't take another one. Uncombine it first.";
+const COMBINED_ALREADY: &str = crate::message!("A combined brush can't take another one. Uncombine it first.");
 
 /// Held while a library or its choices are read out and written, and while another library is
 /// brought into use, so that writes from two threads (a window's, one keeping it in the background)
@@ -771,7 +845,11 @@ pub(crate) fn read_library(
             let icon = set.icon_now();
             let origins = set.brushes.iter().map(|b| b.from).collect();
             let brushes = set.brushes.into_iter().map(|b| State::restored_from(&shipped, b, &pictures)).collect();
-            LibrarySet { name: set.name, brushes, origins, icon, plugin: set.plugin }
+            let mut entry =
+                LibrarySet { name: set.name, stock_name: set.stock_name, brushes, origins, icon, plugin: set.plugin };
+            entry.assign_plugin_names();
+            entry.stock_name = Some(entry.set_has_stock_name(&shipped));
+            entry
         })
         .collect();
     Some(library)
@@ -843,7 +921,8 @@ pub fn adopt_kept_brushes(dir: String, seen: Option<String>, choices: Option<Str
         match text {
             // whole or not at all: a list cut short (the storage full) would bring back brushes seen
             Some(text) if !path.exists() => crate::project::write_atomically(&path, |p| {
-                crate::storage::write(p, &text).map_err(|e| crate::project::file_error("keeping the brushes", e))
+                crate::storage::write(p, &text)
+                    .map_err(|e| crate::project::file_error(crate::message!("keeping the brushes"), e))
             })
             .is_ok(),
             _ => true,
@@ -903,6 +982,7 @@ impl State {
         sets.iter()
             .map(|set| SavedSet {
                 name: set.name.clone(),
+                stock_name: Some(set.set_has_stock_name(&self.shipped)),
                 brushes: (0..set.brushes.len()).filter_map(|i| self.saved_as(set, i, images)).collect(),
                 icon: Some(set.icon),
                 icons: ICON_NUMBERING,
@@ -992,6 +1072,7 @@ impl State {
         SavedBrush {
             from,
             name: brush.name.clone(),
+            stock_name: brush.stock_name,
             settings: brush.changes_from(base).into_iter().collect(),
             curve: kept(&brush.pressure_curve, &base.pressure_curve),
             size_curve: kept(&brush.size_curve, &base.size_curve),
@@ -1101,6 +1182,7 @@ impl State {
         if !b.name.trim().is_empty() {
             brush.name = b.name.chars().take(256).collect();
         }
+        brush.stock_name = b.stock_name;
         // the images first: a brush's own shape sets the unit its sizes are kept in
         for (kept, image) in [
             (b.shape_image, &mut brush.shape.image),
@@ -1283,6 +1365,7 @@ impl State {
         }
         let mut legacy = LibrarySet {
             name: LEGACY_SET.to_owned(),
+            stock_name: Some(true),
             brushes: Vec::new(),
             origins: Vec::new(),
             icon: shipped_icon(LEGACY_SET),
@@ -1362,11 +1445,10 @@ impl State {
 /// The Recent set in `st` (see [`CanvasSession::recent_brushes`]).
 fn recent_of(st: &crate::State) -> Vec<crate::brushes::RecentBrush> {
     let named = |(s, i): (usize, usize), pinned: bool| {
-        let b = st.library.get(s)?.brushes.get(i)?;
         Some(crate::brushes::RecentBrush {
             set: u32::try_from(s).ok()?,
             index: u32::try_from(i).ok()?,
-            name: b.name.clone(),
+            name: st.brush_display_name((s, i))?,
             pinned,
         })
     };
@@ -1441,11 +1523,10 @@ impl CanvasSession {
     pub fn quick_brush(&self, key: u64) -> Option<crate::brushes::BrushInfo> {
         let st = self.shared.lock();
         let &(_, (s, i)) = st.quick_brushes.iter().find(|q| q.0 == key)?;
-        let brush = st.library.get(s)?.brushes.get(i)?;
         Some(crate::brushes::BrushInfo {
             set: u32::try_from(s).ok()?,
             index: u32::try_from(i).ok()?,
-            name: brush.name.clone(),
+            name: st.brush_display_name((s, i))?,
         })
     }
 
@@ -1582,14 +1663,20 @@ impl CanvasSession {
     /// most 256 characters; a name of nothing but spaces leaves it as it was. Whether it changed.
     pub fn rename_brush(&self, set: u32, index: u32, name: String) -> bool {
         let name: String = name.trim().chars().take(256).collect();
-        let mut st = self.shared.lock();
-        match st.library.get_mut(set as usize).and_then(|s| s.brushes.get_mut(index as usize)) {
-            Some(brush) if !name.is_empty() && brush.name != name => {
-                brush.name = name;
-                true
-            }
-            _ => false,
+        if name.is_empty() {
+            return false;
         }
+        let mut st = self.shared.lock();
+        let (s, i) = (set as usize, index as usize);
+        if st.brush_display_name((s, i)).as_deref() == Some(name.as_str()) {
+            return false;
+        }
+        let Some(brush) = st.library.get_mut(s).and_then(|entry| entry.brushes.get_mut(i)) else {
+            return false;
+        };
+        brush.name = name;
+        brush.stock_name = Some(false);
+        true
     }
 
     /// Removes a brush; a tool that used it takes the one now in its place.
@@ -1656,7 +1743,7 @@ impl CanvasSession {
         let st = self.shared.lock();
         let brushes = &st.library.get(set as usize)?.brushes;
         let dual = |i: u32| brushes.get(i as usize).is_some_and(|b| b.secondary.is_some());
-        (dual(first) || dual(second)).then(|| COMBINED_ALREADY.to_owned())
+        (dual(first) || dual(second)).then(|| crate::tr(COMBINED_ALREADY).to_owned())
     }
 
     /// Dual brush `index` of `set` comes apart: its second goes back into the set just below it.
@@ -1719,7 +1806,8 @@ impl CanvasSession {
         st.library.insert(
             0,
             LibrarySet {
-                name: "Untitled Set".to_owned(),
+                name: crate::tr("Untitled Set").to_owned(),
+                stock_name: Some(false),
                 brushes: Vec::new(),
                 origins: Vec::new(),
                 icon: BRUSH_ICON,
@@ -1733,9 +1821,13 @@ impl CanvasSession {
     pub fn rename_brush_set(&self, set: u32, name: String) -> bool {
         let name = name.trim();
         let mut st = self.shared.lock();
+        if st.library.get(set as usize).is_some_and(|entry| entry.display_name(&st.shipped) == name) {
+            return true;
+        }
         match st.library.get_mut(set as usize) {
             Some(entry) if !name.is_empty() => {
                 entry.name = name.chars().take(256).collect();
+                entry.stock_name = Some(false);
                 true
             }
             _ => false,
@@ -1845,7 +1937,8 @@ impl CanvasSession {
             let _ = std::fs::create_dir_all(&dir);
             // whole or not at all: cut short, the next start would add shipped brushes again
             let kept = crate::project::write_atomically(&seen_file, |p| {
-                crate::storage::write(p, &text).map_err(|e| crate::project::file_error("keeping the brushes seen", e))
+                crate::storage::write(p, &text)
+                    .map_err(|e| crate::project::file_error(crate::message!("keeping the brushes seen"), e))
             });
             if let Err(e) = kept {
                 log::error!("{e}");
@@ -1952,6 +2045,8 @@ impl CanvasSession {
                 Some(at) => {
                     if let Some(set) = self.shared.lock().library.get_mut(at as usize) {
                         set.plugin = Some(id.clone());
+                        set.stock_name = None;
+                        set.assign_plugin_names();
                     }
                 }
                 None => log::warn!("the brushes plugin {id} comes with couldn't be added"),
@@ -1992,8 +2087,9 @@ impl CanvasSession {
             }
             if let Some(text) = given {
                 let kept = crate::project::write_atomically(&file, |p| {
-                    crate::storage::write(p, &text)
-                        .map_err(|e| crate::project::file_error("keeping the plugins' brushes given", e))
+                    crate::storage::write(p, &text).map_err(|e| {
+                        crate::project::file_error(crate::message!("keeping the plugins' brushes given"), e)
+                    })
                 });
                 if let Err(e) = kept {
                     log::error!("{e}");
@@ -2024,7 +2120,8 @@ impl CanvasSession {
             let _ = std::fs::create_dir_all(folder);
         }
         let kept = crate::project::write_atomically(&path, |p| {
-            crate::storage::write(p, &json).map_err(|e| crate::project::file_error("keeping a plugin's brushes", e))
+            crate::storage::write(p, &json)
+                .map_err(|e| crate::project::file_error(crate::message!("keeping a plugin's brushes"), e))
         });
         if let Err(e) = kept {
             log::error!("{e}: they stay in the library");
@@ -2051,6 +2148,7 @@ impl CanvasSession {
         let Some(mut sets) = read_library(self, &parked.sets.to_string(), None, false) else { return false };
         for set in &mut sets {
             set.plugin = Some(id.to_owned());
+            set.assign_plugin_names();
         }
         let n = sets.len();
         let mut st = self.shared.lock();
@@ -2072,6 +2170,8 @@ impl CanvasSession {
         let mut st = self.shared.lock();
         let Some(found) = st.library.iter_mut().find(|s| s.plugin.is_none() && s.name == name) else { return false };
         found.plugin = Some(id.to_owned());
+        found.stock_name = None;
+        found.assign_plugin_names();
         true
     }
 }
@@ -2245,7 +2345,7 @@ impl CanvasSession {
         }
         let written = crate::project::write_atomically(path, |p| {
             crate::storage::write(p, choices.as_bytes())
-                .map_err(|e| crate::project::file_error("keeping the brushes", e))
+                .map_err(|e| crate::project::file_error(crate::message!("keeping the brushes"), e))
         });
         if let Err(e) = &written {
             log::error!("{e}");
@@ -2263,7 +2363,8 @@ fn keep_library_text(path: &std::path::Path, json: &str, pictures: &[(String, cr
         return false;
     }
     let written = crate::project::write_atomically(path, |p| {
-        crate::storage::write(p, json.as_bytes()).map_err(|e| crate::project::file_error("keeping the brushes", e))
+        crate::storage::write(p, json.as_bytes())
+            .map_err(|e| crate::project::file_error(crate::message!("keeping the brushes"), e))
     });
     if let Err(e) = &written {
         log::error!("{e}");
@@ -2389,8 +2490,14 @@ impl CanvasSession {
         let had = |library: &[LibrarySet], s: usize| {
             library.iter().any(|l| l.origins.iter().flatten().any(|&(from, _)| from == s))
         };
-        let mut late =
-            LibrarySet { name: LEGACY_SET.to_owned(), brushes: Vec::new(), origins: Vec::new(), icon: 0, plugin: None };
+        let mut late = LibrarySet {
+            name: LEGACY_SET.to_owned(),
+            stock_name: Some(true),
+            brushes: Vec::new(),
+            origins: Vec::new(),
+            icon: 0,
+            plugin: None,
+        };
         let mut new = Vec::new();
         for set in LibrarySet::shipped(&st.shipped) {
             let Some((first, _)) = set.origins.first().copied().flatten() else { continue };
@@ -2509,6 +2616,7 @@ impl CanvasSession {
             procraft_brush_set: 1,
             set: SavedSet {
                 name: entry.name.clone(),
+                stock_name: Some(entry.set_has_stock_name(&st.shipped)),
                 brushes,
                 icon: Some(entry.icon),
                 icons: ICON_NUMBERING,
@@ -2534,6 +2642,7 @@ impl CanvasSession {
         // (a copy is the person's own: it stays whatever the plugin's switch does)
         let copy = LibrarySet {
             name: entry.name.clone(),
+            stock_name: Some(entry.set_has_stock_name(&st.shipped)),
             brushes: entry.brushes.clone(),
             origins: entry.origins.clone(),
             icon: entry.icon,
@@ -2552,8 +2661,9 @@ impl CanvasSession {
             let icon = saved.set.icon_now();
             let origins = saved.set.brushes.iter().map(|b| b.from).collect();
             let brushes = saved.set.brushes.into_iter().map(|b| st.restored(b)).collect();
-            let name = if saved.set.name.trim().is_empty() { "Untitled Set".to_owned() } else { saved.set.name };
-            st.library.insert(0, LibrarySet { name, brushes, origins, icon, plugin: None });
+            let name =
+                if saved.set.name.trim().is_empty() { crate::tr("Untitled Set").to_owned() } else { saved.set.name };
+            st.library.insert(0, LibrarySet { name, stock_name: Some(false), brushes, origins, icon, plugin: None });
             st.move_brush_refs(|(rs, ri)| Some((rs + 1, ri)));
             return Some(0);
         }
@@ -2561,7 +2671,10 @@ impl CanvasSession {
         let mut st = self.shared.lock();
         let s = set as usize;
         let from = saved.brush.from;
-        let brush = st.restored(saved.brush);
+        let mut brush = st.restored(saved.brush);
+        if brush.stock_name.is_none() && from.is_none() {
+            brush.stock_name = Some(false);
+        }
         let entry = st.library.get_mut(s)?;
         entry.brushes.insert(0, brush);
         entry.origins.insert(0, from);

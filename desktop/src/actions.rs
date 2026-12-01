@@ -3,6 +3,8 @@
 //! Smoothing). Rows the desktop can't do yet show dimmed, as the Android app's own rows still to
 //! come do. Share writes the artwork to a file.
 
+use procraft_core::tr;
+
 use crate::scroll::ScrollArea;
 use std::collections::HashMap;
 use std::time::Instant;
@@ -188,50 +190,50 @@ fn model_groups(tab: usize, showing: &Showing) -> Vec<Vec<Row>> {
     match tab {
         0 => vec![
             vec![
-                Button("Insert a file", None, Some(Act::InsertFile)),
-                Button("Insert a photo", None, Some(Act::InsertPhoto)),
-                Button("Take a photo", None, None),
+                Button(tr("Insert a file"), None, Some(Act::InsertFile)),
+                Button(tr("Insert a photo"), None, Some(Act::InsertPhoto)),
+                Button(tr("Take a photo"), None, None),
             ],
             vec![
-                Button("Cut", None, Some(Act::Cut)),
-                Button("Copy", None, Some(Act::Copy)),
-                Button("Copy canvas", None, Some(Act::CopyCanvas)),
-                Button("Paste", None, showing.can_paste.then_some(Act::Paste)),
+                Button(tr("Cut"), None, Some(Act::Cut)),
+                Button(tr("Copy"), None, Some(Act::Copy)),
+                Button(tr("Copy canvas"), None, Some(Act::CopyCanvas)),
+                Button(tr("Paste"), None, showing.can_paste.then_some(Act::Paste)),
             ],
         ],
         1 => vec![
-            vec![Switch("Reference", showing.reference, Some(Act::Reference))],
-            vec![Button("Canvas information", None, Some(Act::CanvasInfo))],
+            vec![Switch(tr("Reference"), showing.reference, Some(Act::Reference))],
+            vec![Button(tr("Canvas information"), None, Some(Act::CanvasInfo))],
         ],
         2 => vec![
             vec![
-                Heading("Share Model"),
+                Heading(tr("Share Model")),
                 // ours comes back whole in another copy of the app; the other package holds no
                 // model yet
-                Button("ProCraft", None, Some(Act::Share(Format::ModelArtwork))),
-                Button("Procreate", None, None),
-                Button("USDZ", None, Some(Act::Share(Format::ModelUsdz))),
-                Button("OBJ", None, Some(Act::Share(Format::ModelObj))),
+                Button(tr("ProCraft"), None, Some(Act::Share(Format::ModelArtwork))),
+                Button(tr("Procreate"), None, None),
+                Button(tr("USDZ"), None, Some(Act::Share(Format::ModelUsdz))),
+                Button(tr("OBJ"), None, Some(Act::Share(Format::ModelObj))),
             ],
             vec![
-                Heading("Share Image"),
-                Button("JPEG", None, Some(Act::Share(Format::ModelJpeg))),
-                Button("PNG", None, Some(Act::Share(Format::ModelRender))),
-                Button("TIFF", None, Some(Act::Share(Format::ModelTiff))),
-                Button("Animated GIF", None, Some(Act::ModelAnimated(Animated::Gif))),
-                Button("Animated PNG", None, Some(Act::ModelAnimated(Animated::Png))),
-                Button("Animated MP4", None, Some(Act::ModelAnimated(Animated::Mp4))),
-                Button("Animated HEVC", None, Some(Act::ModelAnimated(Animated::Hevc))),
+                Heading(tr("Share Image")),
+                Button(tr("JPEG"), None, Some(Act::Share(Format::ModelJpeg))),
+                Button(tr("PNG"), None, Some(Act::Share(Format::ModelRender))),
+                Button(tr("TIFF"), None, Some(Act::Share(Format::ModelTiff))),
+                Button(tr("Animated GIF"), None, Some(Act::ModelAnimated(Animated::Gif))),
+                Button(tr("Animated PNG"), None, Some(Act::ModelAnimated(Animated::Png))),
+                Button(tr("Animated MP4"), None, Some(Act::ModelAnimated(Animated::Mp4))),
+                Button(tr("Animated HEVC"), None, Some(Act::ModelAnimated(Animated::Hevc))),
             ],
-            vec![Heading("Share Textures"), Button("PNG", None, Some(Act::Share(Format::ModelTextures)))],
+            vec![Heading(tr("Share Textures")), Button(tr("PNG"), None, Some(Act::Share(Format::ModelTextures)))],
         ],
         _ => vec![
             vec![
-                Switch("Show 2D texture", showing.model_flat, Some(Act::ModelFlat)),
-                Switch("Paint through mesh", showing.paint_through, shown.then_some(Act::PaintThrough)),
-                Button("Edit lighting & environment", None, shown.then_some(Act::LightingStudio)),
+                Switch(tr("Show 2D texture"), showing.model_flat, Some(Act::ModelFlat)),
+                Switch(tr("Paint through mesh"), showing.paint_through, shown.then_some(Act::PaintThrough)),
+                Button(tr("Edit lighting & environment"), None, shown.then_some(Act::LightingStudio)),
             ],
-            vec![Button("View in AR", None, None)],
+            vec![Button(tr("View in AR"), None, None)],
         ],
     }
 }
@@ -244,22 +246,22 @@ enum Tapped {
 }
 
 const TABS: [(&str, &icons::Icon); 6] = [
-    ("Add", &icons::TAB_ADD),
-    ("Canvas", &icons::TAB_CANVAS),
-    ("Share", &icons::TAB_SHARE),
-    ("Video", &icons::TAB_VIDEO),
-    ("Prefs", &icons::TAB_PREFS),
-    ("Help", &icons::TAB_HELP),
+    (procraft_core::message!("Add"), &icons::TAB_ADD),
+    (procraft_core::message!("Canvas"), &icons::TAB_CANVAS),
+    (procraft_core::message!("Share"), &icons::TAB_SHARE),
+    (procraft_core::message!("Video"), &icons::TAB_VIDEO),
+    (procraft_core::message!("Prefs"), &icons::TAB_PREFS),
+    (procraft_core::message!("Help"), &icons::TAB_HELP),
 ];
 
 /// On a model, its own tab takes Video's place.
 const MODEL_TABS: [(&str, &icons::Icon); 6] = [
-    ("Add", &icons::TAB_ADD),
-    ("Canvas", &icons::TAB_CANVAS),
-    ("Share", &icons::TAB_SHARE),
-    ("3D", &icons::TAB3_D),
-    ("Prefs", &icons::TAB_PREFS),
-    ("Help", &icons::TAB_HELP),
+    (procraft_core::message!("Add"), &icons::TAB_ADD),
+    (procraft_core::message!("Canvas"), &icons::TAB_CANVAS),
+    (procraft_core::message!("Share"), &icons::TAB_SHARE),
+    (procraft_core::message!("3D"), &icons::TAB3_D),
+    (procraft_core::message!("Prefs"), &icons::TAB_PREFS),
+    (procraft_core::message!("Help"), &icons::TAB_HELP),
 ];
 
 /// What the rows show besides the settings: something to paste, and Animation or Page Assist,
@@ -353,63 +355,68 @@ fn groups(tab: usize, showing: &Showing, prefs: &Prefs) -> Vec<Vec<Row>> {
             vec![
                 // swiped to the left, the first three and Paste put what they bring on a private
                 // layer
-                Private("Insert a file", "Insert a private file", Some(Act::InsertFile), Some(Act::InsertPrivateFile)),
                 Private(
-                    "Insert a photo",
-                    "Insert a private photo",
+                    tr("Insert a file"),
+                    tr("Insert a private file"),
+                    Some(Act::InsertFile),
+                    Some(Act::InsertPrivateFile),
+                ),
+                Private(
+                    tr("Insert a photo"),
+                    tr("Insert a private photo"),
                     Some(Act::InsertPhoto),
                     Some(Act::InsertPrivatePhoto),
                 ),
-                Private("Take a photo", "Take a private photo", None, None),
-                Button("Add text", None, Some(Act::AddText)),
+                Private(tr("Take a photo"), tr("Take a private photo"), None, None),
+                Button(tr("Add text"), None, Some(Act::AddText)),
             ],
             vec![
-                Button("Cut", None, Some(Act::Cut)),
-                Button("Copy", None, Some(Act::Copy)),
-                Button("Copy canvas", None, Some(Act::CopyCanvas)),
+                Button(tr("Cut"), None, Some(Act::Cut)),
+                Button(tr("Copy"), None, Some(Act::Copy)),
+                Button(tr("Copy canvas"), None, Some(Act::CopyCanvas)),
                 Private(
-                    "Paste",
-                    "Paste Private",
+                    tr("Paste"),
+                    tr("Paste Private"),
                     showing.can_paste.then_some(Act::Paste),
                     showing.can_paste.then_some(Act::PastePrivate),
                 ),
             ],
         ],
         1 => vec![
-            vec![Button("Crop & Resize", None, Some(Act::Crop))],
+            vec![Button(tr("Crop & Resize"), None, Some(Act::Crop))],
             vec![
-                Switch("Animation Assist", showing.animation, Some(Act::AnimationAssist)),
-                Switch("Page Assist", showing.pages, Some(Act::PageAssist)),
-                Switch("Drawing Guide", showing.guide, Some(Act::DrawingGuide)),
+                Switch(tr("Animation Assist"), showing.animation, Some(Act::AnimationAssist)),
+                Switch(tr("Page Assist"), showing.pages, Some(Act::PageAssist)),
+                Switch(tr("Drawing Guide"), showing.guide, Some(Act::DrawingGuide)),
                 // greyed until the guide is on
-                Button("Edit Drawing Guide", None, showing.guide.then_some(Act::EditGuide)),
+                Button(tr("Edit Drawing Guide"), None, showing.guide.then_some(Act::EditGuide)),
             ],
-            vec![Switch("Reference", showing.reference, Some(Act::Reference))],
+            vec![Switch(tr("Reference"), showing.reference, Some(Act::Reference))],
             vec![
-                Button("Flip horizontal", None, Some(Act::Flip { horizontal: true })),
-                Button("Flip vertical", None, Some(Act::Flip { horizontal: false })),
+                Button(tr("Flip horizontal"), None, Some(Act::Flip { horizontal: true })),
+                Button(tr("Flip vertical"), None, Some(Act::Flip { horizontal: false })),
             ],
-            vec![Button("Canvas information", None, Some(Act::CanvasInfo))],
+            vec![Button(tr("Canvas information"), None, Some(Act::CanvasInfo))],
         ]
         .into_iter()
         // what plugins put here
         .chain(Some(plugin_placed_rows(showing)).filter(|rows| !rows.is_empty()))
         // and Edit Layout, while a plugin lets the bars move
-        .chain(showing.edit_layout.then(|| vec![Button("Edit Layout", None, Some(Act::EditLayout))]))
+        .chain(showing.edit_layout.then(|| vec![Button(tr(tr("Edit Layout")), None, Some(Act::EditLayout))]))
         .collect(),
         2 => vec![
             vec![
-                Heading("Share Image"),
-                Button("ProCraft", None, Some(Act::Share(Format::Procraft))),
-                Button("Procreate", None, Some(Act::Share(Format::Package))),
-                Button("PSD", None, Some(Act::Share(Format::Psd))),
-                Button("PDF", None, Some(Act::Share(Format::Pdf))),
-                Button("JPEG", None, Some(Act::Share(Format::Jpeg))),
-                Button("PNG", None, Some(Act::Share(Format::Png))),
-                Button("TIFF", None, Some(Act::Share(Format::Tiff))),
+                Heading(tr("Share Image")),
+                Button(tr("ProCraft"), None, Some(Act::Share(Format::Procraft))),
+                Button(tr("Procreate"), None, Some(Act::Share(Format::Package))),
+                Button(tr("PSD"), None, Some(Act::Share(Format::Psd))),
+                Button(tr("PDF"), None, Some(Act::Share(Format::Pdf))),
+                Button(tr("JPEG"), None, Some(Act::Share(Format::Jpeg))),
+                Button(tr("PNG"), None, Some(Act::Share(Format::Png))),
+                Button(tr("TIFF"), None, Some(Act::Share(Format::Tiff))),
             ]
             .into_iter()
-            .chain(showing.svg.then_some(Button("SVG", None, Some(Act::Share(Format::Svg)))))
+            .chain(showing.svg.then_some(Button(tr("SVG"), None, Some(Act::Share(Format::Svg)))))
             // files plugins make of the artwork's layers, under their own names
             .chain(
                 showing
@@ -421,68 +428,75 @@ fn groups(tab: usize, showing: &Showing, prefs: &Prefs) -> Vec<Vec<Row>> {
             )
             .collect(),
             vec![
-                Heading("Share Layers"),
-                Button("PDF", None, Some(Act::Share(Format::LayersPdf))),
-                Button("PNG Files", None, Some(Act::Share(Format::LayerPngs))),
-                Button("Animated GIF", None, Some(Act::AnimatedExport(Animated::Gif))),
-                Button("Animated PNG", None, Some(Act::AnimatedExport(Animated::Png))),
-                Button("Animated MP4", None, Some(Act::AnimatedExport(Animated::Mp4))),
-                Button("Animated HEVC", None, Some(Act::AnimatedExport(Animated::Hevc))),
+                Heading(tr("Share Layers")),
+                Button(tr("PDF"), None, Some(Act::Share(Format::LayersPdf))),
+                Button(tr("PNG Files"), None, Some(Act::Share(Format::LayerPngs))),
+                Button(tr("Animated GIF"), None, Some(Act::AnimatedExport(Animated::Gif))),
+                Button(tr("Animated PNG"), None, Some(Act::AnimatedExport(Animated::Png))),
+                Button(tr("Animated MP4"), None, Some(Act::AnimatedExport(Animated::Mp4))),
+                Button(tr("Animated HEVC"), None, Some(Act::AnimatedExport(Animated::Hevc))),
             ],
         ],
         3 => vec![
             vec![
-                Button("Time-lapse Replay", None, showing.time_lapse_recorded.then_some(Act::TimeLapseReplay)),
-                Switch("Time-lapse Recording", showing.time_lapse, Some(Act::TimeLapseRecording)),
+                Button(tr("Time-lapse Replay"), None, showing.time_lapse_recorded.then_some(Act::TimeLapseReplay)),
+                Switch(tr("Time-lapse Recording"), showing.time_lapse, Some(Act::TimeLapseRecording)),
             ],
-            vec![Button("Export time-lapse video", None, showing.time_lapse_recorded.then_some(Act::ExportTimeLapse))],
+            vec![Button(
+                tr("Export time-lapse video"),
+                None,
+                showing.time_lapse_recorded.then_some(Act::ExportTimeLapse),
+            )],
         ],
         4 => {
             let delay = prefs.rapid_undo_delay;
             let visibility = prefs.selection_visibility;
             vec![
                 vec![
-                    Switch("Light interface", prefs.light_interface, Some(Act::LightInterface)),
-                    Switch("Right-hand interface", prefs.right_handed, Some(Act::RightHanded)),
+                    Switch(tr("Light interface"), prefs.light_interface, Some(Act::LightInterface)),
+                    Switch(tr("Right-hand interface"), prefs.right_handed, Some(Act::RightHanded)),
                     Button(
-                        "Brush scaling",
+                        tr("Brush scaling"),
                         Some(if prefs.brush_on_screen { "Screen" } else { "Canvas" }),
                         Some(Act::ScalingMenu),
                     ),
-                    Switch("Project canvas", prefs.project_canvas, Some(Act::ProjectCanvas)),
-                    Switch("Brush cursor", prefs.brush_cursor, Some(Act::BrushCursor)),
-                    Button("Advanced cursor settings", None, Some(Act::Page(Page::Cursor))),
+                    Switch(tr("Project canvas"), prefs.project_canvas, Some(Act::ProjectCanvas)),
+                    Switch(tr("Brush cursor"), prefs.brush_cursor, Some(Act::BrushCursor)),
+                    Button(tr("Advanced cursor settings"), None, Some(Act::Page(Page::Cursor))),
                 ],
                 vec![
-                    Button("Pen buttons", None, Some(Act::Page(Page::PenButtons))),
-                    Button("Pressure and Smoothing", None, Some(Act::Page(Page::Pressure))),
-                    Button("Gesture controls", None, Some(Act::GestureControls)),
-                    Button("Plugins", None, Some(Act::Page(Page::Plugins))),
+                    Button(tr(tr("Pen buttons")), None, Some(Act::Page(Page::PenButtons))),
+                    Button(tr("Pressure and Smoothing"), None, Some(Act::Page(Page::Pressure))),
+                    Button(tr(tr("Gesture controls")), None, Some(Act::GestureControls)),
+                    Button(tr("Plugins"), None, Some(Act::Page(Page::Plugins))),
                 ],
                 vec![
                     Slide(
-                        "Rapid undo delay",
+                        tr("Rapid undo delay"),
                         format!("{delay:.2}s"),
                         (delay - RAPID_UNDO_MIN_S) / (RAPID_UNDO_MAX_S - RAPID_UNDO_MIN_S),
                         SLIDE_HEIGHT,
                         Slid::RapidUndo,
                     ),
                     Slide(
-                        "Selection mask visibility",
+                        tr("Selection mask visibility"),
                         format!("{:.1}%", visibility * 100.0),
                         visibility,
                         SLIDE_HEIGHT,
                         Slid::SelectionVisibility,
                     ),
                 ],
-                vec![Switch("Size & Opacity sidebar", showing.side_bar, Some(Act::SideBar))],
+                vec![Switch(tr("Size & Opacity sidebar"), showing.side_bar, Some(Act::SideBar))],
             ]
         }
         _ => vec![
-            vec![Button("About ProCraft", None, Some(Act::About)), Button("Licences", None, Some(Act::Licences))],
             vec![
-                Button("Keyboard shortcuts", None, Some(Act::Shortcuts)),
-                Button("Advanced settings", None, Some(Act::AdvancedSettings)),
+                Button(tr("About ProCraft"), None, Some(Act::About)),
+                Button(tr("Licences"), None, Some(Act::Licences)),
+            ],
+            vec![
+                Button(tr("Keyboard shortcuts"), None, Some(Act::Shortcuts)),
+                Button(tr("Advanced settings"), None, Some(Act::AdvancedSettings)),
             ],
         ],
     }
@@ -490,18 +504,18 @@ fn groups(tab: usize, showing: &Showing, prefs: &Prefs) -> Vec<Vec<Row>> {
 
 /// Pressure and Smoothing's sliders.
 fn smoothing_rows(prefs: &Prefs) -> Vec<Row> {
-    let percent = |v: f32| if v <= 0.0 { "None".to_owned() } else { format!("{:.1}%", v * 100.0) };
+    let percent = |v: f32| if v <= 0.0 { tr("None").to_owned() } else { format!("{:.1}%", v * 100.0) };
     vec![
-        Row::Slide("Stabilization", percent(prefs.stabilization), prefs.stabilization, 64.0, Slid::Stabilization),
+        Row::Slide(tr("Stabilization"), percent(prefs.stabilization), prefs.stabilization, 64.0, Slid::Stabilization),
         Row::Slide(
-            "Motion Filtering",
+            tr("Motion Filtering"),
             percent(prefs.motion_filtering),
             prefs.motion_filtering,
             64.0,
             Slid::MotionFiltering,
         ),
         Row::Slide(
-            "Motion Filtering Expression",
+            tr("Motion Filtering Expression"),
             percent(prefs.motion_expression),
             prefs.motion_expression,
             64.0,
@@ -949,7 +963,7 @@ impl Actions {
             ui.painter(),
             pos2(body.left() + 24.0, body.top() + 22.0),
             Align2::LEFT_TOP,
-            "Actions",
+            tr("Actions"),
             24.0,
             Weight::Bold,
             argb(PANEL_TITLE),
@@ -969,7 +983,7 @@ impl Actions {
             look.icon(ui, icon, pos2(cell.center().x, cell.top() + 24.0), 50.0, tint);
             let ink = if lit { argb(pc::TEXT) } else { argb(TAB_IDLE) };
             let at = pos2(cell.center().x, cell.top() + 41.0);
-            text(ui.painter(), at, Align2::CENTER_TOP, label, 12.0, Weight::Medium, ink);
+            text(ui.painter(), at, Align2::CENTER_TOP, tr(label), 12.0, Weight::Medium, ink);
         }
         let list = Rect::from_min_max(
             pos2(body.left() + 12.0, tabs_top + 60.0 + 20.0),
@@ -1018,7 +1032,7 @@ impl Actions {
             self.scaling.close();
             return false;
         };
-        let labels = ["Relative to canvas", "Relative to screen"];
+        let labels = [tr("Relative to canvas"), tr("Relative to screen")];
         let chosen = usize::from(prefs.brush_on_screen);
         let Some(picked) = choice_menu(&mut self.scaling, ctx, look, backdrops, "brush scaling", row, &labels, chosen)
         else {
@@ -1067,7 +1081,7 @@ impl Actions {
                 if prefs.plugins.remove(id).is_some() {
                     return true;
                 }
-                crate::files::say("This couldn't be removed.");
+                crate::files::say(tr("This couldn't be removed."));
                 false
             }
             Some(_) => {
@@ -1081,8 +1095,8 @@ impl Actions {
     /// Asks before `plugin` goes, its name in the question.
     fn ask_remove(&mut self, plugin: &PluginInfo) {
         self.remove_what = Some(plugin.id.clone());
-        let message = format!("\u{201c}{}\u{201d} goes, and its settings with it.", plugin.name);
-        self.removing.open("Remove this plugin?", &message, "Remove", Some(&icons::TRASH));
+        let message = procraft_core::trf("\u{201c}{0}\u{201d} goes, and its settings with it.", &[("0", &plugin.name)]);
+        self.removing.open(tr("Remove this plugin?"), &message, tr("Remove"), Some(&icons::TRASH));
     }
 
     /// Follows the press on a plugin card's head: moved first, it is left to the list; held still,
@@ -1137,12 +1151,12 @@ impl Actions {
     /// The plugins, a card each, drawn from what the list says of them. A slider's value goes in as
     /// it lets go, unless it is live: what it sets may move the slider.
     fn plugins_page(&mut self, ui: &mut Ui, look: &mut Look, body: Rect, prefs: &mut Prefs) -> Option<Tapped> {
-        if self.page_header(ui, look, body, "Plugins") {
+        if self.page_header(ui, look, body, tr("Plugins")) {
             return None;
         }
         let button = Rect::from_min_size(pos2(body.right() - 12.0 - 72.0, body.top() + 12.0 + 5.0), vec2(72.0, 34.0));
         let at = pos2(button.right() - 4.0, button.center().y);
-        text(ui.painter(), at, Align2::RIGHT_CENTER, "Import", 17.0, Weight::Regular, argb(pc::ACCENT));
+        text(ui.painter(), at, Align2::RIGHT_CENTER, tr("Import"), 17.0, Weight::Regular, argb(pc::ACCENT));
         let import = ui.interact(button, ui.scope_id().with("import plugin"), Sense::click()).clicked();
         let list = Rect::from_min_max(
             pos2(body.left() + 12.0, body.top() + 12.0 + 44.0 + 8.0),
@@ -1169,10 +1183,15 @@ impl Actions {
                     if shown.is_empty() {
                         let width = ui.available_width();
                         let (area, _) = ui.allocate_exact_size(vec2(width, PLUGINS_EMPTY), Sense::hover());
-                        let words = "Nothing imported yet. Import a .procraft-plugin file to add one.";
+                        let words = tr("Nothing imported yet. Import a .procraft-plugin file to add one.");
                         let inside = width - 2.0 * PLUGIN_INSET;
                         let said = wrapped(ui.painter(), words, 15.0, Weight::Regular, argb(ACTIONS_ROW), inside);
-                        ui.painter().galley(area.min + vec2(PLUGIN_INSET, 8.0), said, argb(ACTIONS_ROW));
+                        crate::look::draw_layout(
+                            ui.painter(),
+                            area.min + vec2(PLUGIN_INSET, 8.0),
+                            said,
+                            argb(ACTIONS_ROW),
+                        );
                     }
                     for (g, plugin) in shown.iter().enumerate() {
                         if g > 0 {
@@ -1232,7 +1251,7 @@ impl Actions {
                 text(&painter, name_at, Align2::LEFT_TOP, &plugin.name, 17.0, Weight::SemiBold, Color32::WHITE);
                 let inside = at.width() - 2.0 * PLUGIN_INSET;
                 let said = wrapped(&painter, &plugin.description, 14.0, Weight::Regular, Color32::WHITE, inside);
-                painter.galley(pos2(left, at.top() + PLUGIN_HEAD), said, Color32::WHITE);
+                crate::look::draw_layout(&painter, pos2(left, at.top() + PLUGIN_HEAD), said, Color32::WHITE);
             }
         });
         self.card_rects = card_rects;
@@ -1259,12 +1278,12 @@ impl Actions {
     /// blue; a choice tapped sets it and comes back.
     fn pen_buttons_page(&mut self, ui: &mut Ui, look: &mut Look, body: Rect, prefs: &mut Prefs) -> Option<Tapped> {
         let label = |a: Option<procraft_core::QuickAction>| {
-            a.map_or("Gesture controls".to_owned(), procraft_core::quick_action_label)
+            a.map_or(tr("Gesture controls").to_owned(), procraft_core::quick_action_label)
         };
         let title = match self.pen_picking {
-            None => "Pen buttons",
-            Some(false) => "Pen button",
-            Some(true) => "Pen second button",
+            None => tr("Pen buttons"),
+            Some(false) => tr("Pen button"),
+            Some(true) => tr("Pen second button"),
         };
         // the plugins' actions a button can run, of those on: after the app's own, by their labels
         let plugin_actions = prefs.plugins.actions_in(procraft_core::PluginPlace::Pen);
@@ -1283,7 +1302,7 @@ impl Actions {
         let top = body.top() + 12.0 + 44.0 + 8.0;
         let Some(second) = self.pen_picking else {
             let mut y = top;
-            for (k, heading) in ["Pen button", "Pen second button"].into_iter().enumerate() {
+            for (k, heading) in [tr("Pen button"), tr("Pen second button")].into_iter().enumerate() {
                 y += 6.0;
                 text(
                     ui.painter(),
@@ -1352,21 +1371,21 @@ impl Actions {
 
     /// Advanced cursor settings: when the brush cursor shows, and how it is drawn.
     fn cursor_page(&mut self, ui: &mut Ui, look: &mut Look, body: Rect, prefs: &mut Prefs) -> Option<Tapped> {
-        if self.page_header(ui, look, body, "Advanced cursor") {
+        if self.page_header(ui, look, body, tr("Advanced cursor")) {
             return None;
         }
         let (left, right) = (body.left() + 12.0, body.right() - 12.0);
         let mut y = body.top() + 12.0 + 44.0 + 8.0;
         let mut changed = false;
-        for (k, heading) in ["Brush cursor visibility", "Brush outline style"].into_iter().enumerate() {
+        for (k, heading) in [tr("Brush cursor visibility"), tr("Brush outline style")].into_iter().enumerate() {
             y += if k == 0 { 6.0 } else { 28.0 };
             let ink = argb(CURSOR_HEADING);
             text(ui.painter(), pos2(left + 14.0, y), Align2::LEFT_TOP, heading, 17.0, Weight::Bold, ink);
             y += 21.0 + 8.0;
             let (labels, chosen) = if k == 0 {
-                (["Show while hovering", "Show while painting", "Show both"], prefs.cursor_shows as usize)
+                ([tr("Show while hovering"), tr("Show while painting"), tr("Show both")], prefs.cursor_shows as usize)
             } else {
-                (["High contrast", "Active color", "Per brush"], prefs.cursor_style as usize)
+                ([tr("High contrast"), tr("Active color"), tr("Per brush")], prefs.cursor_style as usize)
             };
             let group = Rect::from_min_size(pos2(left, y), vec2(right - left, choices_height(3, chosen)));
             if let Some(i) = choice_group(ui, group, &labels, chosen, k) {
@@ -1393,7 +1412,7 @@ impl Actions {
     /// Pressure and Smoothing: the app's stabilization, motion filtering and its expression, Tip
     /// Attachment, the pressure curve every stroke goes through, and Reset all.
     fn pressure_page(&mut self, ui: &mut Ui, look: &mut Look, body: Rect, prefs: &mut Prefs) -> Option<Tapped> {
-        if self.page_header(ui, look, body, "Pressure & Smoothing") {
+        if self.page_header(ui, look, body, tr("Pressure & Smoothing")) {
             return None;
         }
         let list = Rect::from_min_max(
@@ -1413,7 +1432,7 @@ impl Actions {
                     ui.add_space(16.0);
                     // with no filtering it has nothing to do
                     let can = (prefs.motion_filtering > 0.0).then_some(Act::TipAttachment);
-                    let tip = [Row::Switch("Tip Attachment", prefs.tip_attached, can)];
+                    let tip = [Row::Switch(tr("Tip Attachment"), prefs.tip_attached, can)];
                     tapped = tapped.or(group_view(ui, &tip, 1, &mut self.swipes).0);
                     ui.add_space(24.0);
                     let (label, _) = ui.allocate_exact_size(vec2(width, 19.0), Sense::hover());
@@ -1421,7 +1440,7 @@ impl Actions {
                         ui.painter(),
                         pos2(label.left() + 13.0, label.center().y),
                         Align2::LEFT_CENTER,
-                        "App Pressure Sensitivity",
+                        tr("App Pressure Sensitivity"),
                         13.0,
                         Weight::SemiBold,
                         argb(SLIDE_LABEL),
@@ -1432,7 +1451,7 @@ impl Actions {
                         tapped = Some(Tapped::Act(Act::Prefs));
                     }
                     ui.add_space(27.0);
-                    let reset = [Row::Button("Reset all", None, Some(Act::ResetInput))];
+                    let reset = [Row::Button(tr("Reset all"), None, Some(Act::ResetInput))];
                     let (t, _) = group_view(ui, &reset, 2, &mut self.swipes);
                     tapped = tapped.or(t);
                     ui.add_space(13.0);
@@ -1551,7 +1570,7 @@ fn plugin_card(
     let inside = width - 2.0 * PLUGIN_INSET;
     let said = wrapped(&painter, &plugin.description, 14.0, Weight::Regular, argb(ACTIONS_ROW), inside);
     let said_height = said.size().y;
-    painter.galley(pos2(left, area.top() + PLUGIN_HEAD), said, argb(ACTIONS_ROW));
+    crate::look::draw_layout(&painter, pos2(left, area.top() + PLUGIN_HEAD), said, argb(ACTIONS_ROW));
     let mut y = area.top() + PLUGIN_HEAD + said_height;
     if let Some(problem) = &plugin.problem {
         let at = pos2(left, y + PLUGIN_PROBLEM / 2.0 + 2.0);
@@ -1588,7 +1607,12 @@ fn plugin_card(
                     argb(ACTIONS_ROW),
                     width - FEATURE_ROOM,
                 );
-                painter.galley(pos2(cell.left() + 16.0, name_at.y + FEATURE_NAME + 4.0), said, argb(ACTIONS_ROW));
+                crate::look::draw_layout(
+                    &painter,
+                    pos2(cell.left() + 16.0, name_at.y + FEATURE_NAME + 4.0),
+                    said,
+                    argb(ACTIONS_ROW),
+                );
             }
             let switch_at = pos2(cell.right() - 8.0 - 63.0, cell.center().y - 14.0);
             crate::transform::switch(ui, switch_at, switch.on, &switch.key);
@@ -1628,9 +1652,9 @@ fn plugin_card(
         let cell = Rect::from_min_size(pos2(area.left(), y + 1.0), vec2(width, ROW_HEIGHT));
         let (label, ink) = match row {
             CardRow::Action(i) => (plugin.actions.get(i).map_or("", |a| a.label.as_str()), argb(pc::ACCENT)),
-            CardRow::TurnOn => ("Turn on", argb(ACTIONS_ROW)),
-            CardRow::TurnOff => ("Turn off", argb(ACTIONS_ROW)),
-            CardRow::Remove => ("Remove", argb(ACTIONS_ROW)),
+            CardRow::TurnOn => (tr("Turn on"), argb(ACTIONS_ROW)),
+            CardRow::TurnOff => (tr("Turn off"), argb(ACTIONS_ROW)),
+            CardRow::Remove => (tr("Remove"), argb(ACTIONS_ROW)),
         };
         let at = pos2(cell.left() + 16.0, cell.center().y);
         text(&painter, at, Align2::LEFT_CENTER, label, 17.0, Weight::Regular, ink);
@@ -1729,7 +1753,7 @@ fn card_control(
             let right = pos2(cell.right() - 16.0, cell.center().y);
             let clear = control.chosen.as_ref().map(|chosen| {
                 let clear =
-                    text(painter, right, Align2::RIGHT_CENTER, "Clear", 17.0, Weight::Regular, argb(pc::ACCENT));
+                    text(painter, right, Align2::RIGHT_CENTER, tr("Clear"), 17.0, Weight::Regular, argb(pc::ACCENT));
                 let shown: String = if chosen.chars().count() > 28 {
                     chosen.chars().take(27).chain(['\u{2026}']).collect()
                 } else {
@@ -1740,7 +1764,7 @@ fn card_control(
                 clear
             });
             if clear.is_none() {
-                text(painter, right, Align2::RIGHT_CENTER, "Choose", 17.0, Weight::Regular, argb(pc::ACCENT));
+                text(painter, right, Align2::RIGHT_CENTER, tr("Choose"), 17.0, Weight::Regular, argb(pc::ACCENT));
             }
             let response = ui.interact(cell, ui.scope_id().with(("plugin folder", g, i)), Sense::click());
             if response.clicked() {
@@ -1752,7 +1776,7 @@ fn card_control(
                     if plugins.set_folder(control.key.clone(), location, name) {
                         changed = true;
                     } else {
-                        crate::files::say("This folder couldn't be used.");
+                        crate::files::say(tr("This folder couldn't be used."));
                     }
                 }
             }
@@ -1766,7 +1790,7 @@ fn card_control(
             let right = pos2(cell.right() - 16.0, cell.center().y);
             let clear = control.chosen.as_ref().map(|chosen| {
                 let clear =
-                    text(painter, right, Align2::RIGHT_CENTER, "Clear", 17.0, Weight::Regular, argb(pc::ACCENT));
+                    text(painter, right, Align2::RIGHT_CENTER, tr("Clear"), 17.0, Weight::Regular, argb(pc::ACCENT));
                 let shown: String = if chosen.chars().count() > 28 {
                     chosen.chars().take(27).chain(['\u{2026}']).collect()
                 } else {
@@ -1777,7 +1801,7 @@ fn card_control(
                 clear
             });
             if clear.is_none() {
-                text(painter, right, Align2::RIGHT_CENTER, "Import", 17.0, Weight::Regular, argb(pc::ACCENT));
+                text(painter, right, Align2::RIGHT_CENTER, tr("Import"), 17.0, Weight::Regular, argb(pc::ACCENT));
             }
             let response = ui.interact(cell, ui.scope_id().with(("plugin file", g, i)), Sense::click());
             if response.clicked() {
@@ -1790,14 +1814,14 @@ fn card_control(
                         if plugins.set_picture_file(control.key.clone(), name, bytes) {
                             changed = true;
                         } else {
-                            crate::files::say("This picture couldn't be used. Pick a PNG or a JPEG.");
+                            crate::files::say(tr("This picture couldn't be used. Pick a PNG or a JPEG."));
                         }
                     }
                 } else if let Some((bytes, name)) = crate::files::pick_sound(&control.label) {
                     if plugins.set_sound_file(control.key.clone(), name, bytes) {
                         changed = true;
                     } else {
-                        crate::files::say("This sound couldn't be used. On the computer, pick a WAV file.");
+                        crate::files::say(tr("This sound couldn't be used. On the computer, pick a WAV file."));
                     }
                 }
             }
@@ -1993,7 +2017,7 @@ pub fn plugin_panel(
         let title_at = pos2(rect.left() + 24.0, rect.top() + 22.5);
         text(&painter, title_at, Align2::LEFT_TOP, &panel.title, 22.0, Weight::Bold, argb(crate::panel::PANEL_TITLE));
         let done_at = pos2(rect.right() - 24.0, rect.top() + 33.0);
-        let done = text(&painter, done_at, Align2::RIGHT_CENTER, "Done", 17.0, Weight::Regular, argb(pc::ACCENT));
+        let done = text(&painter, done_at, Align2::RIGHT_CENTER, tr("Done"), 17.0, Weight::Regular, argb(pc::ACCENT));
         if ui.interact(done.expand(8.0), ui.scope_id().with("plugin panel done"), Sense::click()).clicked() {
             asked = Some(PanelTouch::Close);
         }
@@ -2032,7 +2056,12 @@ pub fn plugin_panel(
                                     argb(ACTIONS_ROW),
                                     cell.width() - 32.0,
                                 );
-                                painter.galley(pos2(cell.left() + 16.0, cell.top() + 11.0), said, argb(ACTIONS_ROW));
+                                crate::look::draw_layout(
+                                    &painter,
+                                    pos2(cell.left() + 16.0, cell.top() + 11.0),
+                                    said,
+                                    argb(ACTIONS_ROW),
+                                );
                             }
                             PanelRow::Slider { label, least, most, step, value, unit } => {
                                 let shown = held.filter(|(at, _)| *at == i).map_or(*value, |(_, v)| v);

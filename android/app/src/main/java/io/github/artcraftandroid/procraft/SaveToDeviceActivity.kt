@@ -53,7 +53,7 @@ class SaveToDeviceActivity : ComponentActivity() {
             files.isEmpty() -> {
                 // (gone from the cache since they were shared): said, not a window that closes on nothing
                 AppLog.w("ProCraft", "none of the ${asked.size} files to save to the device is there any more")
-                Toast.makeText(applicationContext, "Couldn't save the file", Toast.LENGTH_LONG).show()
+                Toast.makeText(applicationContext, tr("Couldn't save the file"), Toast.LENGTH_LONG).show()
                 finish()
             }
             files.size == 1 -> saveOne.launch(
@@ -77,7 +77,7 @@ class SaveToDeviceActivity : ComponentActivity() {
             if (missing > 0) AppLog.w("ProCraft", "$missing of the ${asked.size} files to save to the device weren't there any more")
             if (!saved) {
                 AppLog.w("ProCraft", "${paths.joinToString { it.name }} ($type) wasn't saved to the device")
-                android.os.Handler(android.os.Looper.getMainLooper()).post { Toast.makeText(app, "Couldn't save the file", Toast.LENGTH_LONG).show() }
+                android.os.Handler(android.os.Looper.getMainLooper()).post { Toast.makeText(app, tr("Couldn't save the file"), Toast.LENGTH_LONG).show() }
             }
         }
         finish()

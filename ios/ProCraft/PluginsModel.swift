@@ -244,10 +244,10 @@ final class PluginsModel {
             url.dropPickedCopy()
             DispatchQueue.main.async {
                 guard let self else { return }
-                if let wav, self.store.setSoundFile(key: key, name: name.isEmpty ? "Recording" : name, wav: wav) {
+                if let wav, self.store.setSoundFile(key: key, name: name.isEmpty ? tr("Recording") : name, wav: wav) {
                     self.changed()
                 } else {
-                    told("This sound couldn't be used.")
+                    told(tr("This sound couldn't be used."))
                 }
             }
         }
@@ -264,7 +264,7 @@ final class PluginsModel {
     /// with the plugin as a bookmark; `told` if it can't be used.
     func pickFolder(_ key: String, from url: URL, told: @escaping (String) -> Void) {
         guard let kept = SystemFolders.kept(url), store.setFolder(key: key, location: kept.location, name: kept.name) else {
-            told("This folder couldn't be used.")
+            told(tr("This folder couldn't be used."))
             return
         }
         changed()
@@ -306,14 +306,14 @@ final class PluginsModel {
         let store = self.store
         DispatchQueue.global(qos: .userInitiated).async {
             let done = url.readPicked().map {
-                store.setPictureFile(key: key, name: name.isEmpty ? "Picture" : name, bytes: $0)
+                store.setPictureFile(key: key, name: name.isEmpty ? tr("Picture") : name, bytes: $0)
             } ?? false
             url.dropPickedCopy()
             DispatchQueue.main.async {
                 if done {
                     kept()
                 } else {
-                    told("This picture couldn't be used. Pick a PNG or a JPEG.")
+                    told(tr("This picture couldn't be used. Pick a PNG or a JPEG."))
                 }
             }
         }
@@ -415,7 +415,7 @@ final class PluginsModel {
                 case let .success(data):
                     bytes = data
                 case let .failure(error):
-                    ImportProblem.tell("This plugin file couldn't be read.", reason: ImportProblem.reason(error))
+                    ImportProblem.tell(tr("This plugin file couldn't be read."), reason: ImportProblem.reason(error))
                     return
                 }
                 let offer = self.store.inspect(bytes: bytes)

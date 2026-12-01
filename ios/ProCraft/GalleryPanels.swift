@@ -45,7 +45,7 @@ struct NewCanvasPanel: View {
 
     private var header: some View {
         ZStack(alignment: .topTrailing) {
-            Text(verbatim: "New canvas")
+            Text(verbatim: tr("New canvas"))
                 .font(.system(size: 26, weight: .bold))
                 .foregroundStyle(Pc.lightText)
                 .padding(.leading, 23)
@@ -85,7 +85,7 @@ struct NewCanvasPanel: View {
         Popover(width: panelWidth, arrowX: screen.width - 49 - left, fill: Pc.lightPanel, corner: 32) {
             VStack(spacing: 0) {
                 header
-                PresetRow(name: "Screen Size", label: "\(width) × \(height)px", profile: "Display P3") {
+                PresetRow(name: tr("Screen Size"), label: tr("{0} × {1}px", width, height), profile: "Display P3") {
                     onDone()
                     model.newCanvas(width: width, height: height)
                 }
@@ -135,7 +135,7 @@ struct NewCanvasPanel: View {
                 .padding(.bottom, kinds.isEmpty ? 30 : 0)
                 ForEach(kinds.indices, id: \.self) { k in
                     let kind = kinds[k]
-                    PresetRow(name: kind.label, label: "\(width) × \(height)px", profile: "Display P3") {
+                    PresetRow(name: kind.label, label: tr("{0} × {1}px", width, height), profile: "Display P3") {
                         onDone()
                         model.newCanvas(width: width, height: height, kind: kind.key)
                     }
@@ -216,8 +216,8 @@ private struct SwipeRow: View {
         ZStack(alignment: .trailing) {
             swipeBehind
             HStack(spacing: 3) {
-                button("Edit", fill: editFill, ink: editInk, action: onEdit)
-                button("Delete", fill: deleteFill, ink: .white, action: onDelete)
+                button(tr("Edit"), fill: editFill, ink: editInk, action: onEdit)
+                button(tr("Delete"), fill: deleteFill, ink: .white, action: onDelete)
             }
             .padding(.trailing, 13)
             PresetRow(name: preset.name, label: presetLabel(preset: preset), profile: preset.profile, action: onPick)
@@ -278,7 +278,7 @@ struct ImageFormats: View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .circular)
         Popover(width: formatsWidth, arrowX: at.arrowAt, fill: Pc.galleryPopover, side: at.side) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(verbatim: "Image Format")
+                Text(verbatim: tr("Image Format"))
                     .font(.system(size: 24, weight: .bold))
                     .foregroundStyle(Pc.panelTitle)
                     .padding(.leading, 22)
@@ -330,7 +330,7 @@ struct AboutApp: View {
         let info = Bundle.main.infoDictionary
         let name = info?["CFBundleShortVersionString"] as? String ?? ""
         let build = info?["CFBundleVersion"] as? String ?? ""
-        return "Version \(name) Build \(build)"
+        return tr("Version {0} Build {1}", name, build)
     }
 
     private var closeButton: some View {
@@ -368,7 +368,7 @@ struct AboutApp: View {
                 }
                 .frame(width: 300, height: 300)
                 .clipShape(RoundedRectangle(cornerRadius: 67, style: .circular))
-                Text(verbatim: "ProCraft")
+                Text(verbatim: tr("ProCraft"))
                     .font(.system(size: 64, weight: .bold))
                     .foregroundStyle(Color.white)
                     .lineLimit(1)
@@ -380,7 +380,7 @@ struct AboutApp: View {
                     .padding(.top, 14)
             }
             .padding(.top, 95)
-            Text(verbatim: "Start Gallery Recovery")
+            Text(verbatim: tr("Start Gallery Recovery"))
                 .font(.system(size: 15))
                 .foregroundStyle(aboutButtonInk)
                 .lineLimit(1)
@@ -433,7 +433,7 @@ struct MoreOptions: View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .circular)
         Popover(width: 250, arrowX: centre - left, fill: Pc.galleryPopover) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(verbatim: "More Options")
+                Text(verbatim: tr("More Options"))
                     .font(.system(size: 24, weight: .bold))
                     .foregroundStyle(Pc.panelTitle)
                     .padding(.leading, 24)

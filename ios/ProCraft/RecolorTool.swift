@@ -154,7 +154,7 @@ struct RecolorPanel: View {
         let t = tool.threshold
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                Text(verbatim: "Flood")
+                Text(verbatim: tr("Flood"))
                     .foregroundStyle(sliderLabel)
                 Spacer(minLength: 0)
                 Text(verbatim: "\(wholeNumber(t * 100))%")
@@ -230,7 +230,7 @@ struct LayerOpacityBar: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 glyph
-                Text(verbatim: "Opacity")
+                Text(verbatim: tr("Opacity"))
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(modeText)
                     .lineLimit(1)

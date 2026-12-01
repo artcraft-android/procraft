@@ -53,19 +53,23 @@ impl PluginPermission {
     /// What it lets a plugin do, for the screen that asks whether to import one.
     pub(crate) fn sentence(self) -> &'static str {
         match self {
-            PluginPermission::ArtworkRead => "It can read your artwork: its size, its layers and their pixels.",
-            PluginPermission::ArtworkWrite => {
-                "It can change your artwork when you tap one of its actions: add layers, name and mark them, set how they show and paint on them, one step undo takes back."
+            PluginPermission::ArtworkRead => {
+                crate::tr("It can read your artwork: its size, its layers and their pixels.")
             }
-            PluginPermission::Brush => {
-                "It can read and set the brush's colour, size and opacity, read your recent colours and brushes, and choose a brush."
-            }
-            PluginPermission::Notice => "It can show a short message.",
-            PluginPermission::Panel => "It can show a panel of its own when you tap one of its actions.",
+            PluginPermission::ArtworkWrite => crate::tr(
+                "It can change your artwork when you tap one of its actions: add layers, name and mark them, set how they show and paint on them, one step undo takes back.",
+            ),
+            PluginPermission::Brush => crate::tr(
+                "It can read and set the brush's colour, size and opacity, read your recent colours and brushes, and choose a brush.",
+            ),
+            PluginPermission::Notice => crate::tr("It can show a short message."),
+            PluginPermission::Panel => crate::tr("It can show a panel of its own when you tap one of its actions."),
             PluginPermission::BrushData => {
-                "It can read and change the settings of brushes it draws, in a studio of its own."
+                crate::tr("It can read and change the settings of brushes it draws, in a studio of its own.")
             }
-            PluginPermission::View => "It can turn the canvas on the screen when you tap one of its actions.",
+            PluginPermission::View => {
+                crate::tr("It can turn the canvas on the screen when you tap one of its actions.")
+            }
         }
     }
 }
@@ -83,6 +87,7 @@ pub(crate) struct Host {
     pub(crate) set_controls: Vec<(usize, f32)>,
     /// The plugin's id, for what only its own may reach (its brushes' data).
     pub(crate) owner: String,
+    pub(crate) messages: crate::i18n::PluginMessages,
     /// The id the marks it keeps with layers go by: its own, or that of a plugin it took the place
     /// of whose marks it keeps (interface 16).
     pub(crate) marks: String,
@@ -105,6 +110,7 @@ impl Host {
             close_panel: false,
             set_controls: Vec::new(),
             owner: String::new(),
+            messages: Default::default(),
             marks: String::new(),
             answer: Vec::new(),
             cancel: None,
@@ -509,7 +515,7 @@ pub(crate) fn link(linker: &mut Linker<Host>, granted: &[PluginPermission]) -> R
             // its own controls by their keys, under its id (interface 15)
             let owner = caller.data().owner.clone();
             let control = |key: &str| crate::plugin_file::valid_key(key).then(|| format!("{owner}.{key}"));
-            let Some(panel) = read.as_deref().and_then(|json| read_panel_with(json, &brush, &control)) else {
+            let Some(mut panel) = read.as_deref().and_then(|json| read_panel_with(json, &brush, &control)) else {
                 return 0;
             };
             // one that asks for a key press has somewhere for it to go
@@ -518,6 +524,7 @@ pub(crate) fn link(linker: &mut Linker<Host>, granted: &[PluginPermission]) -> R
                 return 0;
             }
             let host = caller.data_mut();
+            panel.localize(&host.messages);
             host.panel = Some(panel);
             host.close_panel = false;
             1
@@ -558,10 +565,16 @@ pub(crate) fn link(linker: &mut Linker<Host>, granted: &[PluginPermission]) -> R
     }
     if granted.contains(&PluginPermission::Notice) {
         linker.func_wrap(FROM, "notice", |caller: Caller<'_, Host>, at: i32, len: i32| {
-            if let (Some(s), Some(text)) = (session(&caller), read_text(&caller, at, len)) {
+            let Some(len) = usize::try_from(len).ok().filter(|&n| n <= MOST_TEXT * 4) else { return };
+            let text = read_bytes(&caller, at, len).and_then(|bytes| String::from_utf8(bytes).ok());
+            if let (Some(s), Some(mut text)) = (session(&caller), text) {
                 let hooks = s.shared.lock().hooks.clone();
                 if let Some(hooks) = hooks {
-                    hooks.say(&text);
+                    crate::i18n::with_languages(|languages| caller.data().messages.apply(languages, &mut text));
+                    let text: String = text.chars().filter(|c| !c.is_control()).take(MOST_TEXT).collect();
+                    if !text.trim().is_empty() {
+                        hooks.say(&text);
+                    }
                 }
             }
         })?;

@@ -3,6 +3,8 @@
 //! it is narrow) and, for the one chosen, a card of switches for the ways of touching that do it,
 //! a delay under the held ones; Reset to defaults under General; Done.
 
+use procraft_core::tr;
+
 use crate::scroll::ScrollArea;
 use egui::{Align2, Color32, Id, Order, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 use procraft_core::{GestureOption, GesturePurpose, GestureSettings, gesture_options, gesture_purposes};
@@ -137,7 +139,7 @@ impl GestureControls {
         ui.painter().rect_filled(card, 20, argb(RAIL_FILL));
         ui.painter().rect_stroke(card, 20, Stroke::new(1.0, argb(CARD_EDGE)), egui::StrokeKind::Inside);
         let title = pos2(card.left() + 24.0, card.top() + 19.0);
-        text(ui.painter(), title, Align2::LEFT_TOP, "Gesture controls", 24.0, Weight::Bold, argb(INK));
+        text(ui.painter(), title, Align2::LEFT_TOP, tr("Gesture controls"), 24.0, Weight::Bold, argb(INK));
         let mut y = card.top() + 65.0;
         for p in gesture_purposes() {
             let row = Rect::from_min_size(pos2(card.left() + 8.0, y), vec2(card.width() - 16.0, 53.0));
@@ -235,16 +237,16 @@ impl GestureControls {
                             ui.painter(),
                             reset.center(),
                             Align2::CENTER_CENTER,
-                            "Reset to defaults",
+                            tr("Reset to defaults"),
                             15.0,
                             Weight::Regular,
                             ink,
                         );
                         if response.clicked() {
                             self.reset.open(
-                                "Reset gesture controls?",
-                                "Every gesture goes back to how the app starts out.",
-                                "Reset",
+                                tr("Reset gesture controls?"),
+                                tr("Every gesture goes back to how the app starts out."),
+                                tr("Reset"),
                                 None,
                             );
                         }
@@ -271,7 +273,7 @@ fn option_row(ui: &Ui, o: &GestureOption, on: bool, row: Rect) -> bool {
 fn delay_row(ui: &Ui, seconds: f32, enabled: bool, row: Rect, key: &str) -> Option<f32> {
     let ink = argb(INK);
     let left = row.left() + 28.0;
-    text(ui.painter(), pos2(left, row.center().y), Align2::LEFT_CENTER, "Delay", 15.0, Weight::Regular, ink);
+    text(ui.painter(), pos2(left, row.center().y), Align2::LEFT_CENTER, tr("Delay"), 15.0, Weight::Regular, ink);
     let shown = format!("{seconds:.2}s");
     let value = text(
         ui.painter(),

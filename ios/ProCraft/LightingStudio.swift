@@ -49,7 +49,7 @@ private func hueColor(_ t: Float) -> [Float] {
 
 /// A share as the light's sliders show it: None, a percentage, or Max.
 private func level(_ v: Float) -> String {
-    v <= 0 ? "None" : v >= 1 ? "Max" : "\(Int((v * 100).rounded()))%"
+    v <= 0 ? tr("None") : v >= 1 ? tr("Max") : "\(Int((v * 100).rounded()))%"
 }
 
 /// The Lighting Studio over a model: its bar (Cancel, Add Light, Environment and Done), the model
@@ -145,20 +145,20 @@ struct LightingStudio: View {
             studioBar
                 .contentShape(Rectangle())
                 .onTapGesture { environmentOpen = false }
-            Text(verbatim: "Lighting Studio")
+            Text(verbatim: tr("Lighting Studio"))
                 .font(.system(size: 20, weight: .bold))
                 .foregroundStyle(studioTitle)
                 .lineLimit(1)
                 .offset(x: 32, y: 27)
             HStack(spacing: 13) {
                 HStack(spacing: 0) {
-                    pill("Cancel", width: 73, lit: false) { scene.closeStudio(keep: false) }
-                    pill("Add Light", width: 92, lit: false) {
+                    pill(tr("Cancel"), width: 73, lit: false) { scene.closeStudio(keep: false) }
+                    pill(tr("Add Light"), width: 92, lit: false) {
                         environmentOpen = false
                         lightOpen = nil
                         scene.addLight()
                     }
-                    pill("Environment", width: 113, lit: environmentOpen) { environmentOpen.toggle() }
+                    pill(tr("Environment"), width: 113, lit: environmentOpen) { environmentOpen.toggle() }
                 }
                 .frame(height: 43)
                 .background(Capsule().fill(pillFill))
@@ -254,7 +254,7 @@ private struct LightSettings: View {
         let degrees = light.hue >= 1 ? 360 : Int((h * 360).rounded())
         let grey = channels(saturationStart)
         VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: "Light Settings")
+            Text(verbatim: tr("Light Settings"))
                 .font(.system(size: 24, weight: .bold))
                 .foregroundStyle(Pc.panelTitle)
                 .lineLimit(1)
@@ -264,17 +264,17 @@ private struct LightSettings: View {
             VStack(spacing: 0) {
                 VStack(spacing: 0) {
                     LightSlider(
-                        label: "Hue", value: light.saturation <= 0 ? "None" : "\(degrees)°", share: light.hue,
+                        label: tr("Hue"), value: light.saturation <= 0 ? tr("None") : "\(degrees)°", share: light.hue,
                         track: LinearGradient(colors: lightHueStops.map { Color(argb: $0) }, startPoint: .leading, endPoint: .trailing),
                         knob: color(hue)
                     ) { scene.changeLight(index, with(hue: $0)) }
                     LightSlider(
-                        label: "Saturation", value: level(light.saturation), share: light.saturation,
+                        label: tr("Saturation"), value: level(light.saturation), share: light.saturation,
                         track: LinearGradient(colors: [color(grey), color(hue)], startPoint: .leading, endPoint: .trailing),
                         knob: color(mix(grey, hue, light.saturation))
                     ) { scene.changeLight(index, with(saturation: $0)) }
                     LightSlider(
-                        label: "Intensity", value: level(light.intensity), share: light.intensity,
+                        label: tr("Intensity"), value: level(light.intensity), share: light.intensity,
                         track: LinearGradient(colors: [.black, .white], startPoint: .leading, endPoint: .trailing),
                         knob: color([light.intensity, light.intensity, light.intensity])
                     ) { scene.changeLight(index, with(intensity: $0)) }
@@ -282,9 +282,9 @@ private struct LightSettings: View {
                 .padding(.vertical, 5)
                 .background(RoundedRectangle(cornerRadius: 14, style: .circular).fill(settingsGroup))
                 VStack(spacing: 0) {
-                    row("Delete") { scene.deleteLight(index) }
+                    row(tr("Delete")) { scene.deleteLight(index) }
                     rowLine.frame(height: 1)
-                    row("Duplicate") { scene.duplicateLight(index) }
+                    row(tr("Duplicate")) { scene.duplicateLight(index) }
                 }
                 .background(RoundedRectangle(cornerRadius: 14, style: .circular).fill(settingsGroup))
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .circular))
@@ -354,7 +354,7 @@ private struct EnvironmentPopover: View {
     var body: some View {
         Popover(width: 350, arrowX: 0, fill: popoverFill, side: .none) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(verbatim: "Environment")
+                Text(verbatim: tr("Environment"))
                     .font(.system(size: 24, weight: .bold))
                     .foregroundStyle(Pc.panelTitle)
                     .lineLimit(1)
@@ -363,7 +363,7 @@ private struct EnvironmentPopover: View {
                     .padding(.top, 8)
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
-                        Text(verbatim: "Show Environment")
+                        Text(verbatim: tr("Show Environment"))
                             .font(.system(size: 17))
                             .foregroundStyle(labelInk)
                             .lineLimit(1)
@@ -433,11 +433,11 @@ private struct ExposureSlider: View {
     @State private var from: Float?
 
     var body: some View {
-        let shown = value <= 0 ? "Min" : value >= mostExposure ? "Max" : "\(Int((value * 100).rounded()))%"
+        let shown = value <= 0 ? tr("Min") : value >= mostExposure ? tr("Max") : "\(Int((value * 100).rounded()))%"
         let grey = Double(min(max(value, 0), 1))
         ZStack(alignment: .topLeading) {
             HStack(spacing: 0) {
-                Text(verbatim: "Exposure").foregroundStyle(dimInk)
+                Text(verbatim: tr("Exposure")).foregroundStyle(dimInk)
                 Spacer(minLength: 0)
                 Text(verbatim: shown).foregroundStyle(Color.white)
             }
@@ -504,16 +504,16 @@ struct ModelPictureOverlay: View {
             }
             .allowsHitTesting(false)
             HStack(spacing: 2) {
-                ToolbarButton(icon: PcIcons.flipHorizontal, label: "Flip Horizontal", width: 88, iconSize: 50) {
+                ToolbarButton(icon: PcIcons.flipHorizontal, label: tr("Flip Horizontal"), width: 88, iconSize: 50) {
                     scene.flipPicture(horizontal: true)
                 }
-                ToolbarButton(icon: PcIcons.flipVertical, label: "Flip Vertical", width: 88, iconSize: 50) {
+                ToolbarButton(icon: PcIcons.flipVertical, label: tr("Flip Vertical"), width: 88, iconSize: 50) {
                     scene.flipPicture(horizontal: false)
                 }
-                ToolbarButton(icon: PcIcons.rotate45, label: "Rotate 45°", width: 88, iconSize: 44) { scene.turnPicture() }
-                ToolbarButton(icon: PcIcons.transformReset, label: "Reset", width: 88, iconSize: 44) { scene.resetPicture() }
-                ToolbarButton(icon: PcIcons.cross, label: "Cancel", width: 88, iconSize: 28) { scene.endPicture(keep: false) }
-                ToolbarButton(icon: PcIcons.tick, label: "Done", width: 88, iconSize: 28) { scene.endPicture(keep: true) }
+                ToolbarButton(icon: PcIcons.rotate45, label: tr("Rotate 45°"), width: 88, iconSize: 44) { scene.turnPicture() }
+                ToolbarButton(icon: PcIcons.transformReset, label: tr("Reset"), width: 88, iconSize: 44) { scene.resetPicture() }
+                ToolbarButton(icon: PcIcons.cross, label: tr("Cancel"), width: 88, iconSize: 28) { scene.endPicture(keep: false) }
+                ToolbarButton(icon: PcIcons.tick, label: tr("Done"), width: 88, iconSize: 28) { scene.endPicture(keep: true) }
             }
             .padding(.horizontal, 8)
             .background(RoundedRectangle(cornerRadius: 12, style: .circular).fill(Pc.panel))

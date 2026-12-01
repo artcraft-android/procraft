@@ -2171,7 +2171,7 @@ impl State {
             }
             None if clears => {
                 let before = self.selection.take();
-                self.record_selection(before, "clear selection");
+                self.record_selection(before, crate::message!("clear selection"));
             }
             None => return false,
         }
@@ -2451,7 +2451,7 @@ impl CanvasSession {
         let label = self.shared.lock().hooks.as_ref().and_then(|hooks| hooks.layer_kind_label(&kind));
         let Some(label) = label else { return 0 };
         let id = self
-            .change("new layer", |d| {
+            .change(crate::message!("new layer"), |d| {
                 d.has_room(1).then(|| {
                     let name = format!("{label} {}", d.layers().len() + 1);
                     d.add_plugin_layer(kind, &name).0

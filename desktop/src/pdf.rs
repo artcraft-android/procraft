@@ -10,7 +10,8 @@ pub const DPI: f32 = 300.0;
 const MOST_SIDE: f32 = 4096.0;
 
 /// What is said where PDFs are drawn by poppler's tools and they aren't installed.
-pub const NO_POPPLER: &str = "Opening a PDF needs pdftoppm: install poppler-utils from your system's packages.";
+pub const NO_POPPLER: &str =
+    procraft_core::message!("Opening a PDF needs pdftoppm: install poppler-utils from your system's packages.");
 
 /// The canvas a PDF whose first page is `first` points (wide, tall) comes in at: [`DPI`], its
 /// longer side within [`MOST_SIDE`].

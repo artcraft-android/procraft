@@ -4,6 +4,8 @@
 //! dragged out and the freehand path, dashed; the crosshair and the bar while a colour
 //! selection's threshold is slid). The shared touches make the selections.
 
+use procraft_core::tr;
+
 use std::collections::HashMap;
 
 use egui::{
@@ -241,21 +243,23 @@ impl Selection {
             })
             .collect();
         let mut buttons = vec![
-            Button::new(&icons::SELECT_ADD, "Add", 44.0).active(!removable || !self.removes),
-            Button::new(&icons::SELECT_REMOVE, "Remove", 44.0).active(removable && self.removes).enabled(removable),
-            Button::new(&icons::INVERT, "Invert", 44.0).enabled(has),
-            Button::new(&icons::SELECT_COPY_PASTE, "Copy & Paste", 44.0).enabled(has || drawing),
-            Button::new(&icons::FEATHER, "Feather", 44.0).active(self.popup == Popup::Feather).enabled(has || drawing),
-            Button::new(&icons::SAVE_LOAD, "Save & Load", 44.0)
+            Button::new(&icons::SELECT_ADD, tr("Add"), 44.0).active(!removable || !self.removes),
+            Button::new(&icons::SELECT_REMOVE, tr("Remove"), 44.0).active(removable && self.removes).enabled(removable),
+            Button::new(&icons::INVERT, tr("Invert"), 44.0).enabled(has),
+            Button::new(&icons::SELECT_COPY_PASTE, tr("Copy & Paste"), 44.0).enabled(has || drawing),
+            Button::new(&icons::FEATHER, tr("Feather"), 44.0)
+                .active(self.popup == Popup::Feather)
+                .enabled(has || drawing),
+            Button::new(&icons::SAVE_LOAD, tr("Save & Load"), 44.0)
                 .active(self.popup == Popup::Saved)
                 .enabled(has || drawing),
-            Button::new(&icons::COLOR_FILL, "Color Fill", 37.0).active(self.color_fill),
+            Button::new(&icons::COLOR_FILL, tr("Color Fill"), 37.0).active(self.color_fill),
         ];
         // on a model: a selection reaches every surface under it
         if model {
-            buttons.push(Button::new(&icons::X_RAY, "X-Ray", 44.0).active(session.selection_x_ray()));
+            buttons.push(Button::new(&icons::X_RAY, tr("X-Ray"), 44.0).active(session.selection_x_ray()));
         }
-        buttons.push(Button::new(&icons::CLEAR_SELECTION, "Clear", 44.0).enabled(has || drawing));
+        buttons.push(Button::new(&icons::CLEAR_SELECTION, tr("Clear"), 44.0).enabled(has || drawing));
         let tapped = floating_toolbar(ctx, look, "selection toolbar", BUTTON_ROOMY, &segments, &buttons, 41.0);
         match tapped {
             Some(Tapped::Background) => self.set_popup(session, Popup::None),
@@ -355,7 +359,7 @@ impl Selection {
                 ui.painter().rect_filled(group, 13, argb(MENU_GROUP));
                 let amount = self.feather;
                 let shown =
-                    if amount <= 0.0 { "None".to_owned() } else { format!("{}%", (amount * 100.0).round() as i32) };
+                    if amount <= 0.0 { tr("None").to_owned() } else { format!("{}%", (amount * 100.0).round() as i32) };
                 let row = Rect::from_min_size(group.min + vec2(0.0, 8.0), vec2(group.width(), 59.0));
                 let (value, let_go) = menu_slider_let_go(ui, row, "Amount", amount, &shown);
                 if let Some(v) = value {
@@ -374,7 +378,7 @@ impl Selection {
                 ui.painter(),
                 pos2(inner.left() + 14.0, inner.top() + 20.0),
                 Align2::LEFT_CENTER,
-                "Selections",
+                tr("Selections"),
                 24.0,
                 Weight::Bold,
                 ink,
@@ -426,7 +430,7 @@ impl Selection {
                         &painter,
                         delete.center(),
                         Align2::CENTER_CENTER,
-                        "Delete",
+                        tr("Delete"),
                         15.0,
                         Weight::Regular,
                         Color32::WHITE,
@@ -452,7 +456,7 @@ impl Selection {
                         egui::epaint::RectShape::filled(shown, corners, Color32::WHITE).with_texture(t.id(), uv);
                     painter.add(picture);
                 }
-                let label = format!("Selection {}", i + 1);
+                let label = procraft_core::trf("Selection {0}", &[("0", &(i + 1))]);
                 text(
                     &painter,
                     pos2(thumb.right() + 14.0, row.center().y),
@@ -557,7 +561,10 @@ impl Selection {
             let screen = ctx.content_rect();
             let band = Rect::from_min_size(pos2(screen.left(), bar_top), vec2(screen.width(), 24.0));
             painter.rect_filled(band, 0, argb(MESSAGE_BAR));
-            let reading = format!("Selection Threshold {:.1}%", (threshold * 1000.0).round() / 10.0);
+            let reading = procraft_core::trf(
+                "Selection Threshold {0}%",
+                &[("0", &format_args!("{:.1}", (threshold * 1000.0).round() / 10.0))],
+            );
             text(&painter, band.center(), Align2::CENTER_CENTER, &reading, 14.0, Weight::Regular, argb(MESSAGE_TEXT));
         }
     }

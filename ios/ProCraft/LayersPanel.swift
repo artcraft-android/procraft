@@ -383,7 +383,7 @@ struct LayersPanel: View {
                 FloatingTopStrip(frame: floating)
             }
             PanelHeader(
-                title: "Layers",
+                title: tr("Layers"),
                 chevronOn: model.anyPicked,
                 onTitle: { withAnimation(Motion.menuOpen) { ui.titleMenu.toggle() } }
             ) {
@@ -716,11 +716,11 @@ private struct LayerSwipe<Content: View>: View {
         ZStack(alignment: .trailing) {
             if offset < 0 {
                 HStack(spacing: swipeGap) {
-                    button(l.locked ? "Unlock" : "Lock", fill: swipeFill, ink: swipeInk) { model.toggleLocked(l) }
+                    button(l.locked ? tr("Unlock") : tr("Lock"), fill: swipeFill, ink: swipeInk) { model.toggleLocked(l) }
                     if l.kind != .mask {
-                        button("Duplicate", fill: swipeFill, ink: swipeInk) { model.duplicate(l) }
+                        button(tr("Duplicate"), fill: swipeFill, ink: swipeInk) { model.duplicate(l) }
                     }
-                    button(alone ? "Clear" : "Delete", fill: swipeDelete, ink: .white) {
+                    button(alone ? tr("Clear") : tr("Delete"), fill: swipeDelete, ink: .white) {
                         if alone {
                             model.clear(l)
                         } else {
@@ -919,7 +919,7 @@ private struct LayersMenus: View {
         // header's first 12 (the header starting under the arrow)
         let plus = CGPoint(x: layersWidth - 18, y: Pc.arrowHeight + 12 + 41)
         return GlassMenu(overPanel: true) {
-            MenuRow(icon: PcIcons.menuNewLayer, label: "Layer") {
+            MenuRow(icon: PcIcons.menuNewLayer, label: tr("Layer")) {
                 closeAll()
                 model.addLayer()
             }
@@ -935,7 +935,7 @@ private struct LayersMenus: View {
             // the filter layers the plugins offer, in a list of their own
             let filters = model.layerFilters()
             if !filters.isEmpty {
-                GlyphMenuRow(label: "Filter Layer", action: {
+                GlyphMenuRow(label: tr("Filter Layer"), action: {
                     closeAll()
                     ui.filterList = filters
                 }) {
@@ -970,34 +970,34 @@ private struct LayersMenus: View {
     /// its lines 11 clear of the rows.
     private var titleMenu: some View {
         GlassMenu(system: true) {
-            MenuRow(icon: PcIcons.menuSelectAll, label: "Select All") {
+            MenuRow(icon: PcIcons.menuSelectAll, label: tr("Select All")) {
                 closeAll()
                 model.pickAllLayers()
             }
             MenuLine(gap: 11)
             if model.anyPicked {
-                MenuRow(icon: PcIcons.menuGroup, label: "Group") {
+                MenuRow(icon: PcIcons.menuGroup, label: tr("Group")) {
                     closeAll()
                     model.groupPicked()
                 }
-                MenuRow(icon: PcIcons.menuMerge, label: "Merge") {
+                MenuRow(icon: PcIcons.menuMerge, label: tr("Merge")) {
                     closeAll()
                     model.mergePicked()
                 }
                 MenuLine(gap: 11)
             }
-            MenuRow(icon: PcIcons.menuShare, label: "Share") {
+            MenuRow(icon: PcIcons.menuShare, label: tr("Share")) {
                 closeAll()
                 model.shareChosenLayers()
             }
-            MenuRow(icon: PcIcons.menuDuplicate, label: "Duplicate") {
+            MenuRow(icon: PcIcons.menuDuplicate, label: tr("Duplicate")) {
                 closeAll()
                 model.duplicatePicked()
             }
             MenuLine(gap: 11)
-            MenuRow(icon: PcIcons.menuTrash, label: "Delete", ink: Pc.menuDanger) {
+            MenuRow(icon: PcIcons.menuTrash, label: tr("Delete"), ink: Pc.menuDanger) {
                 closeAll()
-                model.question = Question(title: "Delete these layers?", message: "Undo brings them back.") {
+                model.question = Question(title: tr("Delete these layers?"), message: tr("Undo brings them back.")) {
                     // as measured, a locked one among them stops it, said why
                     if model.chosenLocked() {
                         model.lockedDeleteTold = true
@@ -1091,6 +1091,7 @@ private struct LayerOptionsMenu: View {
                         .font(.system(size: 15))
                         .foregroundStyle(ink)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     Spacer(minLength: 0)
                     if r.switchOn == true {
                         PcIconView(PcIcons.tick, size: 18, color: ink)
@@ -1402,11 +1403,11 @@ private struct BlendEditor: View {
         let modes = model.blendModeList
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                Text(verbatim: "Opacity")
+                Text(verbatim: tr("Opacity"))
                     .foregroundStyle(Pc.panelTitle)
                 Spacer(minLength: 0)
                 // the value lighter than its label, as measured
-                Text(verbatim: opacity >= 0.995 ? "Max" : "\(wholeNumber(opacity * 100))%")
+                Text(verbatim: opacity >= 0.995 ? tr("Max") : "\(wholeNumber(opacity * 100))%")
                     .foregroundStyle(Look.shared.light ? Pc.panelTitle : opacityValueInk)
             }
             .font(.system(size: 17))
@@ -1464,7 +1465,7 @@ private struct BlendEditor: View {
         VStack(spacing: 0) {
             ForEach(modes, id: \.id) { m in
                 HStack(spacing: 0) {
-                    Text(verbatim: m.name)
+                    Text(verbatim: m.label)
                         .font(.system(size: 15))
                         .foregroundStyle(ink)
                         .lineLimit(1)
@@ -1572,19 +1573,19 @@ private struct LayerRow: View {
     /// private one, a model's layer shared by its texture set's meshes.
     private func tag(_ l: LayerInfo) -> String? {
         if l.reference && l.assisted {
-            return "Assisted Reference"
+            return tr("Assisted Reference")
         }
         if l.reference {
-            return subtitle.map { "\($0) Reference" } ?? "Reference"
+            return subtitle == nil ? tr("Reference layer") : tr("Shared Reference")
         }
         if let subtitle {
             return subtitle
         }
         if l.assisted {
-            return "Assisted"
+            return tr("Assisted")
         }
         if l.private {
-            return "Private"
+            return tr("Private")
         }
         return nil
     }
@@ -1901,7 +1902,7 @@ private struct BackgroundRow: View {
                     .fill(swatch)
                     .frame(width: 92, height: 42)
                     .padding(.leading, 4)
-                Text(verbatim: "Background color")
+                Text(verbatim: tr("Background color"))
                     .font(.system(size: 17))
                     .foregroundStyle(Pc.panelTitle)
                     .lineLimit(1)
@@ -1999,7 +2000,7 @@ private struct ModelRows: View {
                             LayerItem(
                                 model: model, ui: ui, layer: l, index: index, shown: shown, indent: groupIndent,
                                 corners: (false, lastMesh && index == shown.count - 1),
-                                subtitle: meshes.count > 1 ? "Shared" : nil
+                                subtitle: meshes.count > 1 ? tr("Shared") : nil
                             )
                             .id(l.id)
                         }
@@ -2057,7 +2058,7 @@ private struct SubmeshRow: View {
         )
         ZStack(alignment: .trailing) {
             if offset < 0 {
-                Text(verbatim: locked ? "Unlock" : "Lock")
+                Text(verbatim: locked ? tr("Unlock") : tr("Lock"))
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(swipeInk)
                     .lineLimit(1)
@@ -2152,7 +2153,7 @@ private struct ChannelTray: View {
     var body: some View {
         let scene = model.scene
         HStack(spacing: 6) {
-            ForEach(Array(["Color", "Roughness", "Metallic"].enumerated()), id: \.offset) { c, label in
+            ForEach(Array([tr("Color"), tr("Roughness"), tr("Metallic")].enumerated()), id: \.offset) { c, label in
                 let chosen = layer.current && scene.tileChosen && scene.channel == c
                 VStack(alignment: .leading, spacing: 0) {
                     ZStack {

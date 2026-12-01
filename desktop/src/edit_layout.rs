@@ -4,6 +4,8 @@
 //! it. Where each goes is the core's to work out ([`procraft_core::BarLayout`]); here the app tells
 //! it where each bar always is, and draws the handles.
 
+use procraft_core::tr;
+
 use std::sync::Arc;
 
 use egui::{Align2, Pos2, Rect, Sense, pos2, vec2};
@@ -123,8 +125,8 @@ fn layouts_list(ctx: &egui::Context, named: &procraft_core::NamedLayouts, row: R
             );
             let delete = Rect::from_min_size(pos2(r.right() - 76.0, r.top()), vec2(70.0, 44.0));
             let rename = delete.translate(vec2(-76.0, 0.0));
-            text(ui.painter(), rename.center(), Align2::CENTER_CENTER, "Rename", 15.0, Weight::Regular, accent);
-            text(ui.painter(), delete.center(), Align2::CENTER_CENTER, "Delete", 15.0, Weight::Regular, accent);
+            text(ui.painter(), rename.center(), Align2::CENTER_CENTER, tr("Rename"), 15.0, Weight::Regular, accent);
+            text(ui.painter(), delete.center(), Align2::CENTER_CENTER, tr("Delete"), 15.0, Weight::Regular, accent);
             if ui.interact(delete, id.with(("delete", i)), Sense::click()).clicked() {
                 done = Some(Done::Delete(name.clone()));
             } else if ui.interact(rename, id.with(("rename", i)), Sense::click()).clicked() {
@@ -149,7 +151,7 @@ fn layouts_list(ctx: &egui::Context, named: &procraft_core::NamedLayouts, row: R
         );
         ui.put(field, egui::TextEdit::singleline(&mut entry));
         let save = Rect::from_min_max(pos2(field.right() + 8.0, last.top()), last.max);
-        let word = if renaming.is_some() { "Rename" } else { "Save" };
+        let word = if renaming.is_some() { tr("Rename") } else { tr("Save") };
         text_at(ui, save, word, accent);
         if ui.interact(save, id.with("save"), Sense::click()).clicked() {
             done = Some(match renaming.take() {
@@ -230,10 +232,12 @@ pub fn handles(
         ctx,
         |ui| {
             // (and Collapse All, or Open All while any is collapsed, with Collapse to edge on)
-            let mut labels = vec!["Layouts"];
-            labels.extend(hidden.then_some("Show Hidden"));
-            labels.extend(collapse.map(|any| if any { "Open All" } else { "Collapse All" }));
-            labels.extend(["Reset", "Done"]);
+            use procraft_core::message;
+
+            let mut labels = vec![message!("Layouts")];
+            labels.extend(hidden.then_some(message!("Show Hidden")));
+            labels.extend(collapse.map(|any| if any { message!("Open All") } else { message!("Collapse All") }));
+            labels.extend([message!("Reset"), message!("Done")]);
             let wide = |l: &str| matches!(l, "Show Hidden" | "Collapse All" | "Open All");
             let widths: Vec<f32> = labels.iter().map(|l| if wide(l) { 130.0 } else { 90.0 }).collect();
             let whole: f32 = widths.iter().sum();
@@ -245,7 +249,7 @@ pub fn handles(
             for (label, width) in labels.into_iter().zip(widths) {
                 let cell = Rect::from_min_size(pos2(left, row.top()), vec2(width, 44.0));
                 left += width;
-                text(ui.painter(), cell.center(), Align2::CENTER_CENTER, label, 17.0, Weight::Regular, ink);
+                text(ui.painter(), cell.center(), Align2::CENTER_CENTER, tr(label), 17.0, Weight::Regular, ink);
                 if ui.interact(cell, ui.scope_id().with(("edit layout", label)), Sense::click()).clicked() {
                     let list = egui::Id::unique("named layouts open");
                     if label == "Layouts" {

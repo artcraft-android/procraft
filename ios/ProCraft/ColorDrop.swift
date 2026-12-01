@@ -342,7 +342,7 @@ final class ColorDrop {
             if session.pourFinishing() {
                 if !finishingTold, Self.now - since >= finishingSaid {
                     finishingTold = true
-                    model.showNotice("Finishing the fill…")
+                    model.showNotice(tr("Finishing the fill…"))
                 }
                 return
             }
@@ -538,7 +538,7 @@ struct ColorDropBand: View {
     }
 
     private var continueButton: some View {
-        Text(verbatim: "Continue filling")
+        Text(verbatim: tr("Continue filling"))
             .font(.system(size: 11.7))
             .foregroundStyle(Color.white)
             .lineLimit(1)
@@ -554,7 +554,7 @@ struct ColorDropBand: View {
         let opening = drop.band != .none
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 13) {
-                Text(verbatim: "ColorDrop")
+                Text(verbatim: tr("ColorDrop"))
                     .font(.system(size: 16.5, weight: .bold))
                     .foregroundStyle(ink)
                     .lineLimit(1)
@@ -572,7 +572,7 @@ struct ColorDropBand: View {
                     .allowsHitTesting(false)
             )
             if drop.sliding {
-                Text(verbatim: "Threshold \(wholeNumber(drop.threshold * 100))%")
+                Text(verbatim: tr("Threshold {0}%", wholeNumber(drop.threshold * 100)))
                     .font(.system(size: 14.4))
                     .foregroundStyle(ink)
                     .lineLimit(1)

@@ -535,7 +535,7 @@ pub fn grain_blends() -> Vec<(u32, &'static str)> {
     .iter()
     .map(|m| (m.id(), m.name()))
     .collect();
-    modes.extend([(GRAIN_HEIGHT, "Height"), (GRAIN_LINEAR_HEIGHT, "Linear Height")]);
+    modes.extend([(GRAIN_HEIGHT, crate::message!("Height")), (GRAIN_LINEAR_HEIGHT, crate::message!("Linear Height"))]);
     modes
 }
 
@@ -558,7 +558,7 @@ pub fn combine_modes() -> Vec<(u32, &'static str)> {
     ]
     .iter()
     .map(|m| (m.id(), m.name()))
-    .chain([(GRAIN_LINEAR_HEIGHT, "Linear Height")])
+    .chain([(GRAIN_LINEAR_HEIGHT, crate::message!("Linear Height"))])
     .collect()
 }
 
@@ -571,7 +571,7 @@ pub const BRUSH_BEHIND: u32 = 29;
 pub fn brush_blends() -> Vec<(u32, &'static str)> {
     let mut modes: Vec<(u32, &'static str)> =
         crate::document::BlendMode::ALL.iter().map(|m| (m.id(), m.name())).collect();
-    modes.push((BRUSH_BEHIND, "Behind"));
+    modes.push((BRUSH_BEHIND, crate::message!("Behind")));
     modes
 }
 
@@ -748,6 +748,7 @@ const TILT_SPAN_HIGH: f32 = 0.80901;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Brush {
     pub name: String,
+    pub stock_name: Option<bool>,
     /// Distance between stamps, as a fraction of the stamp diameter.
     pub spacing: f32,
     /// Smoothing of the stroke's path, 0..1.
@@ -941,6 +942,7 @@ impl Brush {
     pub fn round_pen() -> Brush {
         Brush {
             name: "Round Pen".to_owned(),
+            stock_name: None,
             spacing: 0.08,
             streamline: 0.015,
             pressure_smoothing: 0.0,

@@ -8,6 +8,8 @@
 //! colour button that lets go and follows as a ball. Its fill spreads in (the core's
 //! `pour_drop`).
 
+use procraft_core::tr;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -371,10 +373,19 @@ impl ColourDrop {
                 let ink = argb(INK);
                 let blue = argb(pc::ACCENT);
                 // "ColorDrop", then the tick that ends filling or the offer to continue
-                let name = painter.layout_no_wrap("ColorDrop".into(), Weight::Bold.font(16.5), ink).size().x;
+                let name =
+                    crate::look::layout_no_wrap(painter, tr("ColorDrop").into(), Weight::Bold.font(16.5), ink).size().x;
                 let button = vec2(if what == Band::Filling { 20.0 } else { 101.0 }, 20.0);
                 let left = band.center().x - (name + 13.0 + button.x) / 2.0;
-                text(painter, pos2(left, band.center().y), Align2::LEFT_CENTER, "ColorDrop", 16.5, Weight::Bold, ink);
+                text(
+                    painter,
+                    pos2(left, band.center().y),
+                    Align2::LEFT_CENTER,
+                    tr("ColorDrop"),
+                    16.5,
+                    Weight::Bold,
+                    ink,
+                );
                 let button = Rect::from_min_size(pos2(left + name + 13.0, band.center().y - button.y / 2.0), button);
                 if what == Band::Filling {
                     painter.circle_filled(button.center(), 10.0, blue);
@@ -391,7 +402,7 @@ impl ColourDrop {
                         painter,
                         button.center(),
                         Align2::CENTER_CENTER,
-                        "Continue filling",
+                        tr("Continue filling"),
                         11.7,
                         Weight::Regular,
                         Color32::WHITE,
@@ -408,7 +419,8 @@ impl ColourDrop {
                 if self.sliding {
                     let row = Rect::from_min_size(pos2(window.left(), below), vec2(window.width(), ROW_HEIGHT));
                     ui.painter().rect_filled(row, 0, argb(ROW_FILL));
-                    let reading = format!("Threshold {}%", (self.threshold * 100.0).round() as i32);
+                    let reading =
+                        procraft_core::trf("Threshold {0}%", &[("0", &((self.threshold * 100.0).round() as i32))]);
                     text(ui.painter(), row.center(), Align2::CENTER_CENTER, &reading, 14.4, Weight::Regular, ink);
                     below = row.bottom();
                 }

@@ -23,7 +23,9 @@ fn colour_of(mark: i64) -> Option<u32> {
 /// The panel, the label of the layer marked `mark` shown chosen.
 fn panel(mark: i64) -> Panel {
     let chosen = colour_of(mark).map(|_| mark as usize - 1);
-    Panel::new("Colour label").colours("Colour", &COLOURS, chosen).button("No label")
+    Panel::new(kit::message!("Colour label"))
+        .colours(kit::message!("Colour"), &COLOURS, chosen)
+        .button(kit::message!("No label"))
 }
 
 /// Colour label tapped: the panel, for the current layer.

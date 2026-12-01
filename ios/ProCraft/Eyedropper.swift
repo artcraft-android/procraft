@@ -23,7 +23,7 @@ struct PickingBar: View {
     var fromReference = false
 
     var body: some View {
-        Text(verbatim: fromReference ? "Picking color from reference" : "Picking color from canvas")
+        Text(verbatim: fromReference ? tr("Picking color from reference") : tr("Picking color from canvas"))
             .font(.system(size: 14))
             .foregroundStyle(Pc.messageText)
             .frame(maxWidth: .infinity, minHeight: 24, maxHeight: 24)

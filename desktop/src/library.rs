@@ -7,6 +7,8 @@
 //! makes a brush or a set, or brings brushes in from a file. Two fingers pinched in on a library go
 //! to every library's card, and pinched out on a card open it.
 
+use procraft_core::tr;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -813,7 +815,7 @@ impl Library {
             let name = libraries.get(place).map_or("Brush library", |l| l.name.as_str());
             let renaming = !self.showing_libraries && self.renaming_library.as_ref().is_some_and(|r| r.0 == place);
             let heading = match (self.showing_libraries, renaming) {
-                (true, _) => "Brush libraries",
+                (true, _) => tr("Brush libraries"),
                 (false, true) => "",
                 (false, false) => name,
             };
@@ -1050,7 +1052,7 @@ impl Library {
                 painter.rect_filled(at, 12, argb(pc::ACCENT).gamma_multiply(0.9));
                 self.preview_in(&painter, (b.set, b.index), at, true);
                 let name = one_line(ui, &b.name, 14.0, Weight::SemiBold, Color32::WHITE, at.width() - 28.0);
-                painter.galley(at.min + vec2(18.0, 11.0), name, Color32::WHITE);
+                crate::look::draw_layout(&painter, at.min + vec2(18.0, 11.0), name, Color32::WHITE);
                 // several going together: how many
                 if self.dragged_with.len() > 1 {
                     let badge = pos2(at.right() - 20.0, at.top() + 20.0);
@@ -1082,7 +1084,12 @@ impl Library {
                 look.icon(ui, icon, pos2(at.left() + 24.0, at.center().y), 40.0, Color32::WHITE);
                 let left = at.left() + 4.0 + 40.0 + 1.0;
                 let name = one_line(ui, &set.name, 14.0, Weight::SemiBold, Color32::WHITE, at.right() - 8.0 - left);
-                painter.galley(pos2(left, at.center().y - name.size().y / 2.0), name, Color32::WHITE);
+                crate::look::draw_layout(
+                    &painter,
+                    pos2(left, at.center().y - name.size().y / 2.0),
+                    name,
+                    Color32::WHITE,
+                );
                 ctx.request_repaint();
             }
         });
@@ -1152,7 +1159,7 @@ impl Library {
             match chose {
                 Swiped::Share => {
                     if let Some(bytes) = session.brush_as_file(key.0, key.1) {
-                        crate::files::save_file(&bytes, &name, "brush", "Brush");
+                        crate::files::save_file(&bytes, &name, "brush", tr("Brush"));
                     }
                 }
                 Swiped::Duplicate => {
@@ -1224,7 +1231,7 @@ impl Library {
         let word = |ui: &Ui, text: &str, at: Rect, salt: &str| {
             let galley = one_line(ui, text, 15.0, Weight::Regular, argb(SWIPE_INK), at.width());
             let middle = at.center() - galley.size() / 2.0;
-            ui.painter().galley(middle, galley, argb(SWIPE_INK));
+            crate::look::draw_layout(ui.painter(), middle, galley, argb(SWIPE_INK));
             ui.interact(at, ui.scope_id().with(salt), Sense::click()).clicked()
         };
         let delete = Rect::from_min_size(pos2(right - 63.0, top), vec2(63.0, 32.0));
@@ -1251,13 +1258,13 @@ impl Library {
 
     fn ask_delete(&mut self, what: Deleting) {
         let title = match what {
-            Deleting::Set(_) => "Delete this set and its brushes?",
-            Deleting::Brush(..) => "Delete this brush?",
-            Deleting::Picked => "Delete these brushes?",
-            Deleting::Library(_) => "Delete this library?",
+            Deleting::Set(_) => tr("Delete this set and its brushes?"),
+            Deleting::Brush(..) => tr("Delete this brush?"),
+            Deleting::Picked => tr("Delete these brushes?"),
+            Deleting::Library(_) => tr("Delete this library?"),
         };
         self.delete_what = Some(what);
-        self.deleting.open(title, "It can't be brought back.", "Delete", Some(&icons::TRASH));
+        self.deleting.open(title, tr("It can't be brought back."), tr("Delete"), Some(&icons::TRASH));
     }
 
     /// The plus's menu, hanging below it, their right edges in line: a new brush, a new set, or
@@ -1275,10 +1282,10 @@ impl Library {
         let ink = menu::INK;
         // the Recent set holds no brushes of its own to add one to
         let mut entries = vec![
-            Entry::Item(&icons::MENU_NEW_BRUSH, "Create new brush", ink),
-            Entry::Item(&icons::MENU_NEW_SET, "Create new set", ink),
+            Entry::Item(&icons::MENU_NEW_BRUSH, procraft_core::message!("Create new brush"), ink),
+            Entry::Item(&icons::MENU_NEW_SET, procraft_core::message!("Create new set"), ink),
             Entry::Rule(11.0),
-            Entry::Item(&icons::MENU_FOLDER, "Import from Files", ink),
+            Entry::Item(&icons::MENU_FOLDER, procraft_core::message!("Import from Files"), ink),
         ];
         if self.recent {
             entries.remove(0);
@@ -1309,7 +1316,7 @@ impl Library {
                 self.library_changed();
             }
             _ => {
-                let Some((path, name)) = crate::files::pick_path("Import brushes") else { return };
+                let Some((path, name)) = crate::files::pick_path(tr("Import brushes")) else { return };
                 self.shown_set = Some(shown);
                 self.picked_file = Some((path, name, false));
             }
@@ -1332,14 +1339,14 @@ impl Library {
         let own = library.get(i).map_or(0, |s| s.icon as usize);
         let set_icon = icons::SET_ICONS.get(own).unwrap_or(&icons::BRUSH_SET);
         let entries = [
-            Entry::Item(&icons::MENU_RENAME, "Rename", ink),
-            Entry::Item(&icons::MENU_DUPLICATE, "Duplicate", ink),
-            Entry::More(set_icon, "Customize icon", ink),
+            Entry::Item(&icons::MENU_RENAME, procraft_core::message!("Rename"), ink),
+            Entry::Item(&icons::MENU_DUPLICATE, procraft_core::message!("Duplicate"), ink),
+            Entry::More(set_icon, procraft_core::message!("Customize icon"), ink),
             menu::DIVIDER,
-            Entry::Item(&icons::MENU_SHARE, "Share", ink),
+            Entry::Item(&icons::MENU_SHARE, procraft_core::message!("Share"), ink),
             // the only set too: the library is then left with none
             menu::DIVIDER,
-            Entry::Item(&icons::MENU_TRASH, "Delete", menu::DANGER),
+            Entry::Item(&icons::MENU_TRASH, procraft_core::message!("Delete"), menu::DANGER),
         ];
         let size = vec2(menu::LIBRARY_WIDTH, menu::entries_height(&entries));
         let screen = panel::screen(ctx);
@@ -1401,7 +1408,7 @@ impl Library {
             "Share" => {
                 let name = library.get(i).map_or("Brushes", |s| s.name.as_str());
                 if let Some(bytes) = session.brush_set_as_file(i as u32) {
-                    crate::files::save_file(&bytes, name, "brushset", "Brush set");
+                    crate::files::save_file(&bytes, name, "brushset", tr("Brush set"));
                 }
             }
             _ => self.ask_delete(Deleting::Set(i as u32)),
@@ -1419,24 +1426,28 @@ impl Library {
         let ink = menu::INK;
         let mut entries = match pinned {
             Some(pinned) => vec![
-                Entry::Item(&icons::SWIPE_FIND, "Find", ink),
+                Entry::Item(&icons::SWIPE_FIND, procraft_core::message!("Find"), ink),
                 if pinned {
-                    Entry::Item(&icons::SWIPE_UNPIN, "Unpin", ink)
+                    Entry::Item(&icons::SWIPE_UNPIN, procraft_core::message!("Unpin"), ink)
                 } else {
-                    Entry::Item(&icons::SWIPE_PIN, "Pin", ink)
+                    Entry::Item(&icons::SWIPE_PIN, procraft_core::message!("Pin"), ink)
                 },
             ],
             None => {
                 vec![
-                    Entry::Item(&icons::MENU_RENAME, "Rename", ink),
-                    Entry::Item(&icons::MENU_DUPLICATE, "Duplicate", ink),
+                    Entry::Item(&icons::MENU_RENAME, procraft_core::message!("Rename"), ink),
+                    Entry::Item(&icons::MENU_DUPLICATE, procraft_core::message!("Duplicate"), ink),
                 ]
             }
         };
-        entries.extend([menu::DIVIDER, Entry::Item(&icons::MENU_SHARE, "Share", ink), menu::DIVIDER]);
+        entries.extend([
+            menu::DIVIDER,
+            Entry::Item(&icons::MENU_SHARE, procraft_core::message!("Share"), ink),
+            menu::DIVIDER,
+        ]);
         entries.push(match pinned {
-            Some(_) => Entry::Item(&icons::MENU_CLEAR, "Clear", ink),
-            None => Entry::Item(&icons::MENU_TRASH, "Delete", menu::DANGER),
+            Some(_) => Entry::Item(&icons::MENU_CLEAR, procraft_core::message!("Clear"), ink),
+            None => Entry::Item(&icons::MENU_TRASH, procraft_core::message!("Delete"), menu::DANGER),
         });
         let size = vec2(menu::LIBRARY_WIDTH, menu::entries_height(&entries));
         let screen = panel::screen(ctx);
@@ -1463,7 +1474,7 @@ impl Library {
             }
             "Share" => {
                 if let Some(bytes) = session.brush_as_file(key.0, key.1) {
-                    crate::files::save_file(&bytes, &name, "brush", "Brush");
+                    crate::files::save_file(&bytes, &name, "brush", tr("Brush"));
                 }
             }
             "Delete" => self.ask_delete(Deleting::Brush(key.0, key.1)),
@@ -1489,7 +1500,7 @@ impl Library {
         row: Rect,
         backdrops: &mut Vec<f32>,
     ) {
-        let entries = [Entry::Item(&icons::MENU_CLEAR, "Clear", menu::INK)];
+        let entries = [Entry::Item(&icons::MENU_CLEAR, procraft_core::message!("Clear"), menu::INK)];
         let size = vec2(menu::LIBRARY_WIDTH, menu::entries_height(&entries) + RECENT_MENU_EXTRA);
         let screen = panel::screen(ctx);
         let top = (row.center().y - size.y / 2.0)
@@ -1775,7 +1786,7 @@ impl Library {
         look.icon(ui, &icons::RECENT_SET, pos2(rect.left() + 24.0, rect.center().y), 40.0, ink);
         let name = one_line(ui, "Recent", 14.0, Weight::SemiBold, ink, rect.width() - 53.0);
         let left = rect.left() + 4.0 + 40.0 + 1.0;
-        ui.painter().galley(pos2(left, rect.center().y - name.size().y / 2.0), name, ink);
+        crate::look::draw_layout(ui.painter(), pos2(left, rect.center().y - name.size().y / 2.0), name, ink);
         (response, rect)
     }
 
@@ -1837,9 +1848,9 @@ impl Library {
             break_anywhere: false,
             overflow_character: Some('…'),
         };
-        let galley = ui.painter().layout_job(job);
+        let galley = crate::look::layout_job(ui.painter(), job);
         let at = Align2::LEFT_CENTER.anchor_size(pos2(left, rect.center().y), galley.size());
-        ui.painter().galley(at.min, galley, ink);
+        crate::look::draw_layout(ui.painter(), at.min, galley, ink);
         (response, rect)
     }
 
@@ -1913,7 +1924,7 @@ impl Library {
                 let pill = Rect::from_min_size(name_at, galley.size()).expand2(vec2(6.0, 2.0));
                 painter.rect_filled(pill, pill.height() / 2.0, argb(NAME_PILL).gamma_multiply(alpha));
             }
-            painter.galley(name_at, galley, ink);
+            crate::look::draw_layout(&painter, name_at, galley, ink);
         }
         if response.secondary_clicked() {
             self.swiped = None;
@@ -2094,7 +2105,7 @@ impl Library {
             pos2(clear.map_or(field.right() - 8.0, |r| r.left() - 6.0), field.bottom()),
         );
         if self.query.is_empty() {
-            text(&painter, words.left_center(), Align2::LEFT_CENTER, "Search", 17.0, Weight::Regular, hint);
+            text(&painter, words.left_center(), Align2::LEFT_CENTER, tr("Search"), 17.0, Weight::Regular, hint);
         }
         let edit = egui::TextEdit::singleline(&mut self.query)
             .frame(egui::Frame::NONE)
@@ -2140,7 +2151,7 @@ impl Library {
         };
         if found.is_empty() {
             let at = pos2(area.center().x, area.top() + 24.0);
-            text(ui.painter(), at, Align2::CENTER_TOP, "No results", 15.0, Weight::Medium, argb(PANEL_TITLE));
+            text(ui.painter(), at, Align2::CENTER_TOP, tr("No results"), 15.0, Weight::Medium, argb(PANEL_TITLE));
             return None;
         }
         let mut tapped = None;
@@ -2173,7 +2184,7 @@ impl Library {
                                 let pill = Rect::from_min_size(name_at, galley.size()).expand2(vec2(6.0, 2.0));
                                 painter.rect_filled(pill, pill.height() / 2.0, argb(NAME_PILL));
                             }
-                            painter.galley(name_at, galley, ink);
+                            crate::look::draw_layout(&painter, name_at, galley, ink);
                             if ui.interact(tile, ui.scope_id().with(("result", key)), Sense::click()).clicked() {
                                 tapped = Some(key);
                             }
@@ -2309,11 +2320,18 @@ fn format(size: f32, weight: Weight, colour: Color32) -> TextFormat {
 }
 
 /// Text on one line, cut short with an ellipsis past `max_width`.
-fn one_line(ui: &Ui, text: &str, size: f32, weight: Weight, colour: Color32, max_width: f32) -> Arc<egui::Galley> {
+fn one_line(
+    ui: &Ui,
+    text: &str,
+    size: f32,
+    weight: Weight,
+    colour: Color32,
+    max_width: f32,
+) -> crate::look::TextLayout {
     let mut job = LayoutJob::default();
     job.append(text, 0.0, format(size, weight, colour));
     job.wrap = TextWrapping { max_width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
-    ui.painter().layout_job(job)
+    crate::look::layout_job(ui.painter(), job)
 }
 
 /// Whether a sample stroke (`PREVIEW` big, premultiplied RGBA) runs under its name: the name's box

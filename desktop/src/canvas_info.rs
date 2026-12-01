@@ -3,6 +3,8 @@
 //! card at the left (a rail of icons on an upright window), the artwork's name to edit as the
 //! title, Cancel and Done. About keeps the author's photo and signature in the artwork's folder.
 
+use procraft_core::tr;
+
 use crate::scroll::ScrollArea;
 use std::path::Path;
 
@@ -38,12 +40,12 @@ const WIDE_START: f32 = 358.0;
 const WIDE_END: f32 = 28.0;
 
 const PAGES: [(&str, &Icon, f32); 6] = [
-    ("About this artwork", &icons::INFO_ABOUT, 39.0),
-    ("Dimensions", &icons::INFO_DIMENSIONS, 51.0),
-    ("Layers", &icons::INFO_LAYERS, 35.0),
-    ("Color profile", &icons::INFO_PROFILE, 33.0),
-    ("Video settings", &icons::INFO_VIDEO, 55.0),
-    ("Statistics", &icons::INFO_STATISTICS, 35.0),
+    (procraft_core::message!("About this artwork"), &icons::INFO_ABOUT, 39.0),
+    (procraft_core::message!("Dimensions"), &icons::INFO_DIMENSIONS, 51.0),
+    (procraft_core::message!("Layers"), &icons::INFO_LAYERS, 35.0),
+    (procraft_core::message!("Color profile"), &icons::INFO_PROFILE, 33.0),
+    (procraft_core::message!("Video settings"), &icons::INFO_VIDEO, 55.0),
+    (procraft_core::message!("Statistics"), &icons::INFO_STATISTICS, 35.0),
 ];
 
 /// How Canvas information ended.
@@ -126,12 +128,12 @@ impl CanvasInfo {
                 .and_then(|()| write_photo(dir.clone(), jpeg).map_err(|e| e.to_string()));
             if let Err(e) = written {
                 log::warn!("keeping the author's photo: {e}");
-                self.failure = Some("The photo couldn't be kept.");
+                self.failure = Some(tr("The photo couldn't be kept."));
             }
         }
         if let Err(e) = write_signature(dir.clone(), self.signature.clone()) {
             log::warn!("keeping the signature: {e}");
-            self.failure = self.failure.or(Some("The signature couldn't be kept."));
+            self.failure = self.failure.or(Some(tr("The signature couldn't be kept.")));
         }
     }
 
@@ -161,8 +163,9 @@ impl CanvasInfo {
                 );
                 painter.rect_filled(card, 20.0, argb(RAIL));
                 painter.rect_stroke(card, 20.0, Stroke::new(1.0, argb(CARD_EDGE)), egui::StrokeKind::Inside);
-                text(&painter, card.min + vec2(24.0, 19.0), Align2::LEFT_TOP, "Canvas Info", 24.0, Weight::Bold, ink);
+                text(&painter, card.min + vec2(24.0, 19.0), Align2::LEFT_TOP, tr("Canvas Info"), 24.0, Weight::Bold, ink);
                 for (i, (label, icon, size)) in PAGES.into_iter().enumerate() {
+                    let label = tr(label);
                     let row = Rect::from_min_size(
                         pos2(card.left() + 8.0, card.top() + 65.0 + 56.0 * i as f32),
                         vec2(304.0, 53.0),
@@ -226,7 +229,11 @@ impl CanvasInfo {
                 .show(&mut ui.new_child(UiBuilder::new().max_rect(field)));
             // Cancel, Import before it on the colour profile page, and Done
             let done = Rect::from_min_size(pos2(screen.right() - 20.0 - 44.0, screen.top() + 20.0), vec2(44.0, 45.0));
-            let words: &[&str] = if self.page == 3 { &["Import", "Cancel"] } else { &["Cancel"] };
+            let words: &[&str] = if self.page == 3 {
+                &[procraft_core::message!("Import"), procraft_core::message!("Cancel")]
+            } else {
+                &[procraft_core::message!("Cancel")]
+            };
             match crate::custom_canvas::capsule_words(ui, done.left() - 13.0, screen.top() + 21.0, words, CAPSULE_INK) {
                 Some("Cancel") => ended = Some(Ended::Cancel),
                 // a profile of the canvas's kind is picked to change to
@@ -247,13 +254,13 @@ impl CanvasInfo {
                 // another profile is asked about first, as measured (a time-lapse recorded or not)
                 if changed.is_some() {
                     self.asking.ask(crate::alert::Asking {
-                        title: "Change color profile?".into(),
-                        message: "Its colours keep their values and look as the new profile shows them, in the time-lapse recording too.".into(),
-                        action: "Change".into(),
+                        title: tr("Change color profile?").into(),
+                        message: tr("Its colours keep their values and look as the new profile shows them, in the time-lapse recording too.").into(),
+                        action: tr("Change").into(),
                         icon: None,
                         destructive: false,
                         extra: None,
-                        first: Some("Don't change".into()),
+                        first: Some(tr("Don't change").into()),
                         alone: false,
                     });
                 } else {
@@ -297,7 +304,7 @@ impl CanvasInfo {
                 let created = Some(self.info.created_ms as i64).filter(|&ms| ms > 0).or(changed_ms);
                 let modified = changed_ms.or(created);
                 let shown = |ms: Option<i64>| ms.map_or_else(|| "\u{2014}".to_owned(), date_text);
-                rows(ui, width, &[("Date created", shown(created)), ("Date modified", shown(modified))], 50.0);
+                rows(ui, width, &[(tr("Date created"), shown(created)), (tr("Date modified"), shown(modified))], 50.0);
             }
             1 => {
                 let c = session.info();
@@ -306,18 +313,18 @@ impl CanvasInfo {
                 rows(
                     ui,
                     width,
-                    &[("Pixel width", format!("{}px", c.width)), ("Pixel height", format!("{}px", c.height))],
+                    &[(tr("Pixel width"), format!("{}px", c.width)), (tr("Pixel height"), format!("{}px", c.height))],
                     50.0,
                 );
                 ui.add_space(21.0);
-                rows(ui, width, &[("Physical width", mm(c.width)), ("Physical height", mm(c.height))], 50.0);
+                rows(ui, width, &[(tr("Physical width"), mm(c.width)), (tr("Physical height"), mm(c.height))], 50.0);
                 ui.add_space(21.0);
                 let shown = if dpi.fract() == 0.0 { format!("{}", dpi as i64) } else { format!("{dpi:.1}") };
                 rows(ui, width, &[("DPI", shown)], 50.0);
             }
             2 => {
                 let l = session.layer_stats();
-                rows(ui, width, &[("Maximum layers", l.maximum.to_string())], 50.0);
+                rows(ui, width, &[(tr("Maximum layers"), l.maximum.to_string())], 50.0);
                 ui.add_space(21.0);
                 let available = l.maximum.saturating_sub(l.used);
                 let sets = session.texture_set_stats();
@@ -325,7 +332,7 @@ impl CanvasInfo {
                     rows(
                         ui,
                         width,
-                        &[("Layers used", l.used.to_string()), ("Layers available", available.to_string())],
+                        &[(tr("Layers used"), l.used.to_string()), (tr("Layers available"), available.to_string())],
                         50.0,
                     );
                 } else {
@@ -336,10 +343,10 @@ impl CanvasInfo {
                 }
                 ui.add_space(21.0);
                 let kinds = [
-                    ("Assisted layers", l.assisted.to_string()),
-                    ("Clipping layers", l.clipping.to_string()),
-                    ("Layer masks", l.masks.to_string()),
-                    ("Layer groups", l.groups.to_string()),
+                    (tr("Assisted layers"), l.assisted.to_string()),
+                    (tr("Clipping layers"), l.clipping.to_string()),
+                    (tr("Layer masks"), l.masks.to_string()),
+                    (tr("Layer groups"), l.groups.to_string()),
                 ];
                 // a model has no drawing guide to assist with
                 let shown = usize::from(session.model_info().is_some());
@@ -347,14 +354,14 @@ impl CanvasInfo {
             }
             3 => {
                 let current = session.profile();
-                rows(ui, width, &[("Current color profile", current.clone())], 44.0);
+                rows(ui, width, &[(tr("Current color profile"), current.clone())], 44.0);
                 ui.add_space(32.0);
                 let (heading, _) = ui.allocate_exact_size(vec2(width, 22.0), Sense::hover());
                 text(
                     ui.painter(),
                     heading.left_center() + vec2(16.0, 0.0),
                     Align2::LEFT_CENTER,
-                    "Available color profiles",
+                    tr("Available color profiles"),
                     17.0,
                     Weight::Regular,
                     argb(INK),
@@ -404,11 +411,11 @@ impl CanvasInfo {
                 let (frames, bytes) = self.lapse;
                 let seconds = frames / procraft_core::TIME_LAPSE_FPS;
                 let video = [
-                    ("Video length", format!("{:02}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60)),
-                    ("Video quality", self.video.first().cloned().unwrap_or_default()),
-                    ("Video resolution", self.video.get(1).cloned().unwrap_or_default()),
-                    ("Video file size", megabytes(bytes)),
-                    ("Video codec", self.video.get(2).cloned().unwrap_or_default()),
+                    (tr("Video length"), format!("{:02}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60)),
+                    (tr("Video quality"), self.video.first().cloned().unwrap_or_default()),
+                    (tr("Video resolution"), self.video.get(1).cloned().unwrap_or_default()),
+                    (tr("Video file size"), megabytes(bytes)),
+                    (tr("Video codec"), self.video.get(2).cloned().unwrap_or_default()),
                 ];
                 rows(ui, width, &video, 50.0);
             }
@@ -416,9 +423,9 @@ impl CanvasInfo {
                 let minutes = self.info.tracked_ms / 60_000;
                 let size = self.dir.as_ref().map_or(0, |d| folder_size(Path::new(d)));
                 let stats = [
-                    ("Total strokes made", self.info.strokes.to_string()),
-                    ("Tracked time", format!("{}h {}m", minutes / 60, minutes % 60)),
-                    ("Total file size", megabytes(size)),
+                    (tr("Total strokes made"), self.info.strokes.to_string()),
+                    (tr("Tracked time"), format!("{}h {}m", minutes / 60, minutes % 60)),
+                    (tr("Total file size"), megabytes(size)),
                 ];
                 rows(ui, width, &stats, 50.0);
             }
@@ -444,8 +451,8 @@ impl CanvasInfo {
         }
         if ui.interact(photo, ui.scope_id().with("photo"), Sense::click()).clicked()
             && let Some(path) = crate::files::dialog()
-                .set_title("Photo")
-                .add_filter("Pictures", &["png", "jpg", "jpeg", "webp", "gif", "bmp"])
+                .set_title(tr("Photo"))
+                .add_filter(tr("Pictures"), &["png", "jpg", "jpeg", "webp", "gif", "bmp"])
                 .pick_file()
             && let Ok(picture) = image::open(path)
         {
@@ -456,13 +463,14 @@ impl CanvasInfo {
         // "Made by" and the name, centred together
         let field_width =
             if self.author.is_empty() { 60.0 } else { (self.author.chars().count() as f32 * 12.0 + 16.0).min(260.0) };
-        let made_by = ui.painter().layout_no_wrap("Made by ".into(), Weight::Regular.font(21.0), argb(INK));
+        let made_by =
+            crate::look::layout_no_wrap(ui.painter(), tr("Made by ").into(), Weight::Regular.font(21.0), argb(INK));
         let left = card.center().x - (made_by.size().x + field_width) / 2.0;
         let line_top = card.top() + 146.0;
-        painter.galley(pos2(left, line_top), made_by.clone(), argb(INK));
+        crate::look::draw_layout(&painter, pos2(left, line_top), made_by.clone(), argb(INK));
         let field = Rect::from_min_size(pos2(left + made_by.size().x, line_top), vec2(field_width, made_by.size().y));
         if self.author.is_empty() {
-            text(&painter, field.left_top(), Align2::LEFT_TOP, "Name", 21.0, Weight::Regular, argb(PLACEHOLDER));
+            text(&painter, field.left_top(), Align2::LEFT_TOP, tr("Name"), 21.0, Weight::Regular, argb(PLACEHOLDER));
         }
         egui::TextEdit::singleline(&mut self.author)
             .font(Weight::Regular.font(21.0))
@@ -516,7 +524,7 @@ impl CanvasInfo {
             &painter,
             sign.min + vec2(50.0, 90.0),
             Align2::LEFT_TOP,
-            "Sign here",
+            tr("Sign here"),
             11.0,
             Weight::Regular,
             argb(SIGN_INK),
@@ -582,11 +590,29 @@ fn crop_uv([w, h]: [usize; 2]) -> Rect {
 
 /// A moment as the page shows it: "October 30, 2026 at 3:15 PM", in local time.
 fn date_text(ms: i64) -> String {
-    use chrono::TimeZone;
-    chrono::Local
-        .timestamp_millis_opt(ms)
-        .single()
-        .map_or_else(String::new, |t| t.format("%B %-d, %Y at %-I:%M %p").to_string())
+    use chrono::{Datelike, TimeZone, Timelike};
+    use procraft_core::{message, trf};
+    const MONTHS: [&str; 12] = [
+        message!("January"),
+        message!("February"),
+        message!("March"),
+        message!("April"),
+        message!("May"),
+        message!("June"),
+        message!("July"),
+        message!("August"),
+        message!("September"),
+        message!("October"),
+        message!("November"),
+        message!("December"),
+    ];
+    let Some(time) = chrono::Local.timestamp_millis_opt(ms).single() else { return String::new() };
+    let month = MONTHS.get(time.month0() as usize).map_or("", |month| tr(month));
+    let period = if time.hour() < 12 { tr("AM") } else { tr("PM") };
+    trf(
+        "{0} {1}, {2} at {3} {4}",
+        &[("0", &month), ("1", &time.day()), ("2", &time.year()), ("3", &time.format("%-I:%M")), ("4", &period)],
+    )
 }
 
 fn megabytes(bytes: u64) -> String {

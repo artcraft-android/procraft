@@ -448,8 +448,13 @@ fn floating_tiles(ui: &Ui, n: usize, filled: &[(usize, u32)], at: Rect) -> Optio
             },
         );
         job.wrap.max_width = PALETTE_TILE - 16.0;
-        let galley = ui.painter().layout_job(job);
-        ui.painter().galley(pos2(tile.left() + 8.0, tile.bottom() - 10.0 - galley.size().y), galley, lettering);
+        let galley = crate::look::layout_job(ui.painter(), job);
+        crate::look::draw_layout(
+            ui.painter(),
+            pos2(tile.left() + 8.0, tile.bottom() - 10.0 - galley.size().y),
+            galley,
+            lettering,
+        );
         if ui.interact(tile, ui.scope_id().with(("floating tile", n, slot)), Sense::click()).clicked() {
             taken = Some(rgb);
         }

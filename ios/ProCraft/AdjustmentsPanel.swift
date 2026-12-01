@@ -39,7 +39,7 @@ struct AdjustmentsPanel: View {
     private var filterRows: some View {
         VStack(spacing: 10) {
             group {
-                row("Adjustments") { showFilters = false }
+                row(tr("Adjustments")) { showFilters = false }
                 ForEach(filters, id: \.id) { filter in
                     Rectangle().fill(Pc.actionsSeparator).frame(height: 1)
                     row(filter.name) { model.startPluginFilter(filter) }
@@ -63,7 +63,7 @@ struct AdjustmentsPanel: View {
             VStack(alignment: .leading, spacing: 0) {
                 // a 52 header, the title's capitals from 28.5 below the panel's top; the groups 8
                 // into the list under it
-                Text(verbatim: showFilters ? "Plugins" : "Adjustments")
+                Text(verbatim: showFilters ? tr("Plugins") : tr("Adjustments"))
                     .font(.system(size: 24, weight: .bold))
                     .foregroundStyle(Pc.panelTitle)
                     .lineLimit(1)
@@ -97,7 +97,7 @@ struct AdjustmentsPanel: View {
                             .clipShape(RoundedRectangle(cornerRadius: 13, style: .circular))
                         }
                         if !filters.isEmpty || !actions.isEmpty {
-                            group { row("Plugins") { showFilters = true } }
+                            group { row(tr("Plugins")) { showFilters = true } }
                         }
                         }
                     }

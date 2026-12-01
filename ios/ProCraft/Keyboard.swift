@@ -275,7 +275,7 @@ func shortcutKeyCommands(action: Selector) -> [UIKeyCommand] {
                 if combo.alt {
                     flags.insert(.alternate)
                 }
-                let title = group.heading == "Brush size" ? "Brush size: \(row.does)" : row.does
+                let title = group.heading == "Brush size" ? tr("Brush size: {0}", tr(row.does)) : tr(row.does)
                 let command = UIKeyCommand(
                     title: title, action: action, input: input, modifierFlags: flags, propertyList: combo.key, discoverabilityTitle: title
                 )
@@ -394,11 +394,11 @@ struct TouchCompanion: View {
                         .onEnded { _ in from = nil }
                 )
             HStack(spacing: 4) {
-                button(PcIcons.undo, "Undo", size: 30) { model.undo() }
-                button(PcIcons.redo, "Redo", size: 30) { model.redo() }
-                button(PcIcons.zoom, "Zoom", on: model.companionMode == .zoom, size: 22) { model.toggleCompanionMode(.zoom) }
-                button(PcIcons.moveCanvas, "Move", on: model.companionMode == .move, size: 22) { model.toggleCompanionMode(.move) }
-                button(PcIcons.fitCanvas, "Fit Canvas", size: 22) { model.settleToFit() }
+                button(PcIcons.undo, tr("Undo"), size: 30) { model.undo() }
+                button(PcIcons.redo, tr("Redo"), size: 30) { model.redo() }
+                button(PcIcons.zoom, tr("Zoom"), on: model.companionMode == .zoom, size: 22) { model.toggleCompanionMode(.zoom) }
+                button(PcIcons.moveCanvas, tr("Move"), on: model.companionMode == .move, size: 22) { model.toggleCompanionMode(.move) }
+                button(PcIcons.fitCanvas, tr("Fit Canvas"), size: 22) { model.settleToFit() }
             }
             .padding(.leading, 8)
             .frame(maxWidth: .infinity, alignment: .leading)

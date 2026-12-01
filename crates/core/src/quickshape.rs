@@ -31,6 +31,24 @@ pub enum QuickShapeKind {
     Square,
 }
 
+#[uniffi::export]
+pub fn quickshape_snapped_notice(kind: QuickShapeKind) -> String {
+    let text = match kind {
+        QuickShapeKind::Line => crate::tr("Snapped to a line"),
+        QuickShapeKind::Polyline => crate::tr("Snapped to a polyline"),
+        QuickShapeKind::Arc => crate::tr("Snapped to an arc"),
+        QuickShapeKind::Curve => crate::tr("Snapped to a curve"),
+        QuickShapeKind::Ellipse => crate::tr("Snapped to an ellipse"),
+        QuickShapeKind::Circle => crate::tr("Snapped to a circle"),
+        QuickShapeKind::Triangle => crate::tr("Snapped to a triangle"),
+        QuickShapeKind::EquilateralTriangle => crate::tr("Snapped to an equilateral triangle"),
+        QuickShapeKind::Quadrilateral => crate::tr("Snapped to a quadrilateral"),
+        QuickShapeKind::Rectangle => crate::tr("Snapped to a rectangle"),
+        QuickShapeKind::Square => crate::tr("Snapped to a square"),
+    };
+    text.to_owned()
+}
+
 impl From<ShapeKind> for QuickShapeKind {
     fn from(k: ShapeKind) -> QuickShapeKind {
         match k {

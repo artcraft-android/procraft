@@ -6,6 +6,8 @@
 //! ease, and the environment behind it; its file made once Done is pressed. While Done waits for
 //! the file, the export card shows how far it has come.
 
+use procraft_core::tr;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -65,10 +67,10 @@ pub enum Animated {
 impl Animated {
     pub fn title(self) -> &'static str {
         match self {
-            Animated::Gif => "Animated GIF",
-            Animated::Png => "Animated PNG",
-            Animated::Mp4 => "Animated MP4",
-            Animated::Hevc => "Animated HEVC",
+            Animated::Gif => tr("Animated GIF"),
+            Animated::Png => tr("Animated PNG"),
+            Animated::Mp4 => tr("Animated MP4"),
+            Animated::Hevc => tr("Animated HEVC"),
         }
     }
 
@@ -388,9 +390,9 @@ impl AnimatedExport {
                     argb(TITLE_INK),
                 );
                 let at = pos2(button.left() + 60.0, button.center().y - 14.5);
-                text(ui.painter(), at, Align2::LEFT_CENTER, "Export", 24.0, Weight::Bold, argb(TITLE_INK));
+                text(ui.painter(), at, Align2::LEFT_CENTER, tr("Export"), 24.0, Weight::Bold, argb(TITLE_INK));
                 let at = pos2(button.left() + 60.0, button.center().y + 14.5);
-                text(ui.painter(), at, Align2::LEFT_CENTER, "Settings", 24.0, Weight::Bold, argb(TITLE_INK));
+                text(ui.painter(), at, Align2::LEFT_CENTER, tr("Settings"), 24.0, Weight::Bold, argb(TITLE_INK));
                 if ui.interact(button, ui.scope_id().with("export settings"), Sense::click()).clicked() {
                     self.settings_open = !self.settings_open;
                 }
@@ -398,14 +400,19 @@ impl AnimatedExport {
             // Cancel and Done at the top right
             let done_rect =
                 Rect::from_min_size(pos2(screen.right() - 16.0 - 44.0, screen.top() + 16.0), vec2(44.0, 45.0));
-            let galley = ui.painter().layout_no_wrap("Cancel".to_owned(), Weight::Regular.font(17.0), argb(CANCEL_INK));
+            let galley = crate::look::layout_no_wrap(
+                ui.painter(),
+                tr("Cancel").to_owned(),
+                Weight::Regular.font(17.0),
+                argb(CANCEL_INK),
+            );
             let capsule = Rect::from_min_size(
                 pos2(done_rect.left() - 13.0 - galley.size().x - 26.0, done_rect.center().y - 21.5),
                 vec2(galley.size().x + 26.0, 43.0),
             );
             ui.painter().rect_filled(capsule, 21.5, argb(CAPSULE_FILL));
             ui.painter().rect_stroke(capsule, 21.5, Stroke::new(1.0, argb(CAPSULE_EDGE)), egui::StrokeKind::Inside);
-            ui.painter().galley(capsule.center() - galley.size() / 2.0, galley, argb(CANCEL_INK));
+            crate::look::draw_layout(ui.painter(), capsule.center() - galley.size() / 2.0, galley, argb(CANCEL_INK));
             cancel = ui.interact(capsule, ui.scope_id().with("cancel"), Sense::click()).clicked();
             ui.painter().circle_filled(done_rect.center(), 22.0, argb(DONE_BLUE));
             // while it is made the export card over the screen shows how far it has come
@@ -436,7 +443,7 @@ impl AnimatedExport {
                 let track = Rect::from_min_size(pos2(panel.left() + 7.5, y), vec2(384.0, 34.0));
                 ui.painter().rect_filled(track, 17, argb(SEGMENT_TRACK));
                 let item = (track.width() - 4.0 - 12.0) / 2.0;
-                for (i, label) in ["Max Resolution", "Web Ready"].into_iter().enumerate() {
+                for (i, label) in [tr("Max Resolution"), tr("Web Ready")].into_iter().enumerate() {
                     let cell =
                         Rect::from_min_size(track.min + vec2(2.0 + (item + 12.0) * i as f32, 2.0), vec2(item, 30.0));
                     let chosen = self.web_ready == (i == 1);
@@ -453,16 +460,16 @@ impl AnimatedExport {
                 y = track.bottom() + FPS_ROW_HEIGHT;
                 let mut rows = Vec::new();
                 if self.format == Animated::Gif {
-                    rows.push(("Dithering", self.dither));
-                    rows.push(("Per frame color palette", self.per_frame_palette));
+                    rows.push((procraft_core::message!("Dithering"), self.dither));
+                    rows.push((procraft_core::message!("Per frame color palette"), self.per_frame_palette));
                 }
                 if self.can_transparent() {
-                    rows.push(("Transparent background", self.transparent));
+                    rows.push((procraft_core::message!("Transparent background"), self.transparent));
                 }
                 for (label, on) in rows {
                     let row = Rect::from_min_size(pos2(panel.left(), y), vec2(PANEL_WIDTH, 52.0));
                     let at = pos2(row.left() + 16.0, row.center().y);
-                    text(ui.painter(), at, Align2::LEFT_CENTER, label, 17.0, Weight::Regular, argb(ROW_INK));
+                    text(ui.painter(), at, Align2::LEFT_CENTER, tr(label), 17.0, Weight::Regular, argb(ROW_INK));
                     crate::transform::switch(ui, pos2(row.left() + 16.0 + 307.0, row.center().y - 14.0), on, label);
                     if ui.interact(row, ui.scope_id().with(label), Sense::click()).clicked() {
                         match label {
@@ -527,7 +534,7 @@ impl AnimatedExport {
         let fraction = self.fps_at.unwrap_or(0.0);
         // the name's and the value's caps at y 132.5, the value's ink 24 in from the panel's right
         let label_at = pos2(panel.left() + FPS_LABEL_X, top + FPS_LABEL_Y);
-        text(ui.painter(), label_at, Align2::LEFT_TOP, "Frames per second", 17.0, Weight::Regular, argb(ROW_INK));
+        text(ui.painter(), label_at, Align2::LEFT_TOP, tr("Frames per second"), 17.0, Weight::Regular, argb(ROW_INK));
         let value = procraft_core::export_fps_label(self.fps());
         let value_at = pos2(panel.right() - FPS_VALUE_RIGHT, top + FPS_LABEL_Y);
         text(ui.painter(), value_at, Align2::RIGHT_TOP, &value, 17.0, Weight::Regular, argb(ROW_INK));
@@ -578,7 +585,9 @@ impl AnimatedExport {
         // rotate or swing, the chosen one blue with a tick
         let group = Rect::from_min_size(pos2(panel.left() + 16.0, y), vec2(PANEL_WIDTH - 32.0, 80.0));
         ui.painter().rect_filled(group, 14, argb(CHOICE_FILL));
-        for (i, (label, swing)) in [("Animated rotate", false), ("Animated swing", true)].into_iter().enumerate() {
+        for (i, (label, swing)) in
+            [(tr("Animated rotate"), false), (tr("Animated swing"), true)].into_iter().enumerate()
+        {
             let row = Rect::from_min_size(pos2(group.left(), group.top() + 40.0 * i as f32), vec2(group.width(), 40.0));
             let chosen = t.swing == swing;
             if chosen {
@@ -613,9 +622,9 @@ impl AnimatedExport {
         y = group.bottom() + 26.0;
         let seconds = if t.seconds < 1.0 { format!("{:.1}", t.seconds) } else { format!("{}", t.seconds.round()) };
         let rows: [(&str, String, f32); 3] = [
-            ("Animation duration", seconds, (t.seconds - 0.5) / 4.5),
-            ("Zoom distance", format!("{}%", (t.zoom * 100.0).round()), t.zoom),
-            ("Ease", format!("{}%", (t.ease * 100.0).round()), t.ease),
+            (tr("Animation duration"), seconds, (t.seconds - 0.5) / 4.5),
+            (tr("Zoom distance"), format!("{}%", (t.zoom * 100.0).round()), t.zoom),
+            (tr("Ease"), format!("{}%", (t.ease * 100.0).round()), t.ease),
         ];
         for (k, (label, value, fraction)) in rows.into_iter().enumerate() {
             let row = Rect::from_min_size(pos2(panel.left() + 8.0, y), vec2(PANEL_WIDTH - 16.0, 66.0));
@@ -663,7 +672,7 @@ impl AnimatedExport {
         y += 10.0;
         let row = Rect::from_min_size(pos2(panel.left(), y), vec2(PANEL_WIDTH, 52.0));
         let at = pos2(row.left() + 16.0, row.center().y);
-        text(ui.painter(), at, Align2::LEFT_CENTER, "Show environment", 17.0, Weight::Regular, argb(ROW_INK));
+        text(ui.painter(), at, Align2::LEFT_CENTER, tr("Show environment"), 17.0, Weight::Regular, argb(ROW_INK));
         crate::transform::switch(
             ui,
             pos2(row.left() + 16.0 + 307.0, row.center().y - 14.0),
@@ -710,7 +719,7 @@ fn ui_escape(ctx: &egui::Context) -> bool {
 /// The artwork's name, or "Untitled Artwork".
 fn title_of(session: &CanvasSession) -> String {
     let name = session.name();
-    if name.trim().is_empty() { "Untitled Artwork".to_owned() } else { name.trim().to_owned() }
+    if name.trim().is_empty() { tr("Untitled Artwork").to_owned() } else { name.trim().to_owned() }
 }
 
 /// A file's size as the screen shows it: "1.3 MB", "850 KB".
@@ -726,7 +735,7 @@ fn file_size(bytes: u64) -> String {
 fn save_as(made: &std::path::Path, format: Animated) -> bool {
     let name = made.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let Some(to) = crate::files::dialog()
-        .set_title(format!("Share as {}", format.title()))
+        .set_title(procraft_core::trf("Share as {0}", &[("0", &format.title())]))
         .set_file_name(name)
         .add_filter(format.title(), &[format.extension()])
         .save_file()
@@ -736,7 +745,7 @@ fn save_as(made: &std::path::Path, format: Animated) -> bool {
     match crate::files::copy_whole(made, &to) {
         Ok(()) => true,
         Err(e) => {
-            crate::files::tell("Can't export", &e.to_string());
+            crate::files::tell(tr("Can't export"), &e.to_string());
             false
         }
     }

@@ -36,6 +36,8 @@
 //! runs", as the tablet tells what the system kept of them), and the question about an artwork
 //! whose opening closed the app can say whether that run crashed (see `procraft_core::run_ends`).
 
+use procraft_core::{tr, trf};
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -1081,7 +1083,7 @@ fn stop_with(what: &str, tablet: bool) {
         stop => stop,
     };
     let text = stopped_text(what, stop);
-    apart("procraft-stopped", move || files::tell("ProCraft stopped", &text));
+    apart("procraft-stopped", move || files::tell(tr("ProCraft stopped"), &text));
 }
 
 /// This run's part in the record as it is now, if another thread lets go of it soon: a crash may
@@ -1117,23 +1119,26 @@ fn apart<T: Send + 'static>(name: &str, work: impl FnOnce() -> T + Send + 'stati
 /// What [`stopped`] says, as it does after `stop`.
 fn stopped_text(what: &str, stop: Stop) -> String {
     let what = what.trim().trim_end_matches('.');
-    let what = if what.is_empty() { "something went wrong" } else { what };
+    let what = if what.is_empty() { tr("something went wrong") } else { what };
     let after = match stop {
-        Stop::SayAnother | Stop::Again(_) => "\n\nStart it again to try another graphics backend.",
-        Stop::SayAllTried => "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
-        Stop::Tablet => {
-            "\n\nIt was the tablet's driver. Next time ProCraft starts without the driver's WinTab: the pen's pressure comes through Windows Ink, if the tablet's settings have it on."
-        }
+        Stop::SayAnother | Stop::Again(_) => tr("\n\nStart it again to try another graphics backend."),
+        Stop::SayAllTried => tr("\n\nEach graphics backend has been tried. Updating the graphics driver may help."),
+        Stop::Tablet => tr(
+            "\n\nIt was the tablet's driver. Next time ProCraft starts without the driver's WinTab: the pen's pressure comes through Windows Ink, if the tablet's settings have it on.",
+        ),
         Stop::Say => "",
     };
-    format!("ProCraft stopped: {what}.{after}\n\nIts log is {}", files::app_dir().join(LOG).display())
+    trf(
+        "ProCraft stopped: {0}.{1}\n\nIts log is {2}",
+        &[("0", &what), ("1", &after), ("2", &files::app_dir().join(LOG).display())],
+    )
 }
 
 /// What the app says when no backend could draw the window, `why` each failed.
 pub fn no_gpu_text(why: &str) -> String {
-    format!(
-        "No graphics backend could draw the window.\n\n{why}\n\nUpdating the graphics driver may help. ProCraft's log is {}",
-        files::app_dir().join(LOG).display()
+    trf(
+        "No graphics backend could draw the window.\n\n{0}\n\nUpdating the graphics driver may help. ProCraft's log is {1}",
+        &[("0", &why), ("1", &files::app_dir().join(LOG).display())],
     )
 }
 
@@ -1269,7 +1274,11 @@ mod native {
             log::error!(target: CRASH_TARGET, "{}", frame_line(&mut line, first + index, pc));
         }
         let tablet = super::wintab_crashed(&file);
-        super::stop_with(&format!("it crashed in {file} (exception {code:#010X})"), tablet);
+        let said = procraft_core::trf(
+            "it crashed in {0} (exception {1})",
+            &[("0", &file), ("1", &format_args!("{code:#010X}"))],
+        );
+        super::stop_with(&said, tablet);
     }
 
     /// A frame's line: its place, its address, and the file whose code that is.

@@ -22,10 +22,10 @@ use crate::{CanvasSession, State};
 /// A draw that takes longer than this can't follow a finger, so it waits for the finger to let go.
 const FOLLOWS_A_FINGER: Duration = Duration::from_millis(150);
 
-const STOPPED_SLOW: &str = "Switched off: it took too long.";
-const STOPPED_DEVICE: &str = "Switched off: it can't run on this device.";
-const TOO_BIG: &str = "This filter takes too long on a canvas this big.";
-const NO_DEVICE: &str = "The canvas isn't ready for a filter yet.";
+const STOPPED_SLOW: &str = crate::message!("Switched off: it took too long.");
+const STOPPED_DEVICE: &str = crate::message!("Switched off: it can't run on this device.");
+const TOO_BIG: &str = crate::message!("This filter takes too long on a canvas this big.");
+const NO_DEVICE: &str = crate::message!("The canvas isn't ready for a filter yet.");
 
 /// What a filter's panel shows.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -144,8 +144,8 @@ impl State {
             open.plugins.stop_filter(&open.id, why);
         }
         self.filters.said = Some(match stopped {
-            Some(_) => format!("{} stopped. {said}", open.name),
-            None => said.to_owned(),
+            Some(_) => crate::trf("{0} stopped. {1}", &[("0", &open.name), ("1", &crate::tr(said))]),
+            None => crate::tr(said).to_owned(),
         });
         self.filters.open = None;
         self.filters.last = None;
@@ -219,7 +219,7 @@ impl CanvasSession {
             let mut st = self.shared.lock();
             (st.gpu.clone(), !std::mem::replace(&mut st.filters.saved, true))
         };
-        let Some(gpu) = gpu else { return Some(NO_DEVICE.to_owned()) };
+        let Some(gpu) = gpu else { return Some(crate::tr(NO_DEVICE).to_owned()) };
         // all a hang or a crash can then cost is what came after this
         if first
             && let Some(dir) = saved_in
@@ -235,7 +235,7 @@ impl CanvasSession {
                 log::warn!("a plugin filter wouldn't compile: {e}");
                 plugins.filter_tried();
                 plugins.stop_filter(&id, STOPPED_DEVICE);
-                return Some(format!("{} stopped. {STOPPED_DEVICE}", ready.name));
+                return Some(crate::trf("{0} stopped. {1}", &[("0", &ready.name), ("1", &crate::tr(STOPPED_DEVICE))]));
             }
         };
         let open =

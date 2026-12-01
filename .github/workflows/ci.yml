@@ -20,6 +20,18 @@ env:
   NDK_VERSION: "29.0.14206865"
 
 jobs:
+  i18n:
+    name: Localizable app and plugin text
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - run: python3 tools/check_i18n.py --base "$BASE" --check-existing
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+
   rust:
     name: Rust (format, clippy, tests)
     if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}

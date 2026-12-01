@@ -9,6 +9,7 @@ class BrushFileNameTest {
         assertEquals("水彩 笔.brush", brushFileName("水彩 笔", single = true))
         assertEquals("Кисть-2.brush", brushFileName("Кисть-2", single = true))
         assertEquals("Café Inks.brushset", brushFileName("Café Inks", single = false))
+        assertEquals("তুলি.brush", brushFileName("তুলি", single = true))
     }
 
     @Test

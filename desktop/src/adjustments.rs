@@ -4,6 +4,8 @@
 //! adjustment's own panel rising from the foot of the window. What each does is the core's
 //! (adjusting.rs); the touches swipe its amount.
 
+use procraft_core::tr;
+
 use crate::scroll::ScrollArea;
 use egui::{Align2, Color32, Id, LayerId, Order, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 use procraft_core::{
@@ -132,13 +134,21 @@ pub fn menu(
             let back = menu_back(body);
             look.icon(ui, &icons::CHEVRON_LEFT, back.center(), 22.0, argb(panel::PANEL_TITLE));
             let at = pos2(back.right(), back.center().y);
-            text(ui.painter(), at, Align2::LEFT_CENTER, "Plugins", 22.0, Weight::Bold, argb(panel::PANEL_TITLE));
+            text(ui.painter(), at, Align2::LEFT_CENTER, tr("Plugins"), 22.0, Weight::Bold, argb(panel::PANEL_TITLE));
             if ui.interact(back, ui.scope_id().with("back"), Sense::click()).clicked() {
                 tapped = Some(MenuRow::Back);
             }
         } else {
             let title = pos2(body.left() + 24.0, body.top() + 22.5);
-            text(ui.painter(), title, Align2::LEFT_TOP, "Adjustments", 24.0, Weight::Bold, argb(panel::PANEL_TITLE));
+            text(
+                ui.painter(),
+                title,
+                Align2::LEFT_TOP,
+                tr("Adjustments"),
+                24.0,
+                Weight::Bold,
+                argb(panel::PANEL_TITLE),
+            );
         }
         let list = Rect::from_min_max(pos2(body.left() + 10.0, body.top() + 52.0 + 8.0), body.max - vec2(10.0, 10.0));
         ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
@@ -268,11 +278,11 @@ impl Adjustments {
         egui::Area::new(Id::unique("adjustment pie")).fixed_pos(screen.min).order(Order::Foreground).show(ctx, |ui| {
             close = ui.allocate_rect(screen, Sense::click()).clicked();
             let items = [
-                (&icons::APPLY, "Apply", (0.0, -1.0), Some(Asked::Apply)),
-                (&icons::PIE_UNDO, "Undo", (-1.0, 0.0), Some(Asked::Undo)),
-                (&icons::PREVIEW, "Preview", (0.0, 0.0), None),
-                (&icons::CANCEL_ADJUST, "Cancel", (1.0, 0.0), Some(Asked::Cancel)),
-                (&icons::PIE_RESET, "Reset", (0.0, 1.0), Some(Asked::Reset)),
+                (&icons::APPLY, tr("Apply"), (0.0, -1.0), Some(Asked::Apply)),
+                (&icons::PIE_UNDO, tr("Undo"), (-1.0, 0.0), Some(Asked::Undo)),
+                (&icons::PREVIEW, tr("Preview"), (0.0, 0.0), None),
+                (&icons::CANCEL_ADJUST, tr("Cancel"), (1.0, 0.0), Some(Asked::Cancel)),
+                (&icons::PIE_RESET, tr("Reset"), (0.0, 1.0), Some(Asked::Reset)),
             ];
             for (glyph, label, (dx, dy), what) in items {
                 let centre = at + vec2(PIE_STEP * dx, PIE_STEP * dy);
@@ -414,7 +424,8 @@ fn bar_in(ui: &Ui, look: &mut Look, shown: &AdjustShown, a: Adjustment, band: Re
     let swiped = procraft_core::adjustment_swiped(a);
     let paintable = procraft_core::adjustment_paintable(a);
     let amount = format!("{}%", (shown.amount * 100.0).round() as i32);
-    let measure = |s: &str, size: f32, w: Weight| painter.layout_no_wrap(s.into(), w.font(size), ink).size().x;
+    let measure =
+        |s: &str, size: f32, w: Weight| crate::look::layout_no_wrap(painter, s.into(), w.font(size), ink).size().x;
     let width = 33.0
         + measure(&label, 17.0, Weight::Bold)
         + if swiped { 3.0 + measure(&amount, 14.0, Weight::Regular) } else { 0.0 }
@@ -449,12 +460,21 @@ pub(crate) fn layer_opacity_bar(ctx: &egui::Context, opacity: f32, top: f32) {
             painter.rect_filled(band, 0, argb(MODE_BAR));
             let ink = argb(MODE_TEXT);
             let amount = format!("{}%", (opacity * 100.0).round() as i32);
-            let measure = |s: &str, size: f32, w: Weight| painter.layout_no_wrap(s.into(), w.font(size), ink).size().x;
+            let measure = |s: &str, size: f32, w: Weight| {
+                crate::look::layout_no_wrap(painter, s.into(), w.font(size), ink).size().x
+            };
             let width = 33.0 + measure("Opacity", 17.0, Weight::Bold) + 3.0 + measure(&amount, 14.0, Weight::Regular);
             let x = band.center().x - width / 2.0;
             opacity_glyph(painter, pos2(x + 16.5, band.center().y), ink, argb(MODE_BAR));
-            let x =
-                text(painter, pos2(x + 33.0, band.center().y), Align2::LEFT_CENTER, "Opacity", 17.0, Weight::Bold, ink);
+            let x = text(
+                painter,
+                pos2(x + 33.0, band.center().y),
+                Align2::LEFT_CENTER,
+                tr("Opacity"),
+                17.0,
+                Weight::Bold,
+                ink,
+            );
             text(
                 painter,
                 pos2(x.right() + 3.0, band.center().y),
@@ -541,8 +561,11 @@ fn hsb_panel(ctx: &egui::Context, session: &CanvasSession, shown: &AdjustShown) 
     egui::Area::new(Id::unique("hsb panel")).fixed_pos(rect.min).order(Order::Foreground).show(ctx, |ui| {
         ui.allocate_rect(rect, Sense::click());
         ui.painter().rect_filled(rect, 33, argb(PANEL_FILL));
-        let rows: [(&str, f32, Track); 3] =
-            [("Hue", h, Track::Hue), ("Saturation", s, Track::Saturation), ("Brightness", b, Track::Brightness)];
+        let rows: [(&str, f32, Track); 3] = [
+            (tr("Hue"), h, Track::Hue),
+            (tr("Saturation"), s, Track::Saturation),
+            (tr("Brightness"), b, Track::Brightness),
+        ];
         for (i, (label, value, track)) in rows.into_iter().enumerate() {
             let row = if wide {
                 // side by side, 13 apart

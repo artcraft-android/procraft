@@ -273,7 +273,7 @@ impl CanvasSession {
                 let name = if name.trim().is_empty() { IMPORTED.to_owned() } else { name.trim().to_owned() };
                 let origins = vec![None; brushes.len()];
                 let icon = crate::brush_library::IMPORTED_ICON;
-                st.library.insert(0, LibrarySet { name, brushes, origins, icon, plugin: None });
+                st.library.insert(0, LibrarySet { name, stock_name: None, brushes, origins, icon, plugin: None });
                 st.move_brush_refs(|(rs, ri)| Some((rs + 1, ri)));
                 Some(0)
             }
@@ -288,6 +288,7 @@ impl CanvasSession {
                             0,
                             LibrarySet {
                                 name: IMPORTED.to_owned(),
+                                stock_name: Some(false),
                                 brushes: Vec::new(),
                                 origins: Vec::new(),
                                 icon: crate::brush_library::IMPORTED_ICON,
@@ -362,7 +363,7 @@ impl BrushEngines {
                     let cancelled = reading.cancelled()
                         || trouble.as_ref().is_some_and(|(_, t)| *t == crate::plugin_brushes::ImportTrouble::Cancelled);
                     reading.told(Some(if cancelled {
-                        (None, IMPORT_CANCELLED.to_owned())
+                        (None, crate::tr(IMPORT_CANCELLED).to_owned())
                     } else {
                         match trouble {
                             Some((label, why)) => trouble_notice(&label, why, made.pack),
@@ -378,15 +379,16 @@ impl BrushEngines {
 }
 
 /// What an import stopped with Cancel says.
-pub const IMPORT_CANCELLED: &str = "Import cancelled. No brushes were added.";
+pub const IMPORT_CANCELLED: &str = crate::message!("Import cancelled. No brushes were added.");
 
 /// What a plugin's brush engine having made a file's brushes says: how many came in, and how many
 /// of them the app's own reading draws.
 fn brushes_notice(all: usize, built_in: usize) -> String {
-    let brushes = if all == 1 { "brush" } else { "brushes" };
-    match built_in {
-        0 => format!("{all} {brushes} imported."),
-        _ => format!("{all} {brushes} imported, {built_in} drawn by the built-in reader."),
+    match (all, built_in) {
+        (1, 0) => crate::tr("1 brush imported.").to_owned(),
+        (_, 0) => crate::trf("{0} brushes imported.", &[("0", &all)]),
+        (1, _) => crate::trf("1 brush imported, {0} drawn by the built-in reader.", &[("0", &built_in)]),
+        _ => crate::trf("{0} brushes imported, {1} drawn by the built-in reader.", &[("0", &all), ("1", &built_in)]),
     }
 }
 
@@ -394,23 +396,29 @@ fn brushes_notice(all: usize, built_in: usize) -> String {
 /// why, that they came in as the app read them, and that it is still on.
 fn trouble_notice(label: &str, why: crate::plugin_brushes::ImportTrouble, pack: bool) -> (Option<String>, String) {
     use crate::plugin_brushes::ImportTrouble;
-    let what = if pack { "pack" } else { "file" };
-    let (title, happened) = match why {
-        ImportTrouble::TooBig => (
-            format!("{} too big for {label}", if pack { "Pack" } else { "File" }),
-            format!("This {what} is too big for {label} on this device."),
-        ),
-        ImportTrouble::TooSlow => {
-            (format!("{label} took too long"), format!("{label} took too long with this {what}."))
+    use crate::{message, trf};
+    let (title, happened) = match (why, pack) {
+        (ImportTrouble::TooBig, true) => {
+            (message!("Pack too big for {0}"), message!("This pack is too big for {0} on this device."))
         }
-        ImportTrouble::Failed | ImportTrouble::Cancelled => {
-            (format!("{label} couldn't read this {what}"), format!("{label} couldn't read this {what}."))
+        (ImportTrouble::TooBig, false) => {
+            (message!("File too big for {0}"), message!("This file is too big for {0} on this device."))
         }
+        (ImportTrouble::TooSlow, true) => {
+            (message!("{0} took too long"), message!("{0} took too long with this pack."))
+        }
+        (ImportTrouble::TooSlow, false) => {
+            (message!("{0} took too long"), message!("{0} took too long with this file."))
+        }
+        (_, true) => (message!("{0} couldn't read this pack"), message!("{0} couldn't read this pack.")),
+        (_, false) => (message!("{0} couldn't read this file"), message!("{0} couldn't read this file.")),
     };
-    let text = format!(
-        "{happened} Its brushes came in with the built-in reader instead, so they may look a little different. {label} is still on."
+    let happened = trf(happened, &[("0", &label)]);
+    let text = trf(
+        "{0} Its brushes came in with the built-in reader instead, so they may look a little different. {1} is still on.",
+        &[("0", &happened), ("1", &label)],
     );
-    (Some(title), text)
+    (Some(trf(title, &[("0", &label)])), text)
 }
 
 impl CanvasSession {
@@ -760,7 +768,7 @@ impl CanvasSession {
         path: String,
         writing: Option<std::sync::Arc<BrushFileWriting>>,
     ) -> Result<(), MobileError> {
-        let (name, count) = self.set_name_and_count(set).ok_or_else(|| file_error("no such set"))?;
+        let (name, count) = self.set_name_and_count(set).ok_or_else(|| file_error(crate::tr("no such set")))?;
         let writing = writing.unwrap_or_default();
         let seed = now_seed();
         write_file(&path, |out| {
@@ -847,7 +855,7 @@ fn now_seed() -> u64 {
 }
 
 fn file_error(why: impl std::fmt::Display) -> MobileError {
-    crate::project::file_error("writing the brush file", why)
+    crate::project::file_error(crate::message!("writing the brush file"), why)
 }
 
 /// The file at `path` written whole through a buffer by `write`, or not at all (what was begun is

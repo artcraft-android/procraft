@@ -3,6 +3,8 @@
 //! how far it has come, and Cancel; once made the pie is full and a check is drawn in it, then the
 //! card goes. It comes and goes as an alert does, the window dimmed, nothing under it touched.
 
+use procraft_core::tr;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
@@ -190,7 +192,7 @@ impl ExportCard {
             // the title after the share glyph (22 tall: 18.6 of its 50 frame), 13 between
             let title_y = card.top() + 21.0 + 31.0 / 2.0;
             let ink = argb(INK);
-            let words = painter.layout_no_wrap(title.into(), Weight::Bold.font(26.0), ink).size().x;
+            let words = crate::look::layout_no_wrap(painter, title.into(), Weight::Bold.font(26.0), ink).size().x;
             let left = card.center().x - (22.0 + 13.0 + words) / 2.0;
             look.icon(ui, run.glyph, pos2(left + 11.0, title_y), 59.0, argb(pc::ACCENT));
             text(ui.painter(), pos2(left + 35.0, title_y), Align2::LEFT_CENTER, title, 26.0, Weight::Bold, ink);
@@ -223,7 +225,7 @@ impl ExportCard {
                 ui.painter(),
                 button.center(),
                 Align2::CENTER_CENTER,
-                "Cancel",
+                tr("Cancel"),
                 17.0,
                 Weight::Medium,
                 argb(CANCEL_INK),
@@ -248,7 +250,9 @@ impl ExportCard {
 
 /// `line` as it fits in `width` at the card's line's size: whole, or with its middle left out.
 fn fitted(painter: &egui::Painter, line: &str, width: f32) -> String {
-    let wide = |s: &str| painter.layout_no_wrap(s.to_owned(), Weight::Regular.font(15.0), Color32::WHITE).size().x;
+    let wide = |s: &str| {
+        crate::look::layout_no_wrap(painter, s.to_owned(), Weight::Regular.font(15.0), Color32::WHITE).size().x
+    };
     if wide(line) <= width {
         return line.to_owned();
     }

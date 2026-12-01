@@ -9,11 +9,13 @@
         android:maxSdkVersion="28" />
 
     <application
+        android:name=".ProCraftApplication"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
         android:largeHeap="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:localeConfig="@xml/procraft_locales"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="false"
         android:theme="@style/Theme.ProCraft">

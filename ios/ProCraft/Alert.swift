@@ -29,7 +29,7 @@ struct AlertContent {
     let action: String
     var icon: PcIcon?
     var destructive = true
-    var cancel = "Cancel"
+    var cancel = tr("Cancel")
     var extra: String?
     /// A notice: its action alone, nothing to cancel.
     var alone = false
@@ -213,7 +213,7 @@ struct ProgressCard: View {
             pie(c)
             Spacer().frame(height: onCancel != nil ? 22 : 7)
             if let onCancel {
-                AlertButton(label: "Cancel", fill: cancelFill, ink: cancelInk) {
+                AlertButton(label: tr("Cancel"), fill: cancelFill, ink: cancelInk) {
                     if shown != nil, !c.done {
                         onCancel()
                     }

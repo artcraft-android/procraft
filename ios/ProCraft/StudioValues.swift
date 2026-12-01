@@ -16,45 +16,45 @@ func shownValue(_ v: Float, _ shown: Shown, most: Float = 16) -> String {
     }
     switch shown {
     case .percent:
-        return named("None", "Max")
+        return named(tr("None"), tr("Max"))
     case .both:
-        return v >= 1 ? "Max" : belowTop
+        return v >= 1 ? tr("Max") : belowTop
     case .grade:
         // smoothing all the way
-        return v >= 1 ? "Smooth" : belowTop
+        return v >= 1 ? tr("Smooth") : belowTop
     case .double:
         // the control's middle reads as 100%
         return "\(wholeNumber(v * 200))%"
     case .twice:
         // as a percent, with the control's middle at 100%
         if v <= 0 {
-            return "None"
+            return tr("None")
         }
-        return v >= 1 ? "Max" : "\(min(max(wholeNumber(v * 200), 1), 199))%"
+        return v >= 1 ? tr("Max") : "\(min(max(wholeNumber(v * 200), 1), 199))%"
     case .follow:
         // turning with the stroke: all the way reads as following it
-        return v >= 1 ? "Follow stroke" : belowTop
+        return v >= 1 ? tr("Follow stroke") : belowTop
     case .count:
         return "\(1 + wholeNumber(v * 15))"
     case .tip:
-        return named("Sharp", "Blunt")
+        return named(tr("Sharp"), tr("Blunt"))
     case .movement:
-        return named("Stamp", "Rolling")
+        return named(tr("Stamp"), tr("Rolling"))
     case .zoom:
-        return named("Follow size", "Cropped")
+        return named(tr("Follow size"), tr("Cropped"))
     case .charge:
-        return named("Disabled", "Max")
+        return named(tr("Disabled"), tr("Max"))
     case .metal:
-        return named("Non-Metallic", "Metallic")
+        return named(tr("Non-Metallic"), tr("Metallic"))
     case .gloss:
-        return named("Glossy", "Matte")
+        return named(tr("Glossy"), tr("Matte"))
     case .size:
         let size = most * Float(pow(Double(min(max(v, 0), 1)), 2.2))
         // Max only at the control's end: a size of more than a unit reads as its percent
         if v >= 1 {
-            return "Max"
+            return tr("Max")
         }
-        return size <= 0 ? "None" : "\(wholeNumber(size * 100))%"
+        return size <= 0 ? tr("None") : "\(wholeNumber(size * 100))%"
     }
 }
 

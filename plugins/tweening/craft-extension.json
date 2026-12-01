@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "io.github.artcraftandroid.tweening",
   "name": "Tweening",
-  "version": "1.1.0",
+  "version": "1.1.24",
   "holds": ["hooks"],
   "publisher": { "name": "ProCraft" },
   "description": "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.",
@@ -12,5 +12,196 @@
   "controls": [
     { "key": "slide", "type": "switch", "label": "Slide the drawings", "starts": true },
     { "key": "near", "type": "slider", "label": "Nearer the next frame", "least": 0.1, "most": 0.9, "step": 0.05, "starts": 0.5, "shown_times": 100, "unit": "%" }
-  ]
+  ],
+  "locales": {
+    "ar": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "يُضاف خيار \"إطار وسيط\" إلى خيارات الإطار في مساعد الحركة. يُنشئ إطارا بين الحالي والتالي بتحريك الرسم وتغيير عتامته بينهما. كرّر النقر لإضافة إطارات أخرى.",
+      "Nearer the next frame": "أقرب إلى الإطار التالي",
+      "Slide the drawings": "تحريك الرسوم بين الإطارات",
+      "Tweening": "توليد الإطارات الوسيطة"
+    },
+    "bn": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "অ্যানিমেশন সহায়কের ফ্রেমের বিকল্পে \"মধ্যবর্তী ফ্রেম\" যোগ হয়। এটি বর্তমান ও পরের ফ্রেমের মাঝে আঁকা অংশ সরিয়ে ও ফিকে করে নতুন ফ্রেম বানায়। আরও ফ্রেমের জন্য আবার ট্যাপ করুন।",
+      "Nearer the next frame": "পরের ফ্রেমের কাছাকাছি",
+      "Slide the drawings": "আঁকা অংশগুলো সরান",
+      "Tweening": "মধ্যবর্তী ফ্রেম তৈরি"
+    },
+    "de": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "In den Einzelbildoptionen des Animationsassistenten erzeugt Zwischenbild eine weiche Überblendung mit Verschiebung zwischen zwei Bildern. Tippe erneut, um weitere Zwischenbilder einzufügen.",
+      "Nearer the next frame": "Näher am nächsten Einzelbild",
+      "Slide the drawings": "Zeichnungen verschieben",
+      "Tweening": "Zwischenbilder"
+    },
+    "es": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "En las opciones de la asistencia de animación aparece \"Fotograma intermedio\". Inserta un fotograma entre el actual y el siguiente desplazando y fundiendo los dibujos. Toca de nuevo para añadir más fotogramas.",
+      "Nearer the next frame": "Más cerca del siguiente fotograma",
+      "Slide the drawings": "Desplazar los dibujos",
+      "Tweening": "Fotogramas intermedios"
+    },
+    "fil": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "Sa mga opsiyon ng frame ng \"Gabay sa animation\", piliin ang \"Frame sa pagitan\". Gagawa ito ng frame sa pagitan ng kasalukuyan at susunod na frame sa pamamagitan ng pag-usog at paghahalo ng mga guhit. I-tap ulit para magdagdag pa.",
+      "Nearer the next frame": "Mas malapit sa susunod na frame",
+      "Slide the drawings": "Iusog ang mga guhit",
+      "Tweening": "Mga frame sa pagitan"
+    },
+    "fr": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "Dans les options d'image de l'assistant d'animation, Intercaler crée une image qui fait glisser et se fondre les dessins de deux images successives. Répétez l'opération pour ajouter d'autres images.",
+      "Nearer the next frame": "Plus près de l'image suivante",
+      "Slide the drawings": "Faire glisser les dessins",
+      "Tweening": "Interpolation d'images"
+    },
+    "hi": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "एनिमेशन सहायता के फ़्रेम विकल्पों में 'बीच का फ़्रेम' चुनें। इससे मौजूदा और अगले फ़्रेम के बीच चित्रों को खिसकाकर और मिलाकर नया फ़्रेम बनता है। और फ़्रेम बनाने के लिए फिर टैप करें।",
+      "Nearer the next frame": "अगले फ़्रेम के करीब",
+      "Slide the drawings": "चित्र खिसकाएँ",
+      "Tweening": "बीच के फ़्रेम"
+    },
+    "id": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "Pilih Bingkai Perantara di opsi bingkai pada Bantuan Animasi. Ini membuat bingkai di antara dua gambar dengan perubahan posisi dan opasitas bertahap. Ketuk lagi untuk menambah bingkai perantara.",
+      "Nearer the next frame": "Mendekati bingkai berikutnya",
+      "Slide the drawings": "Geser gambar",
+      "Tweening": "Interpolasi bingkai"
+    },
+    "it": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "Nelle opzioni fotogramma dell'Assistente animazione, scegli Intercalare. Crea un fotogramma intermedio spostando e sfumando i disegni tra il fotogramma selezionato e il successivo. Tocca di nuovo per aggiungerne altri.",
+      "Nearer the next frame": "Verso il fotogramma successivo",
+      "Slide the drawings": "Sposta i disegni",
+      "Tweening": "Intercalazione"
+    },
+    "ja": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "「アニメーションアシスト」のフレームオプションで「中割り」を選ぶと、次のフレームとの間に中間フレームを作成できます。位置と不透明度を補間します。もう一度タップすると中間フレームを追加できます。",
+      "Nearer the next frame": "次のフレーム寄り",
+      "Slide the drawings": "絵をスライド",
+      "Tweening": "中割り"
+    },
+    "ko": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "'애니메이션 보조'의 프레임 옵션에서 '중간 프레임'을 선택하세요. 현재 프레임과 다음 프레임 사이의 위치와 불투명도를 보간합니다. 다시 탭하면 중간 프레임을 더 추가할 수 있습니다.",
+      "Nearer the next frame": "다음 프레임에 가깝게",
+      "Slide the drawings": "그림 이동",
+      "Tweening": "중간 프레임 보간"
+    },
+    "mr": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "ॲनिमेशन सहाय्यात फ्रेमच्या पर्यायांमध्ये मधली फ्रेम मिळते. दोन फ्रेममधली चित्रे सरकवून आणि फिकी करून मधली फ्रेम तयार होते. आणखी फ्रेमसाठी पुन्हा टॅप करा.",
+      "Nearer the next frame": "पुढच्या फ्रेमच्या जवळ",
+      "Slide the drawings": "चित्रे सरकवा",
+      "Tweening": "मधल्या फ्रेम"
+    },
+    "ms": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "Pilihan Sisip bingkai perantaraan tersedia dalam menu bingkai Bantuan animasi. Bingkai baharu mengalih dan melunturkan lukisan daripada kedua-dua bingkai bersebelahan. Ketik lagi untuk menambah bingkai seterusnya.",
+      "Nearer the next frame": "Lebih dekat dengan bingkai seterusnya",
+      "Slide the drawings": "Alihkan lukisan",
+      "Tweening": "Bingkai perantaraan"
+    },
+    "pa-Guru": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "ਐਨੀਮੇਸ਼ਨ ਸਹਾਇਕ ਦੇ ਫਰੇਮ ਮੀਨੂ ਵਿੱਚ ਵਿਚਕਾਰਲਾ ਫਰੇਮ ਮਿਲਦਾ ਹੈ। ਇਹ ਮੌਜੂਦਾ ਅਤੇ ਅਗਲੇ ਫਰੇਮ ਵਿਚਾਲੇ ਚਿੱਤਰ ਖਿਸਕਾ ਕੇ ਅਤੇ ਫਿੱਕੇ ਕਰਕੇ ਨਵਾਂ ਫਰੇਮ ਬਣਾਉਂਦਾ ਹੈ। ਹੋਰ ਬਣਾਉਣ ਲਈ ਮੁੜ ਦਬਾਓ।",
+      "Nearer the next frame": "ਅਗਲੇ ਫਰੇਮ ਦੇ ਨੇੜੇ",
+      "Slide the drawings": "ਚਿੱਤਰ ਖਿਸਕਾਓ",
+      "Tweening": "ਵਿਚਕਾਰਲੇ ਫਰੇਮ"
+    },
+    "pl": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "W opcjach klatki asystenta animacji pojawia się polecenie Wstaw klatkę pośrednią. Nowa klatka łączy przesunięcie i stopniowe przenikanie rysunków z dwóch sąsiednich klatek. Stuknij ponownie, aby dodać kolejne.",
+      "Nearer the next frame": "Bliżej następnej klatki",
+      "Slide the drawings": "Przesuń rysunki",
+      "Tweening": "Klatki pośrednie"
+    },
+    "pt-BR": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "A opção Quadro intermediário aparece nas opções do quadro do Assistente de animação. Ela cria um quadro entre o atual e o seguinte, interpolando a posição e a opacidade dos desenhos. Toque de novo para criar mais quadros.",
+      "Nearer the next frame": "Mais perto do quadro seguinte",
+      "Slide the drawings": "Deslocar os desenhos",
+      "Tweening": "Interpolação de quadros"
+    },
+    "ru": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "В параметрах кадра ассистента анимации появится команда \"Промежуточный кадр\". Она создаёт кадр между текущим и следующим, сдвигая и смешивая рисунки. Повторите команду, чтобы добавить ещё кадры.",
+      "Nearer the next frame": "Ближе к следующему кадру",
+      "Slide the drawings": "Сдвигать рисунки",
+      "Tweening": "Промежуточные кадры"
+    },
+    "sw": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "Katika chaguo za fremu za Usaidizi wa uhuishaji, chagua Fremu ya mpito. Fremu mpya huchorwa kati ya hii na inayofuata kwa kusogeza michoro na kufifisha rangi taratibu. Gusa tena ili kuongeza nyingine.",
+      "Nearer the next frame": "Karibu zaidi na fremu inayofuata",
+      "Slide the drawings": "Sogeza michoro",
+      "Tweening": "Fremu za mpito"
+    },
+    "ta": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "அசைவூட்ட உதவியின் சட்டக விருப்பங்களில் இடைச்சட்டகம் கிடைக்கும். இரு சட்டகங்களின் படங்களை நகர்த்தியும் மங்கச்செய்தும் நடுவில் ஒரு சட்டகம் உருவாகும். மேலும் சேர்க்க மீண்டும் தொடுங்கள்.",
+      "Nearer the next frame": "அடுத்த சட்டகத்துக்கு அருகில்",
+      "Slide the drawings": "வரைபடங்களை நகர்த்து",
+      "Tweening": "இடைச்சட்டகங்கள்"
+    },
+    "te": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "యానిమేషన్ సహాయం ఫ్రేమ్ ఎంపికల్లో మధ్య ఫ్రేమ్ అందుబాటులో ఉంటుంది. ప్రస్తుత ఫ్రేమ్‌కూ తర్వాతి ఫ్రేమ్‌కూ మధ్య బొమ్మలను జరిపి, మసకబార్చి కొత్త ఫ్రేమ్‌ను గీస్తుంది. మరిన్ని చేర్చడానికి మళ్లీ తాకండి.",
+      "Nearer the next frame": "తర్వాతి ఫ్రేమ్‌కు దగ్గరగా",
+      "Slide the drawings": "బొమ్మలను జరుపు",
+      "Tweening": "మధ్య ఫ్రేమ్‌లు"
+    },
+    "th": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "เพิ่มคำสั่งเฟรมแทรกในตัวเลือกเฟรมของตัวช่วยแอนิเมชัน เฟรมนี้อยู่ระหว่างเฟรมปัจจุบันกับเฟรมถัดไป โดยค่อยๆ เลื่อนและจางภาพจากเฟรมหนึ่งไปอีกเฟรม แตะซ้ำเพื่อเพิ่มเฟรมแทรก",
+      "Nearer the next frame": "ใกล้เฟรมถัดไป",
+      "Slide the drawings": "เลื่อนภาพวาด",
+      "Tweening": "สร้างเฟรมแทรก"
+    },
+    "tr": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "Animasyon Yardımı'nın kare seçeneklerine Ara Kare eklenir. Geçerli kareyle sonraki kare arasında çizimler kaydırılıp soldurularak bir geçiş oluşturulur. Daha fazla ara kare için tekrar dokunun.",
+      "Nearer the next frame": "Sonraki kareye yakın",
+      "Slide the drawings": "Çizimleri kaydır",
+      "Tweening": "Ara Kare Oluşturma"
+    },
+    "uk": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "У параметрах кадру помічника анімації з'явиться дія \"Проміжний кадр\". Вона малює кадр між поточним і наступним, плавно зміщуючи малюнки та змінюючи їхню непрозорість. Торкніться ще раз, щоб додати більше кадрів.",
+      "Nearer the next frame": "Ближче до наступного кадру",
+      "Slide the drawings": "Зміщувати малюнки",
+      "Tweening": "Проміжні кадри"
+    },
+    "ur": {
+      "%": "٪",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "اینیمیشن کی مدد میں فریم کے اختیارات میں درمیانی فریم شامل ہوتا ہے۔ یہ موجودہ اور اگلے فریم کے بیچ بنتا ہے اور ڈرائنگ کو سرکا کر اور مدھم کر کے دونوں کو ملاتا ہے۔ مزید فریموں کے لیے دوبارہ چھوئیں۔",
+      "Nearer the next frame": "اگلے فریم کے قریب تر",
+      "Slide the drawings": "ڈرائنگ سرکائیں",
+      "Tweening": "درمیانی فریم بنانا"
+    },
+    "vi": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "Thêm Khung hình trung gian vào tùy chọn khung hình của Hỗ trợ hoạt ảnh. Tạo khung giữa khung hiện tại và khung kế tiếp bằng cách dịch chuyển và làm mờ dần nét vẽ giữa hai khung. Chạm lại để chèn thêm.",
+      "Nearer the next frame": "Gần khung kế tiếp hơn",
+      "Slide the drawings": "Trượt nét vẽ",
+      "Tweening": "Tạo khung trung gian"
+    },
+    "zh-Hans": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "在动画辅助的帧选项中选择中间帧，可在当前帧和下一帧之间插入一帧，并对两张画面的位置和不透明度进行插值。再次轻点可继续添加。",
+      "Nearer the next frame": "更接近下一帧",
+      "Slide the drawings": "画面位移",
+      "Tweening": "中间帧插值"
+    },
+    "zh-Hant": {
+      "%": "%",
+      "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.": "在動畫輔助的影格選項中選擇中間影格，可在目前影格和下一影格之間插入一影格，並對兩張畫面的位置和不透明度進行內插。再次輕點可繼續新增。",
+      "Nearer the next frame": "更接近下一影格",
+      "Slide the drawings": "平移畫面",
+      "Tweening": "中間影格內插"
+    }
+  }
 }

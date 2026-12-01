@@ -192,8 +192,25 @@ fn heights(kind: Kind, out: &mut [f32; SIDE * SIDE]) {
 
 /// The papers by the Paper control's steps, and the colours by the Paper colour control's, as the
 /// panel names them.
-const PAPERS: [&str; 8] = ["None", "Cold press", "Hot press", "Rough", "Canvas", "Laid", "Your own", "Textures"];
-const COLOUR_NAMES: [&str; 7] = ["Background", "White", "Cream", "Ivory", "Grey", "Kraft", "Black"];
+const PAPERS: [&str; 8] = [
+    kit::message!("None"),
+    kit::message!("Cold press"),
+    kit::message!("Hot press"),
+    kit::message!("Rough"),
+    kit::message!("Canvas"),
+    kit::message!("Laid"),
+    kit::message!("Your own"),
+    kit::message!("Textures"),
+];
+const COLOUR_NAMES: [&str; 7] = [
+    kit::message!("Background"),
+    kit::message!("White"),
+    kit::message!("Cream"),
+    kit::message!("Ivory"),
+    kit::message!("Grey"),
+    kit::message!("Kraft"),
+    kit::message!("Black"),
+];
 
 /// The app's functions that set one of the plugin's own controls (interface 12) and show its panel.
 #[cfg(target_arch = "wasm32")]
@@ -243,30 +260,35 @@ fn panel() -> (kit::app::Panel, Vec<Option<(usize, f32)>>) {
     let step = |at: usize| (CONTROLS.get(at) + 0.5) as usize;
     let shown = |at: usize| (CONTROLS.get(at) * 100.0).round();
     let mut sets = vec![Some((KIND, 1.0)), Some((COLOUR, 1.0)), Some((OWN_COLOUR, 1.0))];
-    let mut panel = kit::app::Panel::new("Paper").choice("Paper", &PAPERS, step(KIND).min(PAPERS.len() - 1));
+    let mut panel = kit::app::Panel::new(kit::message!("Paper")).choice(
+        kit::message!("Paper"),
+        &PAPERS,
+        step(KIND).min(PAPERS.len() - 1),
+    );
     // the texture picked, under the Paper while it is Textures
     if step(KIND) as u32 == TEXTURES_STEP {
         panel = panel.text(TEXTURE_ROW);
         sets.insert(1, None);
     }
     panel = panel
-        .choice("Colour", &COLOUR_NAMES, step(COLOUR).min(COLOUR_NAMES.len() - 1))
-        .switch("A colour of your own", CONTROLS.on(OWN_COLOUR));
+        .choice(kit::message!("Colour"), &COLOUR_NAMES, step(COLOUR).min(COLOUR_NAMES.len() - 1))
+        .switch(kit::message!("A colour of your own"), CONTROLS.on(OWN_COLOUR));
     if CONTROLS.on(OWN_COLOUR) {
         panel = panel
-            .slider("Hue", 0.0, 360.0, 1.0, CONTROLS.get(HUE).round(), "°")
-            .slider("Saturation", 0.0, 100.0, 1.0, shown(SATURATION), "%")
-            .slider("Brightness", 0.0, 100.0, 1.0, shown(BRIGHTNESS), "%");
+            .slider(kit::message!("Hue"), 0.0, 360.0, 1.0, CONTROLS.get(HUE).round(), "°")
+            .slider(kit::message!("Saturation"), 0.0, 100.0, 1.0, shown(SATURATION), "%")
+            .slider(kit::message!("Brightness"), 0.0, 100.0, 1.0, shown(BRIGHTNESS), "%");
         sets.extend([Some((HUE, 1.0)), Some((SATURATION, 0.01)), Some((BRIGHTNESS, 0.01))]);
     }
     panel = panel
-        .slider("Grain", 0.0, 100.0, 5.0, shown(GRAIN), "%")
-        .slider("Tooth", 0.0, 100.0, 5.0, shown(TOOTH), "%")
-        .slider("Grain size", 50.0, 400.0, 25.0, shown(SIZE), "%")
-        .slider("Texture under the art", 0.0, 100.0, 5.0, shown(SHOWN), "%");
+        .slider(kit::message!("Grain"), 0.0, 100.0, 5.0, shown(GRAIN), "%")
+        .slider(kit::message!("Tooth"), 0.0, 100.0, 5.0, shown(TOOTH), "%")
+        .slider(kit::message!("Grain size"), 50.0, 400.0, 25.0, shown(SIZE), "%")
+        .slider(kit::message!("Texture under the art"), 0.0, 100.0, 5.0, shown(SHOWN), "%");
     sets.extend([Some((GRAIN, 0.01)), Some((TOOTH, 0.01)), Some((SIZE, 0.01)), Some((SHOWN, 0.01))]);
     if step(KIND) as u32 == OWN_STEP && !CONTROLS.on(PICTURE) {
-        panel = panel.text("Pick the picture for Your own paper on the Infinite Plugins card, under Paper.");
+        panel =
+            panel.text(kit::message!("Pick the picture for Your own paper on the Infinite Plugins card, under Paper."));
         sets.push(None);
     }
     (panel, sets)

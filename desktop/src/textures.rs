@@ -4,6 +4,8 @@
 //! click chooses one; a right click on one of the plugin's pictures offers to delete it (its file
 //! control cleared).
 
+use procraft_core::tr;
+
 use crate::scroll::ScrollArea;
 use std::sync::OnceLock;
 
@@ -59,7 +61,7 @@ pub fn chosen_name(plugins: &Plugins, control: &PluginTexture) -> String {
             own.and_then(|key| picked_name(plugins, key))
         }
     };
-    named.unwrap_or_else(|| "None".to_owned())
+    named.unwrap_or_else(|| tr("None").to_owned())
 }
 
 /// The sheet, while open: the control it picks for, the grains' pictures, and the plugin's own
@@ -128,13 +130,14 @@ impl Textures {
             ui.painter(),
             pos2(head.left(), head.center().y),
             Align2::LEFT_CENTER,
-            "Textures",
+            tr("Textures"),
             32.0,
             Weight::Bold,
             argb(TITLE),
         );
         let cancel_at = pos2(head.right(), head.center().y);
-        let cancel = text(ui.painter(), cancel_at, Align2::RIGHT_CENTER, "Cancel", 17.0, Weight::Regular, argb(DIM));
+        let cancel =
+            text(ui.painter(), cancel_at, Align2::RIGHT_CENTER, tr("Cancel"), 17.0, Weight::Regular, argb(DIM));
         if ui.interact(cancel.expand(8.0), ui.scope_id().with("textures cancel"), Sense::click()).clicked() {
             return (true, false);
         }
@@ -238,7 +241,7 @@ impl Textures {
                     plugins.set_texture(control.key.clone(), -1 - k as i32);
                     return (true, true);
                 }
-                crate::files::say("This picture couldn't be used. Pick a PNG or a JPEG.");
+                crate::files::say(tr("This picture couldn't be used. Pick a PNG or a JPEG."));
             }
         }
         if let Some(value) = chosen {
@@ -251,7 +254,7 @@ impl Textures {
             ui.painter().rect_filled(offer, 12, argb(SHEET));
             ui.painter().rect_stroke(offer, 12, Stroke::new(1.0, argb(EDGE)), egui::StrokeKind::Inside);
             let ink = Color32::from_rgb(0xFF, 0x45, 0x3A);
-            text(ui.painter(), offer.center(), Align2::CENTER_CENTER, "Delete picture", 17.0, Weight::Regular, ink);
+            text(ui.painter(), offer.center(), Align2::CENTER_CENTER, tr("Delete picture"), 17.0, Weight::Regular, ink);
             let response = ui.interact(offer, ui.scope_id().with("texture delete"), Sense::click());
             if response.clicked() {
                 self.deleting = None;

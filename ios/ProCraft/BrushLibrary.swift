@@ -407,10 +407,10 @@ struct BrushLibrary: View {
                     // with the current brush
                     HStack(spacing: 4) {
                         if model.canCombinePicked {
-                            pickedAction("Combine", width: 80) { model.combinePicked() }
+                            pickedAction(tr("Combine"), width: 80) { model.combinePicked() }
                         }
-                        pickedAction("Delete", width: 63) {
-                            model.question = Question(title: "Delete these brushes?") { model.deletePickedBrushes() }
+                        pickedAction(tr("Delete"), width: 63) {
+                            model.question = Question(title: tr("Delete these brushes?")) { model.deletePickedBrushes() }
                         }
                     }
                     .padding(.top, 16)
@@ -540,7 +540,7 @@ private struct LibrarySearch: View {
             .frame(width: 41, height: 40)
             ZStack(alignment: .leading) {
                 if ui.query.isEmpty {
-                    Text(verbatim: "Search")
+                    Text(verbatim: tr("Search"))
                         .font(.system(size: 17))
                         .foregroundStyle(searchHint)
                         .lineLimit(1)
@@ -591,7 +591,7 @@ private struct SearchResults: View {
         let wanted = query.trimmingCharacters(in: .whitespaces)
         let found = wanted.isEmpty ? [] : model.brushSets.flatMap(\.brushes).filter { $0.name.localizedCaseInsensitiveContains(wanted) }
         if found.isEmpty {
-            Text(verbatim: "No results")
+            Text(verbatim: tr("No results"))
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(Pc.panelTitle)
                 .padding(.top, 24)
@@ -1040,7 +1040,7 @@ private struct RecentRow: View {
         HStack(spacing: 0) {
             PcIconView(PcIcons.recentSet, size: 40, color: ink)
                 .padding(.leading, 4)
-            Text(verbatim: "Recent")
+            Text(verbatim: tr("Recent"))
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(ink)
                 .lineLimit(1)
@@ -1327,18 +1327,18 @@ private struct BrushRow: View {
         let model = model
         if model.shownSet == CanvasModel.recentSet {
             return [
-                SwipeAction(icon: PcIcons.swipeFind, label: "Find") { model.findBrush(b) },
+                SwipeAction(icon: PcIcons.swipeFind, label: tr("Find")) { model.findBrush(b) },
                 pinned
-                    ? SwipeAction(icon: PcIcons.swipeUnpin, label: "Unpin") { model.pinRecentBrush(b, pinned: false) }
-                    : SwipeAction(icon: PcIcons.swipePin, label: "Pin") { model.pinRecentBrush(b, pinned: true) },
-                SwipeAction(icon: PcIcons.swipeClear, label: "Clear") { model.clearRecentBrush(b) },
+                    ? SwipeAction(icon: PcIcons.swipeUnpin, label: tr("Unpin")) { model.pinRecentBrush(b, pinned: false) }
+                    : SwipeAction(icon: PcIcons.swipePin, label: tr("Pin")) { model.pinRecentBrush(b, pinned: true) },
+                SwipeAction(icon: PcIcons.swipeClear, label: tr("Clear")) { model.clearRecentBrush(b) },
             ]
         }
         return [
-            SwipeAction(icon: PcIcons.swipeShare, label: "Share") { model.shareBrush(b) },
-            SwipeAction(icon: PcIcons.swipeDuplicate, label: "Duplicate") { model.duplicateBrush(b) },
-            SwipeAction(icon: PcIcons.swipeTrash, label: "Delete", fill: swipeDelete, ink: .white) {
-                model.question = Question(title: "Delete this brush?") { model.deleteBrush(b) }
+            SwipeAction(icon: PcIcons.swipeShare, label: tr("Share")) { model.shareBrush(b) },
+            SwipeAction(icon: PcIcons.swipeDuplicate, label: tr("Duplicate")) { model.duplicateBrush(b) },
+            SwipeAction(icon: PcIcons.swipeTrash, label: tr("Delete"), fill: swipeDelete, ink: .white) {
+                model.question = Question(title: tr("Delete this brush?")) { model.deleteBrush(b) }
             },
         ]
     }
@@ -1575,7 +1575,7 @@ private struct LibraryMenus: View {
                 MenuDismissal { closeAll() }
                 let at = beside(frame, height: 65)
                 GlassMenu {
-                    MenuRow(icon: PcIcons.menuClear, label: "Clear") {
+                    MenuRow(icon: PcIcons.menuClear, label: tr("Clear")) {
                         closeAll()
                         model.clearRecentBrushes()
                     }
@@ -1618,39 +1618,39 @@ private struct LibraryMenus: View {
         let at = kept(fits ? above : CGPoint(x: frame.minX, y: frame.maxY), CGSize(width: glassMenuWidth, height: height), below: menuTop)
         return GlassMenu(overPanel: true) {
             if ask.recent {
-                MenuRow(icon: PcIcons.swipeFind, label: "Find", iconSize: 26) {
+                MenuRow(icon: PcIcons.swipeFind, label: tr("Find"), iconSize: 26) {
                     closeAll()
                     model.findBrush(b)
                 }
-                MenuRow(icon: ask.pinned ? PcIcons.swipeUnpin : PcIcons.swipePin, label: ask.pinned ? "Unpin" : "Pin", iconSize: 26) {
+                MenuRow(icon: ask.pinned ? PcIcons.swipeUnpin : PcIcons.swipePin, label: ask.pinned ? tr("Unpin") : tr("Pin"), iconSize: 26) {
                     closeAll()
                     model.pinRecentBrush(b, pinned: !ask.pinned)
                 }
             } else {
-                MenuRow(icon: PcIcons.menuRename, label: "Rename") {
+                MenuRow(icon: PcIcons.menuRename, label: tr("Rename")) {
                     closeAll()
                     model.renamingBrush = CanvasModel.brushKey(b)
                 }
-                MenuRow(icon: PcIcons.menuDuplicate, label: "Duplicate") {
+                MenuRow(icon: PcIcons.menuDuplicate, label: tr("Duplicate")) {
                     closeAll()
                     model.duplicateBrush(b)
                 }
             }
             MenuLine()
-            MenuRow(icon: PcIcons.menuShare, label: "Share") {
+            MenuRow(icon: PcIcons.menuShare, label: tr("Share")) {
                 closeAll()
                 model.shareBrush(b)
             }
             MenuLine()
             if ask.recent {
-                MenuRow(icon: PcIcons.menuClear, label: "Clear") {
+                MenuRow(icon: PcIcons.menuClear, label: tr("Clear")) {
                     closeAll()
                     model.clearRecentBrush(b)
                 }
             } else {
-                MenuRow(icon: PcIcons.menuTrash, label: "Delete", ink: Pc.menuDanger) {
+                MenuRow(icon: PcIcons.menuTrash, label: tr("Delete"), ink: Pc.menuDanger) {
                     closeAll()
-                    model.question = Question(title: "Delete this brush?") { model.deleteBrush(b) }
+                    model.question = Question(title: tr("Delete this brush?")) { model.deleteBrush(b) }
                 }
             }
         }
@@ -1669,17 +1669,17 @@ private struct LibraryMenus: View {
         return GlassMenu(overPanel: true) {
             // the Recent set holds no brushes of its own to add one to
             if !recent {
-                MenuRow(icon: PcIcons.menuNewBrush, label: "Create new brush") {
+                MenuRow(icon: PcIcons.menuNewBrush, label: tr("Create new brush")) {
                     closeAll()
                     model.newBrush()
                 }
             }
-            MenuRow(icon: PcIcons.menuNewSet, label: "Create new set") {
+            MenuRow(icon: PcIcons.menuNewSet, label: tr("Create new set")) {
                 closeAll()
                 model.newBrushSet()
             }
             MenuLine(gap: 11)
-            MenuRow(icon: PcIcons.menuFolder, label: "Import from Files") {
+            MenuRow(icon: PcIcons.menuFolder, label: tr("Import from Files")) {
                 closeAll()
                 ui.importing = true
             }
@@ -1696,27 +1696,27 @@ private struct LibraryMenus: View {
         let height: CGFloat = 14 + 160 + 21 + (canDelete ? 61 : 0)
         let at = beside(frame, height: height)
         GlassMenu {
-            MenuRow(icon: PcIcons.menuRename, label: "Rename") {
+            MenuRow(icon: PcIcons.menuRename, label: tr("Rename")) {
                 closeAll()
                 model.renamingSet = i
             }
-            MenuRow(icon: PcIcons.menuDuplicate, label: "Duplicate") {
+            MenuRow(icon: PcIcons.menuDuplicate, label: tr("Duplicate")) {
                 closeAll()
                 model.duplicateBrushSet(i)
             }
-            MenuRow(icon: model.setIcon(set), label: "Customize icon", trailing: PcIcons.menuChevron) {
+            MenuRow(icon: model.setIcon(set), label: tr("Customize icon"), trailing: PcIcons.menuChevron) {
                 withAnimation(Motion.menuOpen) { ui.iconPicker.toggle() }
             }
             MenuLine()
-            MenuRow(icon: PcIcons.menuShare, label: "Share") {
+            MenuRow(icon: PcIcons.menuShare, label: tr("Share")) {
                 closeAll()
                 model.shareBrush(nil)
             }
             if canDelete {
                 MenuLine()
-                MenuRow(icon: PcIcons.menuTrash, label: "Delete", ink: Pc.menuDanger) {
+                MenuRow(icon: PcIcons.menuTrash, label: tr("Delete"), ink: Pc.menuDanger) {
                     closeAll()
-                    model.question = Question(title: "Delete this set and its brushes?") { model.deleteBrushSet(i) }
+                    model.question = Question(title: tr("Delete this set and its brushes?")) { model.deleteBrushSet(i) }
                 }
             }
         }

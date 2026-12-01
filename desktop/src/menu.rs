@@ -8,7 +8,7 @@ use egui::emath::TSTransform;
 use egui::{Align2, Id, LayerId, Order, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 use crate::icons;
-use crate::look::{Look, Themed, Weight, argb, cubic_bezier, text};
+use crate::look::{Look, Themed, Weight, argb, cubic_bezier, text, text_width};
 
 /// How long a menu takes to open or close, seconds.
 const MENU_TIME: f32 = 0.3;
@@ -233,7 +233,12 @@ pub fn option(
     } else {
         argb(INK)
     };
-    text(ui.painter(), pos2(row.left() + 19.0, row.center().y), Align2::LEFT_CENTER, label, 17.0, Weight::Regular, ink);
+    let tail = if checked { 38.0 } else { 16.0 };
+    let room = row.width() - 19.0 - tail;
+    let width = text_width(ui.painter(), label, 17.0, Weight::Regular);
+    let size = (17.0 * room / width.max(room)).max(12.0);
+    let painter = ui.painter().with_clip_rect(row.with_max_x(row.right() - tail));
+    text(&painter, pos2(row.left() + 19.0, row.center().y), Align2::LEFT_CENTER, label, size, Weight::Regular, ink);
     if checked {
         look.icon(ui, &icons::TICK, pos2(row.right() - 16.0 - 9.0, row.center().y), 18.0, ink);
     }
@@ -295,7 +300,7 @@ pub fn entries(ui: &Ui, look: &mut Look, rect: Rect, entries: &[Entry]) -> Optio
                     ui.painter(),
                     pos2(row.left() + 52.0, row.center().y),
                     Align2::LEFT_CENTER,
-                    label,
+                    procraft_core::tr(label),
                     18.0,
                     Weight::Regular,
                     ink,

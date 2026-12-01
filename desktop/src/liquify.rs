@@ -4,6 +4,8 @@
 //! sliders over the way (its list in a popover), Adjust and Reset. Adjust's popover takes back
 //! some of what it did. The touches liquify (touch.rs); the values are the core's (adjusting.rs).
 
+use procraft_core::tr;
+
 use egui::{Align2, Color32, Id, Order, Rect, Sense, Ui, pos2, vec2};
 use procraft_core::{AdjustShown, CanvasSession, LiquifyKind};
 
@@ -24,22 +26,26 @@ const WIDE: (f32, f32) = (1093.0, 162.0);
 const UPRIGHT: (f32, f32) = (654.0, 200.0);
 
 const KINDS: [(LiquifyKind, &str, &Icon); 8] = [
-    (LiquifyKind::Push, "Push", &icons::LIQUIFY_PUSH),
-    (LiquifyKind::TwirlRight, "Twirl Right", &icons::LIQUIFY_TWIRL_RIGHT),
-    (LiquifyKind::TwirlLeft, "Twirl Left", &icons::LIQUIFY_TWIRL_LEFT),
-    (LiquifyKind::Pinch, "Pinch", &icons::LIQUIFY_PINCH),
-    (LiquifyKind::Expand, "Expand", &icons::LIQUIFY_EXPAND),
-    (LiquifyKind::Crystals, "Crystals", &icons::LIQUIFY_CRYSTALS),
-    (LiquifyKind::Edge, "Edge", &icons::LIQUIFY_EDGE),
-    (LiquifyKind::Reconstruct, "Reconstruct", &icons::LIQUIFY_RECONSTRUCT),
+    (LiquifyKind::Push, procraft_core::message!("Push"), &icons::LIQUIFY_PUSH),
+    (LiquifyKind::TwirlRight, procraft_core::message!("Twirl Right"), &icons::LIQUIFY_TWIRL_RIGHT),
+    (LiquifyKind::TwirlLeft, procraft_core::message!("Twirl Left"), &icons::LIQUIFY_TWIRL_LEFT),
+    (LiquifyKind::Pinch, procraft_core::message!("Pinch"), &icons::LIQUIFY_PINCH),
+    (LiquifyKind::Expand, procraft_core::message!("Expand"), &icons::LIQUIFY_EXPAND),
+    (LiquifyKind::Crystals, procraft_core::message!("Crystals"), &icons::LIQUIFY_CRYSTALS),
+    (LiquifyKind::Edge, procraft_core::message!("Edge"), &icons::LIQUIFY_EDGE),
+    (LiquifyKind::Reconstruct, procraft_core::message!("Reconstruct"), &icons::LIQUIFY_RECONSTRUCT),
 ];
-const SLIDERS: [(&str, Option<&str>); 4] =
-    [("Size", None), ("Pressure", None), ("Distortion", Some("None")), ("Momentum", Some("None"))];
+const SLIDERS: [(&str, Option<&str>); 4] = [
+    (procraft_core::message!("Size"), None),
+    (procraft_core::message!("Pressure"), None),
+    (procraft_core::message!("Distortion"), Some(procraft_core::message!("None"))),
+    (procraft_core::message!("Momentum"), Some(procraft_core::message!("None"))),
+];
 
 /// A slider's value as shown: Max at all, `none` (if any) at nothing, else a percentage.
 fn percent(v: f32, none: Option<&str>) -> String {
     if v >= 1.0 {
-        "Max".into()
+        tr("Max").into()
     } else if let (true, Some(none)) = (v <= 0.0, none) {
         none.into()
     } else {
@@ -106,16 +112,27 @@ impl Liquify {
         let top = rect.top() + 28.0;
         for (k, &(kind, label, glyph)) in KINDS.iter().enumerate() {
             let ink = if shown.liquify_kind == kind { pc::ACCENT.into() } else { IDLE };
-            if button(ui, look, pos2(left + 94.0 * k as f32, top), glyph, label, ink, LABEL, 24.0, true) {
+            if button(ui, look, pos2(left + 94.0 * k as f32, top), glyph, tr(label), ink, LABEL, 24.0, true) {
                 session.adjustment_liquify_kind(kind);
                 self.popup = Popup::None;
             }
         }
         let (ink, words) = if can_adjust { (IDLE, LABEL) } else { (DIM, DIM) };
-        if button(ui, look, pos2(left + 94.0 * 8.0, top), &icons::ADJUST_KNOB, "Adjust", ink, words, 39.5, can_adjust) {
+        if button(
+            ui,
+            look,
+            pos2(left + 94.0 * 8.0, top),
+            &icons::ADJUST_KNOB,
+            tr("Adjust"),
+            ink,
+            words,
+            39.5,
+            can_adjust,
+        ) {
             self.popup = if self.popup == Popup::Adjust { Popup::None } else { Popup::Adjust };
         }
-        if button(ui, look, pos2(left + 94.0 * 9.0, top), &icons::PIE_RESET, "Reset", ink, words, 23.0, can_adjust) {
+        if button(ui, look, pos2(left + 94.0 * 9.0, top), &icons::PIE_RESET, tr("Reset"), ink, words, 23.0, can_adjust)
+        {
             session.adjustment_liquify_reset();
             self.popup = Popup::None;
         }
@@ -126,7 +143,7 @@ impl Liquify {
                 vec2(each, 59.0),
             );
             let v = shown.liquify.get(i).copied().unwrap_or(0.0);
-            if let Some(v) = menu_slider(ui, row, label, v, &percent(v, *none)) {
+            if let Some(v) = menu_slider(ui, row, tr(label), v, &percent(v, none.map(tr))) {
                 session.adjustment_liquify_value(i as u32, v);
             }
         }
@@ -141,7 +158,7 @@ impl Liquify {
             let top = inner.top() + row as f32 * (59.0 + 5.0);
             let r = Rect::from_min_size(pos2(inner.left() + col as f32 * (each + 20.0), top), vec2(each, 59.0));
             let v = shown.liquify.get(i).copied().unwrap_or(0.0);
-            if let Some(v) = menu_slider(ui, r, label, v, &percent(v, *none)) {
+            if let Some(v) = menu_slider(ui, r, tr(label), v, &percent(v, none.map(tr))) {
                 session.adjustment_liquify_value(i as u32, v);
             }
         }
@@ -149,7 +166,7 @@ impl Liquify {
         let cell =
             |k: f32| Rect::from_min_size(pos2(inner.left() + k * (w + 8.0), inner.bottom() - 40.0), vec2(w, 40.0));
         let can_adjust = shown.liquified;
-        let name = KINDS.iter().find(|k| k.0 == shown.liquify_kind).map_or("", |k| k.1);
+        let name = KINDS.iter().find(|k| k.0 == shown.liquify_kind).map_or("", |k| tr(k.1));
         let way = cell(0.0);
         ui.painter().rect_filled(way, 20, argb(PANEL_BUTTON));
         text(ui.painter(), way.center(), Align2::CENTER_CENTER, name, 15.0, Weight::Regular, argb(MENU_TEXT));
@@ -159,11 +176,12 @@ impl Liquify {
         let fill = if can_adjust { argb(PANEL_BUTTON) } else { argb(PANEL_BUTTON).gamma_multiply(0.5) };
         let tint = if can_adjust { argb(MENU_TEXT) } else { argb(DIM) };
         for (k, glyph, size, gap, label) in
-            [(1.0, &icons::ADJUST_KNOB, 39.5, 2.0, "Adjust"), (2.0, &icons::PIE_RESET, 23.0, 2.5, "Reset")]
+            [(1.0, &icons::ADJUST_KNOB, 39.5, 2.0, tr("Adjust")), (2.0, &icons::PIE_RESET, 23.0, 2.5, tr("Reset"))]
         {
             let b = cell(k);
             ui.painter().rect_filled(b, 20, fill);
-            let words = ui.painter().layout_no_wrap(label.into(), Weight::Regular.font(15.0), tint).size().x;
+            let words =
+                crate::look::layout_no_wrap(ui.painter(), label.into(), Weight::Regular.font(15.0), tint).size().x;
             let left = b.center().x - (size + gap + words) / 2.0;
             look.icon(ui, glyph, pos2(left + size / 2.0, b.center().y), size, tint);
             text(
@@ -201,7 +219,7 @@ impl Liquify {
         egui::Area::new(Id::unique("liquify kinds")).fixed_pos(rect.min).order(Order::Tooltip).show(ctx, |ui| {
             popover_frame(ui, rect, tip_x, tip_y);
             let inner = rect.shrink(10.0);
-            menu_title(ui, inner, "Liquify Mode");
+            menu_title(ui, inner, tr("Liquify Mode"));
             let group =
                 Rect::from_min_size(pos2(inner.left(), inner.top() + 50.0), vec2(inner.width(), 8.0 * 44.0 + 7.0));
             ui.painter().rect_filled(group, 13, argb(MENU_GROUP));
@@ -226,7 +244,7 @@ impl Liquify {
                     ui.painter(),
                     pos2(row.left() + 16.0, row.center().y),
                     Align2::LEFT_CENTER,
-                    label,
+                    tr(label),
                     17.0,
                     Weight::Regular,
                     ink,
@@ -262,13 +280,13 @@ impl Liquify {
         egui::Area::new(Id::unique("liquify adjust")).fixed_pos(rect.min).order(Order::Tooltip).show(ctx, |ui| {
             popover_frame(ui, rect, tip_x, tip_y);
             let inner = rect.shrink(10.0);
-            menu_title(ui, inner, "Strength");
+            menu_title(ui, inner, tr("Strength"));
             let group = Rect::from_min_size(pos2(inner.left(), inner.top() + 44.0), vec2(inner.width(), 59.0 + 16.0));
             ui.painter().rect_filled(group, 13, argb(MENU_GROUP));
             let row = Rect::from_min_size(group.min + vec2(0.0, 8.0), vec2(group.width(), 59.0));
             let amount = shown.liquify_amount;
             let label = percent(amount, None);
-            let (v, let_go) = menu_slider_let_go(ui, row, "Amount", amount, &label);
+            let (v, let_go) = menu_slider_let_go(ui, row, tr("Amount"), amount, &label);
             if let Some(v) = v {
                 session.adjustment_liquify_amount(v);
             }

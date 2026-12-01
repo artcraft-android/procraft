@@ -79,7 +79,7 @@ pub fn show_in(
             .iter()
             .map(|(label, chosen)| {
                 let ink = if *chosen { argb(CHOSEN) } else { argb(BUTTON) };
-                ui.painter().layout_no_wrap((*label).to_owned(), Weight::Regular.font(17.0), ink)
+                crate::look::layout_no_wrap(ui.painter(), (*label).to_owned(), Weight::Regular.font(17.0), ink)
             })
             .collect();
         let width: f32 = galleys.iter().map(|g| g.size().x + 26.0).sum();
@@ -92,7 +92,12 @@ pub fn show_in(
             if *chosen {
                 ui.painter().rect_filled(button, 21.5, argb(CHOSEN_FILL));
             }
-            ui.painter().galley(button.center() - galley.size() / 2.0, galley.clone(), Color32::WHITE);
+            crate::look::draw_layout(
+                ui.painter(),
+                button.center() - galley.size() / 2.0,
+                galley.clone(),
+                Color32::WHITE,
+            );
             if ui.interact(button, ui.scope_id().with(("tool button", i)), Sense::click()).clicked() {
                 tapped = Some(Tapped::Button(i));
             }

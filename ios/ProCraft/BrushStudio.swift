@@ -148,9 +148,9 @@ struct BrushStudio: View {
                 // Uncombine, asking first
                 AlertView(
                     content: studio.uncombineAsking ? AlertContent(
-                        title: "Uncombine these brushes?",
-                        message: "The pair becomes two brushes again, side by side in the set. It can't be undone.",
-                        action: "Uncombine",
+                        title: tr("Uncombine these brushes?"),
+                        message: tr("The pair becomes two brushes again, side by side in the set. It can't be undone."),
+                        action: tr("Uncombine"),
                         icon: PcIcons.alertQuestion,
                         destructive: false
                     ) : nil,
@@ -226,7 +226,7 @@ private struct StudioPagesCard: View {
         let settings = AppSettings.shared
         let shape = RoundedRectangle(cornerRadius: 20, style: .circular)
         VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: "Brush Studio")
+            Text(verbatim: tr("Brush Studio"))
                 .font(.system(size: 23, weight: .bold))
                 .foregroundStyle(StudioInk.cardTitle)
                 .lineLimit(1)
@@ -243,7 +243,7 @@ private struct StudioPagesCard: View {
                         HStack(spacing: 0) {
                             PcIconView(tab.icon, size: tab.iconSize, color: on ? .white : StudioInk.tabIcon)
                                 .frame(width: 52)
-                            Text(verbatim: tab.name)
+                            Text(verbatim: tr(tab.name))
                                 .font(.system(size: 15.5))
                                 .foregroundStyle(on ? Color.white : StudioInk.pageInk)
                                 .lineLimit(1)
@@ -351,7 +351,7 @@ private struct PartCards: View {
     var body: some View {
         let edge: CGFloat = landscape ? 0 : 8
         let shape = RoundedRectangle(cornerRadius: 12 + edge, style: .circular)
-        let name = studio.combineModes.first { Int($0.id) == studio.combineMode }?.name ?? ""
+        let name = studio.combineModes.first { Int($0.id) == studio.combineMode }?.label ?? ""
         ZStack(alignment: .topLeading) {
             Color.clear
                 .contentShape(Rectangle())
@@ -359,7 +359,7 @@ private struct PartCards: View {
             VStack(spacing: partGap) {
                 PartCard(studio: studio, second: false)
                 HStack(spacing: 0) {
-                    Text(verbatim: "Combine Mode")
+                    Text(verbatim: tr("Combine Mode"))
                         .font(.system(size: 17))
                         .foregroundStyle(StudioInk.dim)
                         .lineLimit(1)
@@ -421,7 +421,7 @@ private struct PartCard: View {
                     .padding(.vertical, 20)
                     .frame(width: partCardWidth, height: partCardHeight)
             }
-            Text(verbatim: second ? "Secondary" : "Primary")
+            Text(verbatim: second ? tr("Secondary") : tr("Primary"))
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(on ? Color.white : StudioInk.pageInk)
                 .lineLimit(1)
@@ -475,7 +475,7 @@ private struct UncombineCallout: View {
             Color.clear
                 .contentShape(Rectangle())
                 .onTapGesture { ui.callout = nil }
-            Text(verbatim: "Uncombine")
+            Text(verbatim: tr("Uncombine"))
                 .font(.system(size: 15))
                 .foregroundStyle(StudioInk.calloutInk)
                 .lineLimit(1)
@@ -513,7 +513,7 @@ private struct StudioPad: View {
             }
             HStack(spacing: 6) {
                 PcIconView(PcIcons.studioPad, size: 26, color: StudioInk.buttonInk)
-                Text(verbatim: "Drawing Pad")
+                Text(verbatim: tr("Drawing Pad"))
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(StudioInk.buttonInk)
                     .lineLimit(1)
@@ -537,7 +537,7 @@ private struct StudioPad: View {
             HStack(spacing: 13) {
                 // a plugin's: the brush set at random
                 if studio.randomises {
-                    Text(verbatim: "Randomise")
+                    Text(verbatim: tr("Randomise"))
                         .font(.system(size: 17))
                         .foregroundStyle(StudioInk.buttonInk)
                         .lineLimit(1)
@@ -548,7 +548,7 @@ private struct StudioPad: View {
                         .contentShape(Capsule())
                         .onTapGesture { studio.randomise() }
                 }
-                Text(verbatim: "Cancel")
+                Text(verbatim: tr("Cancel"))
                     .font(.system(size: 17))
                     .foregroundStyle(StudioInk.buttonInk)
                     .lineLimit(1)
@@ -834,14 +834,14 @@ private struct PadMenu: View {
         let arrowX = min(max(studio.padButtonCentre + Pc.arrowShift - left, corner + Pc.arrowHeight), 320 - corner - Pc.arrowHeight)
         let size = studio.value("preview_size")
         VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: "Settings")
+            Text(verbatim: tr("Settings"))
                 .font(.system(size: 22, weight: .bold))
                 .foregroundStyle(ink)
                 .lineLimit(1)
                 .padding(.leading, 12)
             Color.clear.frame(height: 28.5)
             HStack(spacing: 0) {
-                Text(verbatim: "Preview size")
+                Text(verbatim: tr("Preview size"))
                 Spacer(minLength: 0)
                 Text(verbatim: "\(wholeNumber(size * 100))%")
             }
@@ -883,7 +883,7 @@ private struct PadMenu: View {
                     .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44, alignment: .leading)
                 rule.frame(height: ruleThick)
                 HStack(spacing: 0) {
-                    Text(verbatim: "3D preview")
+                    Text(verbatim: tr("3D preview"))
                         .font(.system(size: 17))
                         .foregroundStyle(ink)
                         .lineLimit(1)
@@ -899,9 +899,9 @@ private struct PadMenu: View {
             .background(RoundedRectangle(cornerRadius: 16, style: .circular).fill(group))
             Color.clear.frame(height: 10)
             VStack(spacing: 0) {
-                row("Clear drawing pad", height: 40) { studio.clearPad() }
+                row(tr("Clear drawing pad"), height: 40) { studio.clearPad() }
                 rule.frame(height: ruleThick)
-                row("Reset all brush settings", height: 40) { studio.reset() }
+                row(tr("Reset all brush settings"), height: 40) { studio.reset() }
             }
             .background(RoundedRectangle(cornerRadius: 16, style: .circular).fill(group))
         }

@@ -17,10 +17,10 @@ enum SelectionKind: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .automatic: "Automatic"
-        case .freehand: "Freehand"
-        case .rectangle: "Rectangle"
-        case .ellipse: "Ellipse"
+        case .automatic: tr("Automatic")
+        case .freehand: tr("Freehand")
+        case .rectangle: tr("Rectangle")
+        case .ellipse: tr("Ellipse")
         }
     }
 
@@ -355,32 +355,32 @@ struct SelectionToolbar: View {
                 }
             }
         } buttons: { w in
-            ToolbarButton(icon: PcIcons.selectAdd, label: "Add", active: !removable || !tool.removes, width: w, iconSize: 44) {
+            ToolbarButton(icon: PcIcons.selectAdd, label: tr("Add"), active: !removable || !tool.removes, width: w, iconSize: 44) {
                 if joins {
                     tool.chooseRemoves(false)
                 }
             }
-            ToolbarButton(icon: PcIcons.selectRemove, label: "Remove", active: removable && tool.removes, enabled: removable, width: w, iconSize: 44) {
+            ToolbarButton(icon: PcIcons.selectRemove, label: tr("Remove"), active: removable && tool.removes, enabled: removable, width: w, iconSize: 44) {
                 tool.chooseRemoves(true)
             }
-            ToolbarButton(icon: PcIcons.invert, label: "Invert", enabled: has, width: w, iconSize: 44) { tool.invert() }
-            ToolbarButton(icon: PcIcons.selectCopyPaste, label: "Copy & Paste", enabled: has || drawing, width: w, iconSize: 44) {
+            ToolbarButton(icon: PcIcons.invert, label: tr("Invert"), enabled: has, width: w, iconSize: 44) { tool.invert() }
+            ToolbarButton(icon: PcIcons.selectCopyPaste, label: tr("Copy & Paste"), enabled: has || drawing, width: w, iconSize: 44) {
                 tool.copyToLayer()
             }
-            ToolbarButton(icon: PcIcons.feather, label: "Feather", active: tool.popup == .feather, enabled: has || drawing, width: w, iconSize: 44) {
+            ToolbarButton(icon: PcIcons.feather, label: tr("Feather"), active: tool.popup == .feather, enabled: has || drawing, width: w, iconSize: 44) {
                 tool.openPopup(.feather)
             }
-            ToolbarButton(icon: PcIcons.saveLoad, label: "Save & Load", active: tool.popup == .saved, enabled: has || drawing, width: w, iconSize: 44) {
+            ToolbarButton(icon: PcIcons.saveLoad, label: tr("Save & Load"), active: tool.popup == .saved, enabled: has || drawing, width: w, iconSize: 44) {
                 tool.openPopup(.saved)
             }
-            ToolbarButton(icon: PcIcons.colorFill, label: "Color Fill", active: tool.colorFill, width: w, iconSize: 37) { tool.toggleColorFill() }
+            ToolbarButton(icon: PcIcons.colorFill, label: tr("Color Fill"), active: tool.colorFill, width: w, iconSize: 37) { tool.toggleColorFill() }
             // on a model: a selection reaches every surface under it
             if model.scene.open {
-                ToolbarButton(icon: PcIcons.xRay, label: "X-Ray", active: AppSettings.shared.selectionXRay, width: w, iconSize: 44) {
+                ToolbarButton(icon: PcIcons.xRay, label: tr("X-Ray"), active: AppSettings.shared.selectionXRay, width: w, iconSize: 44) {
                     model.scene.toggleXRay()
                 }
             }
-            ToolbarButton(icon: PcIcons.clearSelection, label: "Clear", enabled: has || drawing, width: w, iconSize: 44) { tool.clear() }
+            ToolbarButton(icon: PcIcons.clearSelection, label: tr("Clear"), enabled: has || drawing, width: w, iconSize: 44) { tool.clear() }
         }
     }
 }
@@ -402,13 +402,13 @@ struct SelectionPopover: View {
                 width: width, screenWidth: screen.width
             ) {
                 if tool.popup == .feather {
-                    ToolbarMenuTitle(text: "Feather")
+                    ToolbarMenuTitle(text: tr("Feather"))
                         .padding(.bottom, 4)
                     ToolbarMenuGroup {
                         let amount = tool.featherAmount
                         PanelSlider(
-                            label: "Amount", value: amount,
-                            shown: amount <= 0 ? "None" : "\(wholeNumber(amount * 100))%",
+                            label: tr("Amount"), value: amount,
+                            shown: amount <= 0 ? tr("None") : "\(wholeNumber(amount * 100))%",
                             onChange: { tool.featherTo($0) },
                             onLetGo: { tool.featherLetGo() }
                         )
@@ -433,7 +433,7 @@ private struct SavedSelections: View {
     var body: some View {
         let corner = toolbarMenuCorner
         HStack(spacing: 0) {
-            Text(verbatim: "Selections")
+            Text(verbatim: tr("Selections"))
                 .font(.system(size: 24, weight: .bold))
                 .tracking(-0.015 * 24)
                 .foregroundStyle(ToolbarInk.menuText)
@@ -490,7 +490,7 @@ private struct SavedSelectionRow: View {
         let corner = toolbarMenuCorner
         let x = moved ?? (open ? -savedReveal : 0)
         ZStack(alignment: .trailing) {
-            Text(verbatim: "Delete")
+            Text(verbatim: tr("Delete"))
                 .font(.system(size: 15))
                 .foregroundStyle(Color.white)
                 .lineLimit(1)
@@ -510,7 +510,7 @@ private struct SavedSelectionRow: View {
                 }
                 .frame(width: 64, height: 46)
                 .clipShape(UnevenRoundedRectangle(topLeadingRadius: corner, bottomLeadingRadius: corner, style: .circular))
-                ToolbarMenuLabel(text: "Selection \(index + 1)")
+                ToolbarMenuLabel(text: tr("Selection {0}", index + 1))
                 Spacer(minLength: 0)
             }
             .frame(height: 51)
@@ -600,7 +600,7 @@ struct SelectionOverlay: View {
                     }
                 }
                 if let t = slid?.threshold {
-                    Text(verbatim: "Selection Threshold \(percent(t))")
+                    Text(verbatim: tr("Selection Threshold {0}", percent(t)))
                         .font(.system(size: 14))
                         .foregroundStyle(Pc.messageText)
                         .frame(maxWidth: .infinity, minHeight: 24, maxHeight: 24)

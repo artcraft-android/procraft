@@ -50,16 +50,16 @@ struct CursorPage: View {
     var body: some View {
         let settings = AppSettings.shared
         VStack(alignment: .leading, spacing: 0) {
-            PageHeader(title: "Advanced cursor", onBack: onBack)
+            PageHeader(title: tr("Advanced cursor"), onBack: onBack)
             VStack(alignment: .leading, spacing: 0) {
-                heading("Brush cursor visibility", top: 19)
+                heading(tr("Brush cursor visibility"), top: 19)
                 ChoiceGroup(
-                    choices: ["Show while hovering", "Show while painting", "Show both"],
+                    choices: [tr("Show while hovering"), tr("Show while painting"), tr("Show both")],
                     chosen: settings.cursorShows.rawValue
                 ) { settings.cursorShows = CursorShows(rawValue: $0) ?? .hovering }
-                heading("Brush outline style", top: 33)
+                heading(tr("Brush outline style"), top: 33)
                 ChoiceGroup(
-                    choices: ["High contrast", "Active color", "Per brush"],
+                    choices: [tr("High contrast"), tr("Active color"), tr("Per brush")],
                     chosen: settings.cursorStyle.rawValue
                 ) { settings.cursorStyle = CursorStyle(rawValue: $0) ?? .brush }
             }
@@ -160,7 +160,7 @@ struct PressurePage: View {
     @State private var ui = StudioUi()
 
     private func percent(_ v: Float) -> String {
-        v <= 0 ? "None" : String(format: "%.1f%%", v * 100)
+        v <= 0 ? tr("None") : String(format: "%.1f%%", v * 100)
     }
 
     private func group<Rows: View>(@ViewBuilder _ rows: () -> Rows) -> some View {
@@ -198,20 +198,20 @@ struct PressurePage: View {
         let settings = AppSettings.shared
         VStack(alignment: .leading, spacing: 0) {
             // its title lower than the other pages', as measured
-            PageHeader(title: "Pressure & Smoothing", onBack: onBack)
+            PageHeader(title: tr("Pressure & Smoothing"), onBack: onBack)
                 .padding(.top, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     group {
-                        slide("Stabilization", settings.inputStabilization) { settings.inputStabilization = $0 }
-                        slide("Motion Filtering", settings.inputMotionFiltering) { settings.inputMotionFiltering = $0 }
-                        slide("Motion Filtering Expression", settings.inputMotionExpression) { settings.inputMotionExpression = $0 }
+                        slide(tr("Stabilization"), settings.inputStabilization) { settings.inputStabilization = $0 }
+                        slide(tr("Motion Filtering"), settings.inputMotionFiltering) { settings.inputMotionFiltering = $0 }
+                        slide(tr("Motion Filtering Expression"), settings.inputMotionExpression) { settings.inputMotionExpression = $0 }
                     }
                     Color.clear.frame(height: 15)
                     // with no filtering it has nothing to do
                     group {
                         RowView(row: .toggle(
-                            "Tip Attachment", on: settings.inputTipAttached,
+                            tr("Tip Attachment"), on: settings.inputTipAttached,
                             change: settings.inputMotionFiltering > 0 ? {
                                 settings.inputTipAttached = $0
                                 model.applyInput()
@@ -219,7 +219,7 @@ struct PressurePage: View {
                         ))
                     }
                     Color.clear.frame(height: 17)
-                    Text(verbatim: "App Pressure Sensitivity")
+                    Text(verbatim: tr("App Pressure Sensitivity"))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Pc.slideLabel)
                         .frame(height: 19)
@@ -241,7 +241,7 @@ struct PressurePage: View {
                     .padding(.horizontal, 7)
                     Color.clear.frame(height: 27)
                     group {
-                        Text(verbatim: "Reset all")
+                        Text(verbatim: tr("Reset all"))
                             .font(.system(size: 17))
                             .foregroundStyle(Pc.actionsRow)
                             .padding(.leading, 16)

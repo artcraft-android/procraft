@@ -180,13 +180,13 @@ struct FloatingMenuButton: View {
     var body: some View {
         Menu {
             if let fold = menu.onFold {
-                Button("Fold", action: fold)
+                Button(tr("Fold"), action: fold)
             }
-            Button("Hide", action: menu.onHide)
-            Button(menu.pinned ? "Unpin" : "Pin to Top", action: menu.onPin)
-            Button("Reset Position", action: menu.onReset)
+            Button(tr("Hide"), action: menu.onHide)
+            Button(menu.pinned ? tr("Unpin") : tr("Pin to Top"), action: menu.onPin)
+            Button(tr("Reset Position"), action: menu.onReset)
             if let all = menu.onCollapseAll {
-                Button(menu.anyCollapsed ? "Open All" : "Collapse All", action: all)
+                Button(menu.anyCollapsed ? tr("Open All") : tr("Collapse All"), action: all)
             }
         } label: {
             Canvas { context, size in
@@ -199,7 +199,7 @@ struct FloatingMenuButton: View {
             }
             .frame(width: 40, height: height)
         }
-        .accessibilityLabel("Window")
+        .accessibilityLabel(tr("Window"))
     }
 }
 
@@ -303,7 +303,7 @@ private struct FloatingPanelClose: View {
         .frame(width: 40, height: height)
         .contentShape(Rectangle())
         .onTapGesture(perform: onClose)
-        .accessibilityLabel("Close")
+        .accessibilityLabel(tr("Close"))
         .accessibilityAddTraits(.isButton)
     }
 }
@@ -327,7 +327,7 @@ struct FloatingCorner: View {
         .padding(.trailing, 6)
         .contentShape(Rectangle())
         .modifier(HeldDrag(frame: frame, sizing: true))
-        .accessibilityLabel("Resize")
+        .accessibilityLabel(tr("Resize"))
     }
 }
 
@@ -422,16 +422,16 @@ struct FloatingPanelWindows: View {
 /// A floating piece's name, on its tab.
 func pieceTitle(_ piece: LayoutPiece) -> String {
     switch piece {
-    case .layers: "Layers"
-    case .brushes: "Brush library"
-    case .colours: "Colors"
-    case .actions: "Actions"
-    case .adjustments: "Adjustments"
-    case .adjusting: "Adjustment"
-    case .selection: "Selection"
-    case .transform: "Transform"
-    case .liquify: "Liquify"
-    case .reference: "Reference"
+    case .layers: tr("Layers")
+    case .brushes: tr("Brush library")
+    case .colours: tr("Colors")
+    case .actions: tr("Actions")
+    case .adjustments: tr("Adjustments")
+    case .adjusting: tr("Adjustment")
+    case .selection: tr("Selection")
+    case .transform: tr("Transform")
+    case .liquify: tr("Liquify")
+    case .reference: tr("Reference")
     }
 }
 
@@ -674,7 +674,7 @@ private struct ToolBelt: View {
         let h = CGFloat(upright ? belt.width : belt.height)
         layout {
             if belt.pieces.isEmpty {
-                Text(verbatim: "Tool Belt")
+                Text(verbatim: tr("Tool Belt"))
                     .font(.system(size: 13))
                     .foregroundStyle(Pc.panelTitle.opacity(0.5))
                     .fixedSize()

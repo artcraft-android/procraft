@@ -117,7 +117,7 @@ private final class PickerDelegate: NSObject, UIDocumentPickerDelegate {
         AppLog.info("import", "picked \(urls.count): \(sizes.joined(separator: "; "))")
         FilePicker.ended(self)
         if urls.isEmpty {
-            ImportProblem.tell("The file picker gave no file.")
+            ImportProblem.tell(tr("The file picker gave no file."))
             return
         }
         onPicked(urls)
@@ -142,8 +142,8 @@ enum ImportProblem {
                 return
             }
             let message = reason.map { "\(said)\n\n\($0)" } ?? said
-            let alert = UIAlertController(title: "Couldn't import the file", message: message, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            let alert = UIAlertController(title: tr("Couldn't import the file"), message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: tr("OK"), style: .default))
             top.present(alert, animated: true)
         }
     }

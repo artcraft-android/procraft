@@ -17,7 +17,7 @@ enum RecentArtwork {
     private static let pictureMost = 720
 
     /// Where the picture is worked out and written, off the main thread, one at a time.
-    private static let work = DispatchQueue(label: "recent artwork", qos: .utility)
+    private static let work = DispatchQueue(label: tr("recent artwork"), qos: .utility)
     /// The artwork the kept picture is of, and when it was changed then: kept again only as these
     /// change (only touched on `work`).
     private static var shown: (dir: String, modifiedMs: Int64)?

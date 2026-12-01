@@ -3,6 +3,8 @@
 //! Undo, redo, Zoom and Move (while one is on, a press dragged on the canvas zooms it, up zooming
 //! in about where it started, or moves it), and Fit Canvas. Dragged by its top edge.
 
+use procraft_core::tr;
+
 use egui::{Align2, Color32, Id, Order, Pos2, Rect, Sense, pos2, vec2};
 
 use crate::icons::{self, Icon};
@@ -72,11 +74,11 @@ impl Companion {
                     self.at = Some(keep(at + grab.drag_delta()));
                 }
                 let buttons: [(&Icon, &str, f32, Option<Mode>); 5] = [
-                    (&icons::UNDO, "Undo", 30.0, None),
-                    (&icons::REDO, "Redo", 30.0, None),
-                    (&icons::ZOOM, "Zoom", 22.0, Some(Mode::Zoom)),
-                    (&icons::MOVE_CANVAS, "Move", 22.0, Some(Mode::Move)),
-                    (&icons::FIT_CANVAS, "Fit Canvas", 22.0, None),
+                    (&icons::UNDO, tr("Undo"), 30.0, None),
+                    (&icons::REDO, tr("Redo"), 30.0, None),
+                    (&icons::ZOOM, tr("Zoom"), 22.0, Some(Mode::Zoom)),
+                    (&icons::MOVE_CANVAS, tr("Move"), 22.0, Some(Mode::Move)),
+                    (&icons::FIT_CANVAS, tr("Fit Canvas"), 22.0, None),
                 ];
                 for (k, (icon, label, size, mode)) in buttons.into_iter().enumerate() {
                     let cell = Rect::from_min_size(

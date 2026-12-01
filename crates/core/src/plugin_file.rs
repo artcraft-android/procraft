@@ -24,7 +24,7 @@ const MANIFEST: &str = "craft-extension.json";
 /// The manifest format read here: a newer one may mean anything, so it is refused.
 const SCHEMA: u64 = 1;
 /// What a plugin's code is written to, see [`crate::plugin_run`]: a newer one is refused too.
-const INTERFACE: u32 = 23;
+const INTERFACE: u32 = 24;
 /// The first interface with features (several plugins' worth in one, each a switch of its own).
 const FEATURES_FROM: u32 = 16;
 /// The interface filter layers came in.
@@ -51,7 +51,8 @@ pub(crate) const MOST_FILE: usize = 32 << 20;
 const MOST_ENTRIES: usize = 64;
 const MOST_ENTRY: usize = 16 << 20;
 const MOST_UNPACKED: usize = 64 << 20;
-const MOST_MANIFEST: usize = 64 << 10;
+// This also holds the per-language message tables for the plugin.
+const MOST_MANIFEST: usize = 512 << 10;
 const MOST_SHADER: usize = 64 << 10;
 /// A filter's code in its folder.
 pub(crate) const FILTER_CODE: &str = "filter.wgsl";
@@ -130,22 +131,22 @@ pub(crate) enum Refusal {
 impl Refusal {
     pub(crate) fn text(self) -> &'static str {
         match self {
-            Refusal::NotAPlugin => "This isn't a ProCraft plugin.",
-            Refusal::TooBig => "This plugin is too big to import.",
-            Refusal::Unsafe => "This plugin file isn't safe to open.",
-            Refusal::Mismatch => "This plugin's files don't match its list.",
-            Refusal::Damaged => "This plugin file is damaged.",
-            Refusal::Described => "This plugin describes itself wrongly.",
-            Refusal::Permissions => "This plugin asks for permissions ProCraft doesn't give.",
-            Refusal::Code => "This plugin's code can't run in ProCraft.",
-            Refusal::FilterCode => "This filter's code can't run in ProCraft.",
-            Refusal::Newer => "This plugin needs a newer ProCraft.",
-            Refusal::OtherApp => "This plugin isn't for ProCraft.",
-            Refusal::NewerInstalled => "A newer version of this plugin is already imported.",
-            Refusal::Clash => "Another plugin already holds a setting this one needs.",
-            Refusal::Replaced => "A plugin already here takes this one's place.",
-            Refusal::NotKept => "This plugin couldn't be saved.",
-            Refusal::Brushes => "This plugin's brushes can't be read.",
+            Refusal::NotAPlugin => crate::tr("This isn't a ProCraft plugin."),
+            Refusal::TooBig => crate::tr("This plugin is too big to import."),
+            Refusal::Unsafe => crate::tr("This plugin file isn't safe to open."),
+            Refusal::Mismatch => crate::tr("This plugin's files don't match its list."),
+            Refusal::Damaged => crate::tr("This plugin file is damaged."),
+            Refusal::Described => crate::tr("This plugin describes itself wrongly."),
+            Refusal::Permissions => crate::tr("This plugin asks for permissions ProCraft doesn't give."),
+            Refusal::Code => crate::tr("This plugin's code can't run in ProCraft."),
+            Refusal::FilterCode => crate::tr("This filter's code can't run in ProCraft."),
+            Refusal::Newer => crate::tr("This plugin needs a newer ProCraft."),
+            Refusal::OtherApp => crate::tr("This plugin isn't for ProCraft."),
+            Refusal::NewerInstalled => crate::tr("A newer version of this plugin is already imported."),
+            Refusal::Clash => crate::tr("Another plugin already holds a setting this one needs."),
+            Refusal::Replaced => crate::tr("A plugin already here takes this one's place."),
+            Refusal::NotKept => crate::tr("This plugin couldn't be saved."),
+            Refusal::Brushes => crate::tr("This plugin's brushes can't be read."),
         }
     }
 }
@@ -186,7 +187,63 @@ pub(crate) struct Manifest {
     pub permissions: Vec<crate::plugin_commands::PluginPermission>,
     /// Which switch each control and action comes under, its filters and what it takes the place of.
     pub shape: Shape,
+    pub messages: crate::i18n::PluginMessages,
     files: Vec<Listed>,
+}
+
+impl Manifest {
+    fn localized(mut self) -> Self {
+        crate::i18n::with_languages(|languages| {
+            let translate = |text: &mut String| self.messages.apply(languages, text);
+            let control = |control: &mut PluginControl| match control {
+                PluginControl::Switch { control } => translate(&mut control.label),
+                PluginControl::File { control } => translate(&mut control.label),
+                PluginControl::Folder { control } => translate(&mut control.label),
+                PluginControl::Texture { control } => translate(&mut control.label),
+                PluginControl::Slider { control } => {
+                    translate(&mut control.label);
+                    translate(&mut control.unit);
+                    control.at_least.iter_mut().for_each(translate);
+                    control.names.iter_mut().for_each(translate);
+                }
+            };
+            translate(&mut self.name);
+            translate(&mut self.description);
+            self.controls.iter_mut().for_each(control);
+            for row in &mut self.brush_controls {
+                translate(&mut row.label);
+                row.choices.iter_mut().for_each(translate);
+            }
+            for action in &mut self.actions {
+                translate(&mut action.label);
+            }
+            for kind in self.kinds.iter_mut().chain(&mut self.layer_kinds) {
+                translate(&mut kind.label);
+                for export in &mut kind.exports {
+                    translate(&mut export.label);
+                }
+            }
+            for engine in &mut self.brush_engines {
+                translate(&mut engine.label);
+            }
+            for feature in &mut self.shape.features {
+                translate(&mut feature.description);
+            }
+            for filter in &mut self.shape.filters {
+                translate(&mut filter.label);
+                if let Some(layer) = &mut filter.layer {
+                    translate(&mut layer.group);
+                    layer.values.iter_mut().for_each(control);
+                }
+            }
+            if let Some(menu) = &mut self.shape.menu {
+                for choice in &mut menu.choices {
+                    translate(&mut choice.label);
+                }
+            }
+        });
+        self
+    }
 }
 
 /// What a manifest says beyond what its card lists: the switch each control and action comes
@@ -478,6 +535,8 @@ struct RawManifest {
     brushes: Option<RawBrushes>,
     #[serde(default)]
     menu: Option<RawMenu>,
+    #[serde(default)]
+    locales: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
 }
 
 /// A menu of a plugin's own, from a button the app puts at `place`: its choices, each an icon and
@@ -1485,6 +1544,7 @@ fn read_manifest(text: &[u8]) -> Result<Manifest, Refusal> {
         brush_engines,
         permissions,
         shape,
+        messages: crate::i18n::PluginMessages::new(raw.locales).ok_or(Refusal::Described)?,
         files,
     })
 }
@@ -1865,7 +1925,7 @@ pub(crate) fn read_package(bytes: &[u8]) -> Result<Package, Refusal> {
         }
         files.push((listed.path.clone(), data));
     }
-    Ok(Package { manifest, text, files })
+    Ok(Package { manifest: manifest.localized(), text, files })
 }
 
 /// What a plugin file at `path` holds, read if it is a plain file of a size worth reading: a pipe
@@ -2098,7 +2158,7 @@ pub(crate) fn read_folder(folder: &Path, id: &str, version: &str) -> Option<Mani
     // (as the files are before they are read: one changed meanwhile is read again next time)
     let stamps = stamps_of(folder, &found);
     if let Some(manifest) = held_up(folder, stamps.as_deref()).filter(|m| m.id == id && m.version == version) {
-        return Some(manifest);
+        return Some(manifest.localized());
     }
     let text = read_capped(&folder.join(MANIFEST), MOST_MANIFEST)?;
     let manifest = read_manifest(&text).ok()?;
@@ -2120,7 +2180,7 @@ pub(crate) fn read_folder(folder: &Path, id: &str, version: &str) -> Option<Mani
     if let Some(stamps) = stamps {
         hold_up(folder, stamps, &manifest);
     }
-    Some(manifest)
+    Some(manifest.localized())
 }
 
 /// A file of a plugin's folder as it is on the disk: its path in the folder, its size and when it
@@ -2178,10 +2238,14 @@ pub(crate) fn read_brush_set(dir: &Path, id: &str, version: &str) -> Option<Vec<
 
 /// The hooks and the module of the plugin `id` at `version` in `dir`, if all of it holds up as it
 /// did.
-pub(crate) fn read_code(dir: &Path, id: &str, version: &str) -> Option<(Vec<Hook>, Vec<u8>)> {
+pub(crate) fn read_code(
+    dir: &Path,
+    id: &str,
+    version: &str,
+) -> Option<(Vec<Hook>, Vec<u8>, crate::i18n::PluginMessages)> {
     let folder = dir.join(id).join(version);
     let manifest = read_folder(&folder, id, version)?;
-    Some((manifest.hooks, read_capped(&folder.join(MODULE), MOST_MODULE)?))
+    Some((manifest.hooks, read_capped(&folder.join(MODULE), MOST_MODULE)?, manifest.messages))
 }
 
 /// The brush engines of plugin `id` at `version` in `dir`, if it holds up as it did.
@@ -3069,8 +3133,14 @@ pub(crate) mod tests {
             let mut st = s.shared.lock();
             let origins = vec![None; count];
             let icon = crate::brush_library::IMPORTED_ICON;
-            let set =
-                crate::brush_library::LibrarySet { name: "Fills".to_owned(), brushes, origins, icon, plugin: None };
+            let set = crate::brush_library::LibrarySet {
+                name: "Fills".to_owned(),
+                stock_name: None,
+                brushes,
+                origins,
+                icon,
+                plugin: None,
+            };
             st.library.insert(0, set);
         }
         s.brushes_as_set_file(0, 0..count, "Fills", 1).unwrap()
@@ -3711,7 +3781,10 @@ pub(crate) mod tests {
         let package = read_package(&a_coded_file(&coded("org.example.plugin", &module), &module)).unwrap();
         keep(&dir, &package).unwrap();
         assert_eq!(read_all(&dir).len(), 1);
-        assert_eq!(read_code(&dir, "org.example.plugin", "1.0.0"), Some((vec![Hook::Position], module)));
+        assert_eq!(
+            read_code(&dir, "org.example.plugin", "1.0.0"),
+            Some((vec![Hook::Position], module, Default::default()))
+        );
         std::fs::write(dir.join("org.example.plugin/1.0.0").join(MODULE), b"something else").unwrap();
         assert!(read_all(&dir).is_empty());
         assert_eq!(read_code(&dir, "org.example.plugin", "1.0.0"), None);

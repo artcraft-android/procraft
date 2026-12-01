@@ -25,8 +25,8 @@ static READING: Mutex<()> = Mutex::new(());
 
 /// The library as it ships is called this; a new one is called [`NEW_NAME`], and both are
 /// numbered after their name while another has it.
-pub(crate) const STOCK_NAME: &str = "Brush library";
-const NEW_NAME: &str = "Untitled library";
+pub(crate) const STOCK_NAME: &str = crate::message!("Brush library");
+const NEW_NAME: &str = crate::message!("Untitled library");
 /// The index of the libraries, in the brushes' folder.
 const INDEX_FILE: &str = "libraries.json";
 /// The first library's id: its files are the ones a single library always had.
@@ -53,37 +53,69 @@ struct CardSet {
     brushes: Vec<String>,
     #[serde(default)]
     chosen: Option<u32>,
+    #[serde(default)]
+    stock_names: Option<CardNames>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct CardNames {
+    set: bool,
+    brushes: Vec<usize>,
 }
 
 impl CardSet {
-    fn of(set: &BrushSetInfo) -> CardSet {
+    fn of_set(set: &LibrarySet, shipped: &[procraft_engine::library::BrushSet], chosen: Option<u32>) -> CardSet {
+        let brushes = set
+            .brushes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, brush)| set.brush_has_stock_name(i, brush, shipped).then_some(i))
+            .collect();
         CardSet {
             name: set.name.clone(),
             icon: set.icon,
             brushes: set.brushes.iter().map(|b| b.name.clone()).collect(),
-            chosen: set.chosen,
+            chosen,
+            stock_names: Some(CardNames { set: set.set_has_stock_name(shipped), brushes }),
         }
     }
 
-    fn of_set(set: &LibrarySet) -> CardSet {
-        CardSet {
-            name: set.name.clone(),
-            icon: set.icon,
-            brushes: set.brushes.iter().map(|b| b.name.clone()).collect(),
-            chosen: None,
-        }
-    }
-
-    fn info(&self, s: usize) -> BrushSetInfo {
+    fn info(&self, s: usize, shipped: &[procraft_engine::library::BrushSet], stock: bool) -> BrushSetInfo {
+        let old_sources = || {
+            shipped.iter().enumerate().filter(|(index, source)| {
+                stock
+                    && (source.name == self.name
+                        || (*index < crate::stock_library::LEGACY_SETS
+                            && self.name == crate::stock_library::LEGACY_SET))
+            })
+        };
+        let bundled = (stock && self.stock_names.is_none())
+            .then(|| crate::brush_library::BUNDLED_BRUSH_NAMES.values().find(|names| names.set == self.name))
+            .flatten();
+        let stock_set = self
+            .stock_names
+            .as_ref()
+            .map_or_else(|| bundled.is_some() || old_sources().next().is_some(), |names| names.set);
         BrushSetInfo {
-            name: self.name.clone(),
+            name: if stock_set { crate::i18n::stock_brush_name(&self.name, true) } else { self.name.clone() },
             icon: self.icon,
             chosen: self.chosen,
             brushes: self
                 .brushes
                 .iter()
                 .enumerate()
-                .map(|(i, name)| BrushInfo { set: s as u32, index: i as u32, name: name.clone() })
+                .map(|(i, name)| {
+                    let stock_brush = self.stock_names.as_ref().map_or_else(
+                        || {
+                            bundled.is_some_and(|names| names.brushes.contains(name))
+                                || old_sources()
+                                    .any(|(_, source)| source.brushes.iter().any(|brush| brush.name == *name))
+                        },
+                        |names| names.brushes.contains(&i),
+                    );
+                    let name = if stock_brush { crate::i18n::stock_brush_name(name, false) } else { name.clone() };
+                    BrushInfo { set: s as u32, index: i as u32, name }
+                })
                 .collect(),
         }
     }
@@ -95,6 +127,8 @@ impl CardSet {
 struct Entry {
     id: String,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stock_name: Option<bool>,
     #[serde(default)]
     stock: bool,
     #[serde(default)]
@@ -103,7 +137,22 @@ struct Entry {
 
 impl Entry {
     fn first() -> Entry {
-        Entry { id: FIRST.to_owned(), name: STOCK_NAME.to_owned(), stock: true, sets: Vec::new() }
+        Entry {
+            id: FIRST.to_owned(),
+            name: STOCK_NAME.to_owned(),
+            stock_name: Some(true),
+            stock: true,
+            sets: Vec::new(),
+        }
+    }
+
+    fn display_name(&self) -> String {
+        if self.stock_name.unwrap_or(self.stock)
+            && let Some(suffix) = crate::i18n::default_library_suffix(&self.name)
+        {
+            return format!("{}{suffix}", crate::tr(STOCK_NAME));
+        }
+        self.name.clone()
     }
 }
 
@@ -182,7 +231,7 @@ impl Libraries {
 
 /// `name`, or numbered after it ("Name 2", "Name 3"...) while one of `list` has it.
 fn unique_in(list: &[Entry], name: &str) -> String {
-    let taken = |n: &str| list.iter().any(|e| e.name == n);
+    let taken = |n: &str| list.iter().any(|e| e.name == n || e.display_name() == n);
     if !taken(name) {
         return name.to_owned();
     }
@@ -233,9 +282,10 @@ fn read_index(dir: &Path) -> Option<(Vec<Entry>, String)> {
         // an entry whose card can't be read keeps its id and name
         let read = serde_json::from_value::<Entry>(entry.clone()).ok().or_else(|| {
             let id = entry.get("id")?.as_str()?.to_owned();
-            let name = entry.get("name").and_then(serde_json::Value::as_str).unwrap_or(NEW_NAME).to_owned();
+            let name =
+                entry.get("name").and_then(serde_json::Value::as_str).unwrap_or_else(|| crate::tr(NEW_NAME)).to_owned();
             let stock = entry.get("stock").and_then(serde_json::Value::as_bool).unwrap_or(false);
-            Some(Entry { id, name, stock, sets: Vec::new() })
+            Some(Entry { id, name, stock_name: None, stock, sets: Vec::new() })
         });
         let Some(mut read) = read else { continue };
         if !is_id(&read.id) || list.iter().any(|e| e.id == read.id) {
@@ -243,7 +293,7 @@ fn read_index(dir: &Path) -> Option<(Vec<Entry>, String)> {
         }
         read.name = read.name.trim().chars().take(256).collect();
         if read.name.is_empty() {
-            read.name = unique_in(&list, NEW_NAME);
+            read.name = unique_in(&list, crate::tr(NEW_NAME));
         }
         list.push(read);
     }
@@ -277,8 +327,8 @@ fn libraries_in(dir: &Path) -> (Vec<Entry>, String) {
         .collect();
     found.sort_unstable();
     for n in found {
-        let name = unique_in(&list, NEW_NAME);
-        list.push(Entry { id: format!("lib-{n}"), name, stock: false, sets: Vec::new() });
+        let name = unique_in(&list, crate::tr(NEW_NAME));
+        list.push(Entry { id: format!("lib-{n}"), name, stock_name: Some(false), stock: false, sets: Vec::new() });
     }
     (list, FIRST.to_owned())
 }
@@ -295,7 +345,8 @@ fn write(path: &Path, text: &str) -> bool {
         let _ = std::fs::create_dir_all(dir);
     }
     let written = crate::project::write_atomically(path, |p| {
-        crate::storage::write(p, text.as_bytes()).map_err(|e| crate::project::file_error("keeping the brushes", e))
+        crate::storage::write(p, text.as_bytes())
+            .map_err(|e| crate::project::file_error(crate::message!("keeping the brushes"), e))
     });
     if let Err(e) = &written {
         log::error!("{e}");
@@ -313,11 +364,11 @@ impl CanvasSession {
         l.list
             .iter()
             .map(|e| BrushLibraryInfo {
-                name: e.name.clone(),
+                name: e.display_name(),
                 current: e.id == l.held,
                 sets: match current.take_if(|_| e.id == l.held) {
                     Some(sets) => sets,
-                    None => e.sets.iter().enumerate().map(|(s, set)| set.info(s)).collect(),
+                    None => e.sets.iter().enumerate().map(|(s, set)| set.info(s, &st.shipped, e.stock)).collect(),
                 },
             })
             .collect()
@@ -372,7 +423,11 @@ impl CanvasSession {
         let (dir, id) = {
             let mut st = self.shared.lock();
             let Some(e) = st.libraries.list.get_mut(index as usize) else { return false };
+            if e.display_name() == name {
+                return true;
+            }
             e.name = name.clone();
+            e.stock_name = Some(false);
             let id = e.id.clone();
             (st.libraries.dir.clone(), id)
         };
@@ -380,6 +435,7 @@ impl CanvasSession {
             self.update_index(&dir, |list, _| {
                 if let Some(e) = list.iter_mut().find(|e| e.id == id) {
                     e.name = name;
+                    e.stock_name = Some(false);
                 }
             })
         })
@@ -396,7 +452,13 @@ impl CanvasSession {
         if !(write(&sets, "[]") && write(&choices, "{}")) {
             return None;
         }
-        let entry = Entry { id: id.clone(), name: unique_in(&list, NEW_NAME), stock: false, sets: Vec::new() };
+        let entry = Entry {
+            id: id.clone(),
+            name: unique_in(&list, crate::tr(NEW_NAME)),
+            stock_name: Some(false),
+            stock: false,
+            sets: Vec::new(),
+        };
         self.update_index(&dir, |list, _| list.push(entry)).then(|| self.place_of(&id)).flatten()
     }
 
@@ -416,7 +478,7 @@ impl CanvasSession {
             if !self.keep_library_in_use(&dir) {
                 return None;
             }
-            card = self.brush_library().iter().map(CardSet::of).collect();
+            card = self.active_library_card();
         }
         let (list, _) = self.index_now(&dir);
         let id = new_id(&list, &dir);
@@ -428,7 +490,13 @@ impl CanvasSession {
         if !(write(&to_sets, &sets) && write(&to_choices, &choices)) {
             return None;
         }
-        let entry = Entry { id: id.clone(), name: unique_in(&list, &source.name), stock: false, sets: card };
+        let entry = Entry {
+            id: id.clone(),
+            name: unique_in(&list, &source.display_name()),
+            stock_name: Some(false),
+            stock: false,
+            sets: card,
+        };
         let added = self.update_index(&dir, |list, _| {
             let at = list.iter().position(|e| e.id == source.id).map_or(list.len(), |p| p + 1);
             list.insert(at, entry);
@@ -483,7 +551,8 @@ impl CanvasSession {
     pub fn restore_stock_brush_library(&self) -> Option<u32> {
         let _writing = library_writes();
         let dir = self.shared.lock().libraries.dir.clone()?;
-        let shelf = LibrarySet::shipped(&self.shared.lock().shipped);
+        let shipped = self.shared.lock().shipped.clone();
+        let shelf = LibrarySet::shipped(&shipped);
         // the round pen to paint, the soft airbrush to erase, the round brush to smudge (as a
         // first start has them)
         let tools = [(1, 0), (3, 0), (2, 0)].map(|origin| crate::brush_library::place_of(&shelf, origin));
@@ -496,8 +565,14 @@ impl CanvasSession {
             return None;
         }
         let stock = !list.iter().any(|e| e.stock);
-        let card = shelf.iter().map(CardSet::of_set).collect();
-        let entry = Entry { id: id.clone(), name: unique_in(&list, STOCK_NAME), stock, sets: card };
+        let card = shelf.iter().map(|set| CardSet::of_set(set, &shipped, None)).collect();
+        let entry = Entry {
+            id: id.clone(),
+            name: unique_in(&list, crate::tr(STOCK_NAME)),
+            stock_name: Some(true),
+            stock,
+            sets: card,
+        };
         self.update_index(&dir, |list, _| list.push(entry)).then(|| self.place_of(&id)).flatten()
     }
 }
@@ -663,8 +738,17 @@ impl CanvasSession {
     /// The card of the library in use brought up to date in the index in `dir` if it changed (not
     /// while the first library is the only one and no index is kept: a single library's folder
     /// stays as it always was). False if the index couldn't be kept.
+    fn active_library_card(&self) -> Vec<CardSet> {
+        let st = self.shared.lock();
+        st.library
+            .iter()
+            .enumerate()
+            .map(|(i, set)| CardSet::of_set(set, &st.shipped, st.set_choice(i).map(|index| index as u32)))
+            .collect()
+    }
+
     fn keep_card(&self, dir: &Path) -> bool {
-        let card: Vec<CardSet> = self.brush_library().iter().map(CardSet::of).collect();
+        let card = self.active_library_card();
         let (held, single, unchanged) = {
             let st = self.shared.lock();
             let l = &st.libraries;
@@ -741,6 +825,7 @@ impl CanvasSession {
             .map(|(name, icon, brushes)| LibrarySet {
                 origins: vec![None; brushes.len()],
                 name,
+                stock_name: Some(false),
                 brushes,
                 icon,
                 plugin: None,
@@ -762,9 +847,9 @@ impl CanvasSession {
             return None;
         }
         let name = name.trim();
-        let name = unique_in(&list, if name.is_empty() { NEW_NAME } else { name });
-        let card = sets.iter().map(CardSet::of_set).collect();
-        let entry = Entry { id: id.clone(), name, stock: false, sets: card };
+        let name = unique_in(&list, if name.is_empty() { crate::tr(NEW_NAME) } else { name });
+        let card = sets.iter().map(|set| CardSet::of_set(set, &[], None)).collect();
+        let entry = Entry { id: id.clone(), name, stock_name: Some(false), stock: false, sets: card };
         (self.update_index(&dir, |list, _| list.push(entry)) && self.bring_into_use(&dir, &id)).then_some(0)
     }
 }

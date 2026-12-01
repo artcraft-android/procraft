@@ -60,16 +60,16 @@ struct LibraryTitleMenu: View {
 
     var body: some View {
         GlassMenu(system: true) {
-            MenuRow(icon: PcIcons.menuRename, label: "Rename") {
+            MenuRow(icon: PcIcons.menuRename, label: tr("Rename")) {
                 close()
                 model.renamingLibrary = model.libraryPlace
             }
-            MenuRow(icon: PcIcons.menuShare, label: "Share") {
+            MenuRow(icon: PcIcons.menuShare, label: tr("Share")) {
                 close()
                 model.shareLibrary()
             }
             MenuLine(gap: 11)
-            MenuRow(icon: PcIcons.menuLibraries, label: "Back to libraries") {
+            MenuRow(icon: PcIcons.menuLibraries, label: tr("Back to libraries")) {
                 close()
                 model.showingLibraries = true
             }
@@ -116,7 +116,7 @@ struct LibrariesPanel: View {
                 FloatingTopStrip(frame: floating)
             }
             PanelHeader(
-                title: showing ? "Brush Libraries" : model.libraryName, start: 20, end: 12, height: 52,
+                title: showing ? tr("Brush Libraries") : model.libraryName, start: 20, end: 12, height: 52,
                 onTitle: { withAnimation(Motion.menuOpen) { ui.titleMenu = true } },
                 rename: renaming ? { model.renameLibrary(model.libraryPlace, name: $0) } : nil
             ) {
@@ -165,12 +165,12 @@ struct LibrariesPanel: View {
 private struct EmptyLibrary: View {
     var body: some View {
         VStack(spacing: 0) {
-            Text(verbatim: "This library has no brushes yet")
+            Text(verbatim: tr("This library has no brushes yet"))
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(Pc.panelTitle)
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
-            Text(verbatim: "Make a set with +, then brushes in it, or bring brushes in from your files.")
+            Text(verbatim: tr("Make a set with +, then brushes in it, or bring brushes in from your files."))
                 .font(.system(size: 14))
                 .foregroundStyle(Pc.panelGlyph)
                 .multilineTextAlignment(.center)
@@ -308,7 +308,7 @@ private struct CardSets: View {
         VStack(spacing: 12 * k) {
             ForEach(Array(rows), id: \.self) { i in
                 if i == 0 {
-                    CardSetRow(icon: PcIcons.recentSet, name: "Recent", lit: recentLit)
+                    CardSetRow(icon: PcIcons.recentSet, name: tr("Recent"), lit: recentLit)
                 } else {
                     CardSetRow(icon: model.setIcon(sets[i - 1]), name: sets[i - 1].name, lit: !recentLit && i - 1 == chosen)
                 }
@@ -465,7 +465,7 @@ private struct LibrariesMenus: View {
             let at = kept(libraryTitleMenuAt, CGSize(width: glassMenuWidth, height: 14 + 40))
             // a title's menu, as a library's is
             GlassMenu(system: true) {
-                MenuRow(icon: PcIcons.menuRestore, label: "Restore default library") {
+                MenuRow(icon: PcIcons.menuRestore, label: tr("Restore default library")) {
                     closeAll()
                     model.restoreLibraries()
                 }
@@ -491,21 +491,21 @@ private struct LibrariesMenus: View {
         let spot = kept(CGPoint(x: plus.x - glassMenuWidth, y: plus.y), CGSize(width: glassMenuWidth, height: height))
         return GlassMenu(overPanel: true) {
             if showing {
-                MenuRow(icon: PcIcons.menuNewLibrary, label: "Create new library") {
+                MenuRow(icon: PcIcons.menuNewLibrary, label: tr("Create new library")) {
                     closeAll()
                     model.newLibrary()
                 }
-                MenuRow(icon: PcIcons.menuFolder, label: "Import from Files") {
+                MenuRow(icon: PcIcons.menuFolder, label: tr("Import from Files")) {
                     closeAll()
                     ui.importing = true
                 }
             } else {
-                MenuRow(icon: PcIcons.menuNewSet, label: "Create new set") {
+                MenuRow(icon: PcIcons.menuNewSet, label: tr("Create new set")) {
                     closeAll()
                     model.newBrushSet()
                 }
                 MenuLine(gap: 11)
-                MenuRow(icon: PcIcons.menuFolder, label: "Import from Files") {
+                MenuRow(icon: PcIcons.menuFolder, label: tr("Import from Files")) {
                     closeAll()
                     ui.importing = true
                 }
@@ -522,19 +522,19 @@ private struct LibrariesMenus: View {
         let height: CGFloat = 14 + 80 + (canDelete ? 23 + 40 : 0)
         let at = kept(CGPoint(x: frame.midX - glassMenuWidth / 2, y: frame.minY + frame.height / 4), CGSize(width: glassMenuWidth, height: height))
         return GlassMenu {
-            MenuRow(icon: PcIcons.menuRename, label: "Rename") {
+            MenuRow(icon: PcIcons.menuRename, label: tr("Rename")) {
                 closeAll()
                 model.renamingLibrary = i
             }
-            MenuRow(icon: PcIcons.menuDuplicate, label: "Duplicate") {
+            MenuRow(icon: PcIcons.menuDuplicate, label: tr("Duplicate")) {
                 closeAll()
                 model.duplicateLibrary(i)
             }
             if canDelete {
                 MenuLine(gap: 11)
-                MenuRow(icon: PcIcons.menuTrash, label: "Delete", ink: Pc.menuDanger) {
+                MenuRow(icon: PcIcons.menuTrash, label: tr("Delete"), ink: Pc.menuDanger) {
                     closeAll()
-                    model.question = Question(title: "Delete this library?", message: "Its sets and brushes go with it.") {
+                    model.question = Question(title: tr("Delete this library?"), message: tr("Its sets and brushes go with it.")) {
                         model.deleteLibrary(i)
                     }
                 }

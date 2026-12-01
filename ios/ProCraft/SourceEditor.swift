@@ -71,13 +71,13 @@ struct SourceEditor: View {
     private var title: String {
         switch kind {
         case .shape:
-            "Shape Editor"
+            tr("Shape Editor")
         case .grain:
-            "Grain Editor"
+            tr("Grain Editor")
         case .metallic:
-            "Metallic Editor"
+            tr("Metallic Editor")
         case .roughness:
-            "Roughness Editor"
+            tr("Roughness Editor")
         }
     }
 
@@ -164,7 +164,7 @@ struct SourceEditor: View {
     private var buttons: some View {
         HStack(spacing: 13) {
             HStack(spacing: 0) {
-                capsule("Import", width: 71) {
+                capsule(tr("Import"), width: 71) {
                     withAnimation(Motion.menuOpen) { importing = true }
                 }
                 .background(GeometryReader { g in
@@ -173,9 +173,9 @@ struct SourceEditor: View {
                         .onChange(of: g.frame(in: .named(editorSpace))) { _, frame in importButton = frame }
                 })
                 if grain {
-                    capsule("Auto repeat", width: 107, on: repeating) { repeating.toggle() }
+                    capsule(tr("Auto repeat"), width: 107, on: repeating) { repeating.toggle() }
                 }
-                capsule("Cancel", width: 73) { studio.sourceEditing = nil }
+                capsule(tr("Cancel"), width: 73) { studio.sourceEditing = nil }
             }
             .frame(height: 43)
             .background(Capsule().fill(capsuleFill))
@@ -342,22 +342,22 @@ private struct ImportMenu: View {
     var body: some View {
         Popover(width: 320, arrowX: 160, fill: Pc.lightPanel, corner: 24, side: .top) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(verbatim: "Image source options")
+                Text(verbatim: tr("Image source options"))
                     .font(.system(size: 22, weight: .bold))
                     .foregroundStyle(Pc.lightText)
                     .padding(.leading, 12)
                     .padding(.top, 16)
                     .padding(.bottom, 12)
                 VStack(spacing: 0) {
-                    SourceMenuRow(icon: PcIcons.sourcePhotoFill, label: "Import a photo", iconSize: 30) { onPick(0) }
+                    SourceMenuRow(icon: PcIcons.sourcePhotoFill, label: tr("Import a photo"), iconSize: 30) { onPick(0) }
                     Pc.lightSeparator.frame(height: 1).padding(.leading, 52)
-                    SourceMenuRow(icon: PcIcons.folderFill, label: "Import a file", iconSize: 30) { onPick(1) }
+                    SourceMenuRow(icon: PcIcons.folderFill, label: tr("Import a file"), iconSize: 30) { onPick(1) }
                     Pc.lightSeparator.frame(height: 1).padding(.leading, 52)
-                    SourceMenuRow(icon: PcIcons.sourceBooksFill, label: "Source Library", iconSize: 30) { onPick(2) }
+                    SourceMenuRow(icon: PcIcons.sourceBooksFill, label: tr("Source Library"), iconSize: 30) { onPick(2) }
                 }
                 .background(RoundedRectangle(cornerRadius: 14, style: .circular).fill(Pc.lightRow))
                 Color.clear.frame(height: 20)
-                SourceMenuRow(icon: PcIcons.textPaste, label: "Paste", iconSize: 40) { onPick(3) }
+                SourceMenuRow(icon: PcIcons.textPaste, label: tr("Paste"), iconSize: 40) { onPick(3) }
                     .background(RoundedRectangle(cornerRadius: 14, style: .circular).fill(Pc.lightRow))
             }
             .padding(.horizontal, 8)
@@ -405,26 +405,26 @@ private struct RepeatPanel: View {
     }
 
     private var overlapReading: String {
-        settings.overlap >= 1 ? "Maximal" : settings.overlap <= 0 ? "None" : "\(wholeNumber(settings.overlap * 100))%"
+        settings.overlap >= 1 ? tr("Maximal") : settings.overlap <= 0 ? tr("None") : "\(wholeNumber(settings.overlap * 100))%"
     }
 
     private var hardnessReading: String {
-        settings.hardness <= 0 ? "Soft" : settings.hardness >= 1 ? "Hard" : "\(wholeNumber(settings.hardness * 100))%"
+        settings.hardness <= 0 ? tr("Soft") : settings.hardness >= 1 ? tr("Hard") : "\(wholeNumber(settings.hardness * 100))%"
     }
 
     var body: some View {
         VStack(spacing: 16) {
             HStack(spacing: 16) {
-                RepeatSlider(label: "Grain scale", reading: scaleReading, at: $settings.scale)
-                RepeatSlider(label: "Rotate", reading: "\(wholeNumber(settings.rotate * 360))°", at: $settings.rotate)
+                RepeatSlider(label: tr("Grain scale"), reading: scaleReading, at: $settings.scale)
+                RepeatSlider(label: tr("Rotate"), reading: "\(wholeNumber(settings.rotate * 360))°", at: $settings.rotate)
             }
             HStack(spacing: 16) {
-                RepeatSlider(label: "Border overlap", reading: overlapReading, at: $settings.overlap)
-                RepeatSlider(label: "Mask hardness", reading: hardnessReading, at: $settings.hardness)
+                RepeatSlider(label: tr("Border overlap"), reading: overlapReading, at: $settings.overlap)
+                RepeatSlider(label: tr("Mask hardness"), reading: hardnessReading, at: $settings.hardness)
             }
             HStack(spacing: 16) {
-                RepeatSwitch(label: "Mirror overlap", on: $settings.mirror)
-                RepeatSwitch(label: "Pyramid blending", on: $settings.pyramid)
+                RepeatSwitch(label: tr("Mirror overlap"), on: $settings.mirror)
+                RepeatSwitch(label: tr("Pyramid blending"), on: $settings.pyramid)
             }
         }
         .padding(16)
@@ -518,7 +518,7 @@ private struct SourceLibrary: View {
     private var tabs: some View {
         HStack(spacing: 0) {
             ForEach([false, true], id: \.self) { isGrain in
-                Text(verbatim: isGrain ? "Grain Source" : "Shape Source")
+                Text(verbatim: isGrain ? tr("Grain Source") : tr("Shape Source"))
                     .font(.system(size: 17))
                     .foregroundStyle(showGrains == isGrain ? Pc.menuInk : libraryDim)
                     .lineLimit(1)
@@ -553,7 +553,7 @@ private struct SourceLibrary: View {
             .padding(.leading, 11)
             ZStack(alignment: .leading) {
                 if query.isEmpty {
-                    Text(verbatim: "Search Library")
+                    Text(verbatim: tr("Search Library"))
                         .font(.system(size: 17))
                         .foregroundStyle(libraryHint)
                         .lineLimit(1)
@@ -611,12 +611,12 @@ private struct SourceLibrary: View {
                 .contentShape(Rectangle())
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 0) {
-                    Text(verbatim: "Source Library")
+                    Text(verbatim: tr("Source Library"))
                         .font(.system(size: 32, weight: .bold))
                         .foregroundStyle(libraryTitle)
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    Text(verbatim: "Cancel")
+                    Text(verbatim: tr("Cancel"))
                         .font(.system(size: 17))
                         .foregroundStyle(libraryDim)
                         .lineLimit(1)

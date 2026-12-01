@@ -4,6 +4,8 @@
 // no console window behind the app on Windows (a debug build keeps it, for the log)
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use procraft_core::tr;
+
 mod actions;
 mod adjust_panels;
 mod adjustments;
@@ -44,6 +46,7 @@ mod library;
 mod licences;
 mod lighting;
 mod liquify;
+mod locale;
 mod look;
 mod menu;
 mod model_picture;
@@ -267,12 +270,12 @@ fn veil(ctx: &egui::Context, what: &str) {
 /// compiler they take a minute or more, and a canvas opened meanwhile waits for them).
 const CANVASES_SLOW: Duration = Duration::from_secs(2);
 /// What the window says meanwhile.
-const GETTING_READY: &str = "Getting the canvas ready…";
+const GETTING_READY: &str = procraft_core::message!("Getting the canvas ready…");
 
 /// What a canvas's veil says while it opens: while the pipelines it waits for are still being
 /// made (`waiting`), that.
 fn opening_words(waiting: bool) -> &'static str {
-    if waiting { GETTING_READY } else { "Opening…" }
+    if waiting { tr(GETTING_READY) } else { tr("Opening…") }
 }
 
 /// At the gallery's foot while the canvases' pipelines are still being made: a note saying so,
@@ -281,16 +284,18 @@ fn getting_ready_note(ctx: &egui::Context) {
     let screen = ctx.content_rect();
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("getting ready")));
     let ink = look::argb(look::pc::TEXT);
-    let wide = painter.layout_no_wrap(GETTING_READY.to_owned(), look::Weight::Regular.font(15.0), ink).size().x;
+    let words = tr(GETTING_READY);
+    let wide = crate::look::layout_no_wrap(&painter, words.to_owned(), look::Weight::Regular.font(15.0), ink).size().x;
     let note = egui::Rect::from_center_size(
         egui::pos2(screen.center().x, screen.bottom() - 24.0 - 18.0),
         egui::vec2(wide + 36.0, 36.0),
     );
     painter.rect_filled(note, 18.0, look::argb(look::pc::BAR));
-    look::text(&painter, note.center(), egui::Align2::CENTER_CENTER, GETTING_READY, 15.0, look::Weight::Regular, ink);
+    look::text(&painter, note.center(), egui::Align2::CENTER_CENTER, words, 15.0, look::Weight::Regular, ink);
 }
 
 fn main() {
+    locale::configure();
     // the log, to the app folder's file too, and a crash's message into it
     startup::init();
     // artworks being opened, noted until they show: one the app ended while opening is asked about
@@ -308,7 +313,7 @@ fn main() {
     let event_loop = match EventLoop::new() {
         Ok(l) => l,
         Err(e) => {
-            startup::stopped(&format!("it couldn't make its window's event loop: {e}"));
+            startup::stopped(&procraft_core::trf("it couldn't make its window's event loop: {0}", &[("0", &e)]));
             return;
         }
     };
@@ -366,7 +371,7 @@ fn main() {
     // (its message and place are in the log already)
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| event_loop.run_app(&mut app))) {
         Ok(Ok(())) => {}
-        Ok(Err(e)) => startup::stopped(&format!("its window's event loop stopped: {e}")),
+        Ok(Err(e)) => startup::stopped(&procraft_core::trf("its window's event loop stopped: {0}", &[("0", &e)])),
         Err(panic) => {
             if let Some(screen) = &app.screen {
                 screen.window.set_visible(false);
@@ -470,7 +475,7 @@ impl TitleWatch {
     /// at again [`TITLE_CHECK`] later while it isn't saved.
     fn follow(&mut self, name: &str, saved: bool, now: Instant) -> Option<String> {
         let unsaved = if saved { "" } else { " •" };
-        let title = format!("{name}{unsaved} — ProCraft");
+        let title = procraft_core::trf("{0}{1} \u{2014} ProCraft", &[("0", &name), ("1", &unsaved)]);
         self.check_at = (!saved).then(|| now + TITLE_CHECK);
         (title != self.shown).then(|| {
             self.shown.clone_from(&title);
@@ -550,7 +555,7 @@ impl ApplicationHandler for App {
             return;
         }
         let attributes = Window::default_attributes()
-            .with_title("ProCraft")
+            .with_title(tr("ProCraft"))
             .with_window_icon(window_icon())
             .with_inner_size(LogicalSize::new(1440.0, 900.0))
             .with_min_inner_size(LogicalSize::new(640.0, 480.0))
@@ -567,7 +572,7 @@ impl ApplicationHandler for App {
         let window = match event_loop.create_window(attributes) {
             Ok(w) => Arc::new(w),
             Err(e) => {
-                startup::stopped(&format!("it couldn't open its window: {e}"));
+                startup::stopped(&procraft_core::trf("it couldn't open its window: {0}", &[("0", &e)]));
                 event_loop.exit();
                 return;
             }
@@ -611,7 +616,7 @@ impl ApplicationHandler for App {
             }
             Err(e) => {
                 log::error!("no GPU for the window:\n{e}");
-                files::tell("ProCraft can't draw", &startup::no_gpu_text(&e));
+                files::tell(tr("ProCraft can't draw"), &startup::no_gpu_text(&e));
                 event_loop.exit();
                 return;
             }
@@ -1027,7 +1032,7 @@ impl App {
             } else if exporting {
                 veil(ui.ctx(), "Exporting…");
             } else if finishing_slowly {
-                veil(ui.ctx(), "Finishing the fill…");
+                veil(ui.ctx(), tr("Finishing the fill…"));
             }
             // whether to leave the artwork without saving it, over everything
             leave_answer = leave_answer.or(self.leave_question.show(ui.ctx(), &mut self.ui.look));
@@ -1252,7 +1257,7 @@ impl App {
                         }
                     }
                     Some(_) => {}
-                    None => files::say("The plugin couldn't make this artwork."),
+                    None => files::say(tr("The plugin couldn't make this artwork.")),
                 }
             }
             Some(gallery::Asked::Share(list, format)) => {
@@ -1444,7 +1449,7 @@ impl App {
                 let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
                 std::fs::read(p).is_ok_and(|bytes| store.import_file(bytes, name))
             });
-            files::say(if added.count() > 0 { "Palette added." } else { "This palette can't be read." });
+            files::say(if added.count() > 0 { tr("Palette added.") } else { tr("This palette can't be read.") });
         }
         let (brushes, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| files::is_brush_file(p));
         if !brushes.is_empty() {
@@ -1517,7 +1522,7 @@ impl App {
                     self.zoom = Some(zoom::Zoom::opening(&session, cell, turns, (size.width, size.height), scale));
                 }
             }
-            Err(e) => files::tell("Can't open the artwork", &e),
+            Err(e) => files::tell(tr("Can't open the artwork"), &e),
         }
     }
 
@@ -1535,7 +1540,7 @@ impl App {
                 self.open_artwork(session, dir);
                 self.ui.started_new();
             }
-            Err(e) => files::tell("Can't open the picture", &e),
+            Err(e) => files::tell(tr("Can't open the picture"), &e),
         }
     }
 
@@ -1602,7 +1607,7 @@ impl App {
         let path = match files::drag_file(artwork, format) {
             Ok(path) => path,
             Err(e) => {
-                files::tell("Can't drag it out", &e);
+                files::tell(tr("Can't drag it out"), &e);
                 return;
             }
         };
@@ -1657,10 +1662,13 @@ impl App {
         if let Some(tried) = startup::device_lost() {
             log::warn!("the graphics device stopped as this backend started: starting again on the next");
             if !startup::start_on_next(tried) {
-                startup::stopped("the graphics device stopped, and it couldn't start itself again");
+                startup::stopped(tr("the graphics device stopped, and it couldn't start itself again"));
             }
         } else {
-            files::tell("The graphics device stopped", "ProCraft starts again, with the artwork as it was last saved.");
+            files::tell(
+                tr("The graphics device stopped"),
+                tr("ProCraft starts again, with the artwork as it was last saved."),
+            );
             startup::start_again(None);
         }
         event_loop.exit();
@@ -1688,7 +1696,7 @@ impl App {
         self.screen = None;
         self.closed = true;
         if !startup::start_again(Some(tried)) {
-            startup::stopped("its pipelines failed on this graphics backend, and it couldn't start itself again");
+            startup::stopped(tr("its pipelines failed on this graphics backend, and it couldn't start itself again"));
         }
         event_loop.exit();
     }
@@ -1767,7 +1775,7 @@ impl App {
             procraft_core::Leaving::Lost { message } => {
                 log::warn!("left with the GPU device lost: {message}");
                 if then.is_some() {
-                    files::tell("The graphics stopped working", &message);
+                    files::tell(tr("The graphics stopped working"), &message);
                 }
                 true
             }
@@ -1794,7 +1802,7 @@ impl App {
                 let why = e.to_string();
                 let said =
                     if procraft_core::storage_was_full(why.clone()) { procraft_core::NO_ROOM.to_owned() } else { why };
-                files::tell("Can't keep the artwork", &said);
+                files::tell(tr("Can't keep the artwork"), &said);
                 false
             }
         }

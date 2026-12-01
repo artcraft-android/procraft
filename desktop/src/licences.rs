@@ -4,6 +4,8 @@
 //! third-party crates (Android's does), so they follow here (desktop/licenses.txt, written by
 //! tools/licenses.py).
 
+use procraft_core::tr;
+
 use crate::scroll::ScrollArea;
 use std::sync::{Arc, OnceLock};
 
@@ -77,8 +79,8 @@ fn offsets(ui: &Ui, width: f32) -> Arc<(Vec<f32>, f32)> {
     offsets
 }
 
-fn galley(ui: &Ui, paragraph: &str, width: f32) -> Arc<egui::Galley> {
-    ui.painter().layout(paragraph.to_owned(), Weight::Regular.font(14.0), argb(INK), width)
+fn galley(ui: &Ui, paragraph: &str, width: f32) -> crate::look::TextLayout {
+    crate::look::layout(ui.painter(), paragraph.to_owned(), Weight::Regular.font(14.0), argb(INK), width)
 }
 
 /// Shows the licences; true once closed.
@@ -97,7 +99,7 @@ pub fn show(ctx: &egui::Context) -> bool {
         ui.painter().rect_filled(panel, 28, argb(FILL));
         ui.painter().rect_stroke(panel, 28, Stroke::new(1.0, argb(EDGE)), StrokeKind::Inside);
         let title = pos2(panel.left() + 24.0, panel.top() + 24.0);
-        text(ui.painter(), title, Align2::LEFT_TOP, "Licences", 24.0, Weight::Bold, argb(TITLE));
+        text(ui.painter(), title, Align2::LEFT_TOP, tr("Licences"), 24.0, Weight::Bold, argb(TITLE));
         let body = Rect::from_min_max(
             pos2(panel.left() + 24.0, panel.top() + 24.0 + 32.0 + 16.0),
             pos2(panel.right() - 24.0, panel.bottom() - 16.0 - 40.0 - 16.0),
@@ -111,13 +113,18 @@ pub fn show(ctx: &egui::Context) -> bool {
                     if *y > viewport.bottom() {
                         break;
                     }
-                    ui.painter().galley(rect.min + vec2(0.0, *y), galley(ui, paragraph, body.width()), argb(INK));
+                    crate::look::draw_layout(
+                        ui.painter(),
+                        rect.min + vec2(0.0, *y),
+                        galley(ui, paragraph, body.width()),
+                        argb(INK),
+                    );
                 }
             });
         });
         let done =
             Rect::from_min_size(pos2(panel.right() - 24.0 - 80.0, panel.bottom() - 16.0 - 40.0), vec2(80.0, 40.0));
-        text(ui.painter(), done.center(), Align2::CENTER_CENTER, "Done", 16.0, Weight::Medium, argb(pc::ACCENT));
+        text(ui.painter(), done.center(), Align2::CENTER_CENTER, tr("Done"), 16.0, Weight::Medium, argb(pc::ACCENT));
         close |= ui.interact(done, ui.scope_id().with("done"), Sense::click()).clicked();
     });
     close

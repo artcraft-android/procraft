@@ -1,6 +1,8 @@
 //! The interface over the canvas: the bars (see [`crate::chrome`]), the popovers hanging from
 //! the top bar, and the keyboard's shortcuts.
 
+use procraft_core::{message, tr, trf};
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -22,7 +24,7 @@ use crate::input::Input;
 use crate::layers::Layers;
 use crate::library::Library;
 use crate::look::{Look, argb, pc};
-use crate::overlays::{Overlays, snapped_to};
+use crate::overlays::Overlays;
 use crate::system_clipboard::{Pasted, SystemClipboard};
 
 const POPOVER_FILL: Color32 = Color32::from_rgb(0x28, 0x2a, 0x2d);
@@ -41,14 +43,20 @@ fn is_picture(path: &std::path::Path) -> bool {
 /// Why layer or group `name`, which would hide a change, takes none, by what hides it (`by`).
 fn hidden_message(name: &str, by: Option<procraft_core::HiddenBy>) -> String {
     use procraft_core::HiddenBy as H;
-    let why = match by {
-        Some(H::MaskLayer) => "its layer is hidden",
-        Some(H::Group) => "its group is hidden",
-        Some(H::Inside) => "a layer in it is hidden",
-        Some(H::Solo) => "another layer is shown alone",
-        Some(H::Itself) | None => "it is hidden",
+    let message = match by {
+        Some(H::MaskLayer) => {
+            procraft_core::message!("\u{201c}{0}\u{201d} can't be changed while its layer is hidden.")
+        }
+        Some(H::Group) => procraft_core::message!("\u{201c}{0}\u{201d} can't be changed while its group is hidden."),
+        Some(H::Inside) => {
+            procraft_core::message!("\u{201c}{0}\u{201d} can't be changed while a layer in it is hidden.")
+        }
+        Some(H::Solo) => {
+            procraft_core::message!("\u{201c}{0}\u{201d} can't be changed while another layer is shown alone.")
+        }
+        Some(H::Itself) | None => procraft_core::message!("\u{201c}{0}\u{201d} can't be changed while it is hidden."),
     };
-    format!("\u{201c}{name}\u{201d} can't be changed while {why}.")
+    procraft_core::trf(message, &[("0", &name)])
 }
 /// A video's frames come in at the animation's frame rate, or this one; this many at most.
 const VIDEO_FPS: u32 = 15;
@@ -396,7 +404,7 @@ impl Interface {
                 self.path = Some(path);
                 self.saved_edits = edits;
             }
-            Ok(Err(e)) => crate::files::tell("Can't save", &e),
+            Ok(Err(e)) => crate::files::tell(tr("Can't save"), &e),
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
         }
         self.saving = None;
@@ -613,7 +621,7 @@ impl Interface {
             self.overlays.notice(why, true);
         }
         if self.colours.palettes.take_failure().is_some() {
-            self.overlays.notice("The palettes couldn't be kept.", true);
+            self.overlays.notice(tr("The palettes couldn't be kept."), true);
         }
         // a mask current paints with masks' own colour
         let on_mask = session.layers().iter().any(|l| l.current && l.kind == procraft_core::LayerType::Mask);
@@ -735,7 +743,7 @@ impl Interface {
             self.canvas_rect = Rect::NOTHING;
             self.animation.reset(session);
             if let Some(said) = self.time_lapse.show(&ctx, &mut self.look, &session.name(), &self.prefs.plugins) {
-                crate::files::tell("Time-lapse", said);
+                crate::files::tell(tr("Time-lapse"), said);
             }
             session.set_backdrops(Vec::new());
             self.popover_open = false;
@@ -749,7 +757,7 @@ impl Interface {
             if let Some(ended) = ended {
                 self.ended_export = self.animated_export.take();
                 if matches!(ended, crate::animated_export::Ended::Failed) {
-                    crate::files::tell("Share", "The animation could not be exported.");
+                    crate::files::tell(tr("Share"), tr("The animation could not be exported."));
                 }
                 if std::mem::take(&mut self.exporting_from_gallery) {
                     self.actions.push(Action::Gallery);
@@ -1249,7 +1257,7 @@ impl Interface {
             }
         }
         if let Some(said) = self.time_lapse.show(&ctx, &mut self.look, &session.name(), &self.prefs.plugins) {
-            crate::files::tell("Time-lapse", said);
+            crate::files::tell(tr("Time-lapse"), said);
         }
         self.touch_companion(&ctx, session);
         self.advanced_settings(&ctx, session);
@@ -1690,7 +1698,7 @@ impl Interface {
 
     /// A stroke snapped to a shape: its bar shows, and the notice says what it is.
     fn snapped(&mut self, info: procraft_core::QuickShapeInfo) {
-        self.overlays.done(snapped_to(info.kind), false);
+        self.overlays.done(procraft_core::quickshape_snapped_notice(info.kind), false);
         self.overlays.shape = Some(info);
         self.overlays.shape_editing = false;
     }
@@ -1777,7 +1785,7 @@ impl Interface {
     fn clear_layer(&mut self, session: &CanvasSession) {
         if self.takes_changes(session) {
             session.clear_layer();
-            self.overlays.done("Layer cleared", false);
+            self.overlays.done(tr("Layer cleared"), false);
         }
     }
 
@@ -1794,7 +1802,7 @@ impl Interface {
         }
         let ids = session.layers_at(x, y);
         let Some(&top) = ids.first() else {
-            crate::files::say("Nothing is drawn there.");
+            crate::files::say(tr("Nothing is drawn there."));
             return;
         };
         session.select_layer(top);
@@ -1984,10 +1992,10 @@ impl Interface {
     /// frames each on a layer of its own, for the timeline), as Insert a file and Insert a photo
     /// do.
     fn insert_picture(&mut self, session: &Arc<CanvasSession>, photo: bool, private: bool) {
-        let title = if photo { "Insert a photo" } else { "Insert a file" };
+        let title = if photo { tr("Insert a photo") } else { tr("Insert a file") };
         let Some(path) = crate::files::dialog()
             .set_title(title)
-            .add_filter("Pictures and videos", &[&PICTURES[..], &VIDEOS[..]].concat())
+            .add_filter(tr("Pictures and videos"), &[&PICTURES[..], &VIDEOS[..]].concat())
             .pick_file()
         else {
             return;
@@ -2046,10 +2054,11 @@ impl Interface {
                     }
                 }
             } else if tell {
-                let said = if any { "Brushes added to the library." } else { "This file has no brushes in it." };
+                let said =
+                    if any { tr("Brushes added to the library.") } else { tr("This file has no brushes in it.") };
                 self.overlays.notice(said, false);
             } else if !any {
-                crate::files::say("This file has no brushes in it.");
+                crate::files::say(tr("This file has no brushes in it."));
             }
         }
         self.keep_brushes |= std::mem::take(&mut self.library.changed);
@@ -2101,13 +2110,13 @@ impl Interface {
                         session.set_animation_assist(true);
                     }
                     if added > 0 {
-                        self.overlays.done("Frames saved to timeline", false);
+                        self.overlays.done(tr("Frames saved to timeline"), false);
                     }
                     if full {
                         crate::files::no_room(session);
                     }
                 }
-                Inserted::Failed(what) => crate::files::tell("Can't insert it", what),
+                Inserted::Failed(what) => crate::files::tell(tr("Can't insert it"), tr(what)),
             }
         }
         !self.inserting.is_empty()
@@ -2311,7 +2320,7 @@ impl Interface {
     fn end_adjustment(&mut self, session: &CanvasSession, commit: bool) {
         self.adjustments.menu_at = None;
         if session.adjustment_end(commit) && commit {
-            self.overlays.done("Adjustment applied", false);
+            self.overlays.done(tr("Adjustment applied"), false);
         }
     }
 
@@ -2328,7 +2337,7 @@ impl Interface {
         match asked {
             Asked::Apply => {
                 session.adjustment_apply();
-                self.overlays.done("Adjustment applied", false);
+                self.overlays.done(tr("Adjustment applied"), false);
             }
             Asked::Undo => session.adjustment_undo(),
             Asked::Cancel => self.end_adjustment(session, false),
@@ -2387,7 +2396,7 @@ impl Interface {
             return None;
         }
         let cut = session.cut_layer()?;
-        self.overlays.done("Layer cut", false);
+        self.overlays.done(tr("Layer cut"), false);
         Some(cut)
     }
 
@@ -2407,7 +2416,7 @@ impl Interface {
             return None;
         }
         let copied = session.copy_layer()?;
-        self.overlays.done("Layer copied", false);
+        self.overlays.done(tr("Layer copied"), false);
         Some(copied)
     }
 
@@ -2416,7 +2425,7 @@ impl Interface {
         self.open = None;
         if let Some(copied) = session.copy_canvas() {
             self.keep_copy(session, copied);
-            self.overlays.done("Canvas copied", false);
+            self.overlays.done(tr("Canvas copied"), false);
         }
     }
 
@@ -2518,65 +2527,65 @@ impl Interface {
         let Some(l) = shown.cloned() else { return true };
         let (title, message, icon, extra) = match why {
             Blocked::Locked => (
-                "Layer is locked",
-                format!("\u{201c}{}\u{201d} can't be changed while it is locked.", l.name),
+                tr("Layer is locked"),
+                trf("\u{201c}{0}\u{201d} can't be changed while it is locked.", &[("0", &l.name)]),
                 &crate::icons::PAGE_LOCKED,
-                Some("Unlock"),
+                Some(tr("Unlock")),
             ),
             Blocked::Hidden | Blocked::GroupHidden => (
-                if why == Blocked::Hidden { "Layer is hidden" } else { "Group is hidden" },
+                if why == Blocked::Hidden { tr("Layer is hidden") } else { tr("Group is hidden") },
                 hidden_message(&l.name, session.hidden_by()),
                 &crate::icons::EYE_STRUCK,
-                Some("Show"),
+                Some(tr("Show")),
             ),
             Blocked::Group => (
-                "Group is selected",
-                format!("\u{201c}{}\u{201d} is a group: choose one of the layers in it.", l.name),
+                tr("Group is selected"),
+                trf("\u{201c}{0}\u{201d} is a group: choose one of the layers in it.", &[("0", &l.name)]),
                 &crate::icons::FOLDER,
                 None,
             ),
             Blocked::Several => (
-                "Several layers are chosen",
-                "This works on one layer at a time: choose just one.".to_owned(),
+                tr("Several layers are chosen"),
+                tr("This works on one layer at a time: choose just one.").to_owned(),
                 &crate::icons::FOLDER,
                 None,
             ),
             Blocked::EmptyGroup => (
-                "Group is empty",
-                format!("\u{201c}{}\u{201d} holds no layers to change.", l.name),
+                tr("Group is empty"),
+                trf("\u{201c}{0}\u{201d} holds no layers to change.", &[("0", &l.name)]),
                 &crate::icons::FOLDER,
                 None,
             ),
             Blocked::MeshHidden => (
-                "Mesh is hidden",
-                format!(
-                    "\u{201c}{}\u{201d} can't be painted while it is hidden.",
-                    session.meant_mesh_name().unwrap_or_default()
+                tr("Mesh is hidden"),
+                trf(
+                    "\u{201c}{0}\u{201d} can't be painted while it is hidden.",
+                    &[("0", &session.meant_mesh_name().unwrap_or_default())],
                 ),
                 &crate::icons::EYE_STRUCK,
-                Some("Show"),
+                Some(tr("Show")),
             ),
             Blocked::AlphaLocked => (
-                "Alpha Lock is on",
-                format!("\u{201c}{}\u{201d} can't be liquified while its alpha is locked.", l.name),
+                tr("Alpha Lock is on"),
+                trf("\u{201c}{0}\u{201d} can't be liquified while its alpha is locked.", &[("0", &l.name)]),
                 &crate::icons::PAGE_LOCKED,
-                Some("Turn Off"),
+                Some(tr("Turn Off")),
             ),
             Blocked::MeshLocked => (
-                "Mesh is locked",
-                format!(
-                    "\u{201c}{}\u{201d} can't be painted while it is locked.",
-                    session.meant_mesh_name().unwrap_or_default()
+                tr("Mesh is locked"),
+                trf(
+                    "\u{201c}{0}\u{201d} can't be painted while it is locked.",
+                    &[("0", &session.meant_mesh_name().unwrap_or_default())],
                 ),
                 &crate::icons::PAGE_LOCKED,
-                Some("Unlock"),
+                Some(tr("Unlock")),
             ),
         };
         self.blocked = Some((why, l.id));
         self.blocked_alert.ask(Asking {
             title: title.into(),
             message,
-            action: "Open Layers".into(),
+            action: tr("Open Layers").into(),
             icon: Some(icon),
             destructive: false,
             extra: extra.map(Into::into),
@@ -2599,9 +2608,9 @@ impl Interface {
     /// Asks whether to import the plugin file at `path`: nothing in it runs, and nothing is kept
     /// until the answer comes. What can't be imported says why.
     pub fn offer_plugin_file(&mut self, path: &std::path::Path) {
-        let cant = "Can't import this plugin";
+        let cant = tr("Can't import this plugin");
         let Some(bytes) = procraft_core::read_plugin_file(path) else {
-            self.plugin_alert.tell(cant, "This file can't be read.", None);
+            self.plugin_alert.tell(cant, tr("This file can't be read."), None);
             return;
         };
         let offer = self.prefs.plugins.inspect(bytes.clone());
@@ -2613,7 +2622,7 @@ impl Interface {
         self.plugin_alert.ask(Asking {
             title: offer.name,
             message: offer.message,
-            action: "Import".to_owned(),
+            action: tr("Import").to_owned(),
             icon: None,
             destructive: false,
             extra: None,
@@ -2626,12 +2635,12 @@ impl Interface {
     /// being told something.
     pub fn plugin_alert(&mut self, ctx: &egui::Context) {
         if let Some(said) = self.prefs.plugins.take_moved_notice() {
-            self.plugin_alert.tell("Now a plugin", &said, None);
+            self.plugin_alert.tell(tr("Now a plugin"), &said, None);
         }
         let Some(answer) = self.plugin_alert.show(ctx, &mut self.look) else { return };
         let Some(bytes) = self.plugin_file.take().filter(|_| answer == Answer::Action) else { return };
         match self.prefs.plugins.install(bytes) {
-            Some(why) => self.plugin_alert.tell("Can't import this plugin", &why, None),
+            Some(why) => self.plugin_alert.tell(tr("Can't import this plugin"), &why, None),
             None => self.prefs.keep(),
         }
     }
@@ -2644,9 +2653,9 @@ impl Interface {
         }
         let names: Vec<String> = warnings.into_iter().map(procraft_core::model_warning_name).collect();
         self.model_warning_alert.ask(Asking {
-            title: "Unsupported model features".into(),
-            message: format!("Painting on this model may not go as expected because of:\n{}", names.join("\n")),
-            action: "OK".into(),
+            title: tr("Unsupported model features").into(),
+            message: trf("Painting on this model may not go as expected because of:\n{0}", &[("0", &names.join("\n"))]),
+            action: tr("OK").into(),
             icon: None,
             destructive: false,
             extra: None,
@@ -2716,12 +2725,12 @@ impl Interface {
         if self.open == Some(Popover::Brushes) {
             self.open = None;
         }
-        let doing = match target {
-            ToolKind::Paint => "Painting",
-            ToolKind::Smudge => "Smudging",
-            ToolKind::Erase => "Erasing",
+        let said = match target {
+            ToolKind::Paint => tr("Painting with the current brush"),
+            ToolKind::Smudge => tr("Smudging with the current brush"),
+            ToolKind::Erase => tr("Erasing with the current brush"),
         };
-        self.overlays.done(format!("{doing} with the current brush"), false);
+        self.overlays.done(said.to_owned(), false);
     }
 
     /// With the interface hidden, a button in the top left (44 square, 20 in) that brings it
@@ -2765,7 +2774,7 @@ impl Interface {
             session.set_tool(ToolKind::Paint);
             self.library.tool_changed();
         }
-        self.overlays.done("Previous colour", false);
+        self.overlays.done(tr("Previous colour"), false);
     }
 
     fn toggle(&mut self, session: &CanvasSession, popover: Popover) {
@@ -3651,18 +3660,27 @@ impl Interface {
             let ink = crate::look::argb(crate::panel::PANEL_TITLE);
             // a word along the belt, turned to read up it while it stands upright
             let word = |at: egui::Pos2, word: &str, ink: egui::Color32| {
-                let galley = ui.painter().layout_no_wrap(word.to_owned(), egui::FontId::proportional(13.0 * k), ink);
+                let galley = crate::look::layout_no_wrap(
+                    ui.painter(),
+                    word.to_owned(),
+                    egui::FontId::proportional(13.0 * k),
+                    ink,
+                );
                 let half = galley.size() / 2.0;
-                let shape = if upright {
-                    egui::epaint::TextShape::new(at + egui::vec2(-half.y, half.x), galley, ink)
-                        .with_angle(-std::f32::consts::FRAC_PI_2)
+                if upright {
+                    crate::look::draw_layout_rotated(
+                        ui.painter(),
+                        at + egui::vec2(-half.y, half.x),
+                        galley,
+                        ink,
+                        -std::f32::consts::FRAC_PI_2,
+                    );
                 } else {
-                    egui::epaint::TextShape::new(at - half, galley, ink)
-                };
-                ui.painter().add(shape);
+                    crate::look::draw_layout(ui.painter(), at - half, galley, ink);
+                }
             };
             if belt.pieces.is_empty() {
-                word(rect.center(), "Tool Belt", ink.gamma_multiply(0.5));
+                word(rect.center(), tr("Tool Belt"), ink.gamma_multiply(0.5));
             }
             for (i, &piece) in belt.pieces.iter().enumerate() {
                 let along = 120.0 * k * i as f32;
@@ -4123,14 +4141,14 @@ fn read_insert(session: &CanvasSession, path: &std::path::Path, private: bool) -
         return match (added, read) {
             (0, Ok(_)) if full => Inserted::Frames { added: 0, full: true, assist: false },
             (0, Err(e)) if e == crate::video::NO_FFMPEG => Inserted::Failed(crate::video::NO_FFMPEG),
-            (0, _) => Inserted::Failed("This video can't be opened."),
+            (0, _) => Inserted::Failed(message!("This video can't be opened.")),
             _ => Inserted::Frames { added, full, assist: settings.is_none_or(|a| a.pages) },
         };
     }
-    let Ok(bytes) = std::fs::read(path) else { return Inserted::Failed("This picture can't be opened.") };
+    let Ok(bytes) = std::fs::read(path) else { return Inserted::Failed(message!("This picture can't be opened.")) };
     if let Some(done) = session.insert_gif_frames(bytes.clone(), private) {
         if done.added == 0 && !done.full {
-            return Inserted::Failed("This picture can't be opened.");
+            return Inserted::Failed(message!("This picture can't be opened."));
         }
         return Inserted::Frames { added: done.added, full: done.full, assist: false };
     }
@@ -4146,7 +4164,7 @@ fn read_insert(session: &CanvasSession, path: &std::path::Path, private: bool) -
                 session.insert_image(image, private).is_some()
             })
         }
-        Err(_) => Inserted::Failed("This picture can't be opened."),
+        Err(_) => Inserted::Failed(message!("This picture can't be opened.")),
     }
 }
 
@@ -4154,16 +4172,16 @@ fn read_insert(session: &CanvasSession, path: &std::path::Path, private: bool) -
 fn piece_title(piece: procraft_core::LayoutPiece) -> &'static str {
     use procraft_core::LayoutPiece;
     match piece {
-        LayoutPiece::Layers => "Layers",
-        LayoutPiece::Brushes => "Brush library",
-        LayoutPiece::Colours => "Colors",
-        LayoutPiece::Actions => "Actions",
-        LayoutPiece::Adjustments => "Adjustments",
-        LayoutPiece::Adjusting => "Adjustment",
-        LayoutPiece::Selection => "Selection",
-        LayoutPiece::Transform => "Transform",
-        LayoutPiece::Liquify => "Liquify",
-        LayoutPiece::Reference => "Reference",
+        LayoutPiece::Layers => tr("Layers"),
+        LayoutPiece::Brushes => tr("Brush library"),
+        LayoutPiece::Colours => tr("Colors"),
+        LayoutPiece::Actions => tr("Actions"),
+        LayoutPiece::Adjustments => tr("Adjustments"),
+        LayoutPiece::Adjusting => tr("Adjustment"),
+        LayoutPiece::Selection => tr("Selection"),
+        LayoutPiece::Transform => tr("Transform"),
+        LayoutPiece::Liquify => tr("Liquify"),
+        LayoutPiece::Reference => tr("Reference"),
     }
 }
 

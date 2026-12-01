@@ -37,11 +37,11 @@ enum ColorMode: CaseIterable {
 
     var label: String {
         switch self {
-        case .disc: "Disc"
-        case .classic: "Classic"
-        case .harmony: "Harmony"
-        case .value: "Value"
-        case .palettes: "Palettes"
+        case .disc: tr("Disc")
+        case .classic: tr("Classic")
+        case .harmony: tr("Harmony")
+        case .value: tr("Value")
+        case .palettes: tr("Palettes")
         }
     }
 
@@ -62,11 +62,11 @@ enum HarmonyKind: CaseIterable {
 
     var label: String {
         switch self {
-        case .complementary: "Complementary"
-        case .splitComplementary: "Split Complementary"
-        case .analogous: "Analogous"
-        case .triadic: "Triadic"
-        case .tetradic: "Tetradic"
+        case .complementary: tr("Complementary")
+        case .splitComplementary: tr("Split Complementary")
+        case .analogous: tr("Analogous")
+        case .triadic: tr("Triadic")
+        case .tetradic: tr("Tetradic")
         }
     }
 
@@ -179,7 +179,7 @@ struct ColorPanel: View {
         let height: CGFloat = short && model.colorMode == .disc ? 57 : 64
         return ZStack(alignment: .topLeading) {
             if background != nil {
-                PanelHeader(title: "Background", start: 20, end: 12, height: height, chevron: false) {
+                PanelHeader(title: tr("Background"), start: 20, end: 12, height: height, chevron: false) {
                     PcIconView(PcIcons.doneTick, size: 40, color: .white)
                         .frame(width: 44, height: 44)
                         .background(Circle().fill(Pc.accent))
@@ -188,7 +188,7 @@ struct ColorPanel: View {
                         .padding(.top, 19)
                 }
             } else if model.colorMode == .palettes {
-                PanelHeader(title: "Palettes", start: 20, end: 17, chevron: false) {
+                PanelHeader(title: tr("Palettes"), start: 20, end: 17, chevron: false) {
                     PcIconView(PcIcons.plusMedium, size: 41, color: Pc.panelGlyph)
                         .frame(width: 40, height: 41)
                         .contentShape(Rectangle())
@@ -196,7 +196,7 @@ struct ColorPanel: View {
                         .padding(.top, 12)
                 }
             } else {
-                PanelHeader(title: "Colors", start: 20, end: 20, height: height, chevron: false) {
+                PanelHeader(title: tr("Colors"), start: 20, end: 20, height: height, chevron: false) {
                     HStack(spacing: 8) {
                         // the colour model, for the pages that work in one
                         if model.colorMode != .harmony {
@@ -1139,7 +1139,7 @@ private struct HexRow: View {
         let field = RoundedRectangle(cornerRadius: 7, style: .circular)
         let shown = typed.flatMap { $0.isEmpty ? nil : $0 } ?? String(format: "%06X", rgb)
         HStack(spacing: 0) {
-            Text(verbatim: "Hexadecimal")
+            Text(verbatim: tr("Hexadecimal"))
                 .font(.system(size: 16))
                 .foregroundStyle(Pc.panelTitle)
                 .padding(.leading, 13)
@@ -1274,12 +1274,12 @@ private struct HistoryBlock: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Text(verbatim: "History")
+            Text(verbatim: tr("History"))
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Pc.panelTitle)
                 .padding(.leading, 21)
                 .padding(.top, 13)
-            Text(verbatim: "Clear")
+            Text(verbatim: tr("Clear"))
                 .font(.system(size: 13))
                 .foregroundStyle(Pc.clearText)
                 .frame(width: 86, height: 22.5)
@@ -1331,7 +1331,7 @@ private struct ShortBottom: View {
         let palette = model.palettes.indices.contains(model.defaultPalette) ? model.palettes[model.defaultPalette] : nil
         let history = AppSettings.shared.colorHistoryShown || palette == nil
         ZStack(alignment: .topLeading) {
-            Text(verbatim: history ? "History" : palette?.name ?? "")
+            Text(verbatim: history ? tr("History") : palette?.name ?? "")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Pc.panelTitle)
                 .lineLimit(1)
@@ -1517,8 +1517,8 @@ private struct PalettesList: View {
         let cards = AppSettings.shared.paletteCards
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                option(!cards, PcIcons.cardCompact, "Compact", cards: false)
-                option(cards, PcIcons.cardStack, "Cards", cards: true)
+                option(!cards, PcIcons.cardCompact, tr("Compact"), cards: false)
+                option(cards, PcIcons.cardStack, tr("Cards"), cards: true)
             }
             .padding(2)
             .frame(height: 36)
@@ -1663,28 +1663,28 @@ private struct ColorMenus: View {
     /// example palettes back.
     private var addMenu: some View {
         GlassMenu(overPanel: true) {
-            MenuRow(icon: PcIcons.menuGrid, label: "Create new palette") {
+            MenuRow(icon: PcIcons.menuGrid, label: tr("Create new palette")) {
                 close()
                 model.addPalette()
             }
-            MenuRow(icon: PcIcons.menuCamera, label: "New from camera") {
+            MenuRow(icon: PcIcons.menuCamera, label: tr("New from camera")) {
                 close()
                 if UIImagePickerController.isSourceTypeAvailable(.camera) {
                     ui.takingPhoto = true
                 } else {
-                    model.showNotice("No camera is available.", warning: true)
+                    model.showNotice(tr("No camera is available."), warning: true)
                 }
             }
-            MenuRow(icon: PcIcons.menuFolder, label: "New from file") {
+            MenuRow(icon: PcIcons.menuFolder, label: tr("New from file")) {
                 close()
                 ui.choosingFile = true
             }
-            MenuRow(icon: PcIcons.menuPhoto, label: "New from photos") {
+            MenuRow(icon: PcIcons.menuPhoto, label: tr("New from photos")) {
                 close()
                 ui.choosingPhoto = true
             }
             MenuLine()
-            MenuRow(icon: PcIcons.menuRestore, label: "Restore example palettes") {
+            MenuRow(icon: PcIcons.menuRestore, label: tr("Restore example palettes")) {
                 close()
                 model.restoreExamplePalettes()
             }
@@ -1698,22 +1698,22 @@ private struct ColorMenus: View {
     private func paletteMenu(_ i: Int) -> some View {
         GlassMenu(overPanel: true) {
             if model.defaultPalette != i {
-                MenuRow(icon: PcIcons.menuCheckCircle, label: "Set as active") {
+                MenuRow(icon: PcIcons.menuCheckCircle, label: tr("Set as active")) {
                     close()
                     model.chooseDefaultPalette(i)
                 }
             }
-            MenuRow(icon: PcIcons.menuDuplicate, label: "Duplicate") {
+            MenuRow(icon: PcIcons.menuDuplicate, label: tr("Duplicate")) {
                 close()
                 model.duplicatePalette(i)
             }
-            MenuRow(icon: PcIcons.menuShare, label: "Share") {
+            MenuRow(icon: PcIcons.menuShare, label: tr("Share")) {
                 close()
                 model.sharePalette(i)
             }
             if model.palettes.count > 1 {
                 MenuLine()
-                MenuRow(icon: PcIcons.menuTrash, label: "Delete", ink: Pc.menuDanger) {
+                MenuRow(icon: PcIcons.menuTrash, label: tr("Delete"), ink: Pc.menuDanger) {
                     close()
                     model.deletePalette(i)
                 }
@@ -1732,7 +1732,7 @@ private struct ColorMenus: View {
         return VStack(spacing: 0) {
             ForEach([true, false], id: \.self) { on in
                 HStack(spacing: 0) {
-                    Text(verbatim: on ? "Color history" : "Active palette")
+                    Text(verbatim: on ? tr("Color history") : tr("Active palette"))
                         .font(.system(size: 17))
                         .foregroundStyle(Pc.menuInk)
                         .lineLimit(1)
@@ -1750,7 +1750,7 @@ private struct ColorMenus: View {
             }
             if history {
                 MenuLine(gap: 10.5)
-                MenuRow(icon: PcIcons.sweep, label: "Clear history", ink: Pc.menuDanger, iconSize: 41) {
+                MenuRow(icon: PcIcons.sweep, label: tr("Clear history"), ink: Pc.menuDanger, iconSize: 41) {
                     model.clearHistory()
                     close()
                 }
@@ -2235,7 +2235,7 @@ struct CompactColors: View {
     var body: some View {
         Popover(width: compactWidth, arrowX: arrowX, fill: compactFill, side: side) {
             // a 16.5 cap, as measured over a gradient stop
-            Text(verbatim: "Colors")
+            Text(verbatim: tr("Colors"))
                 .font(.system(size: 23, weight: .bold))
                 .foregroundStyle(Pc.panelTitle)
                 .padding(.leading, 18)
@@ -2463,8 +2463,8 @@ private struct FloatingPalettes: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                option("Compact", cards: false)
-                option("Cards", cards: true)
+                option(tr("Compact"), cards: false)
+                option(tr("Cards"), cards: true)
             }
             .frame(height: 36)
             .background(RoundedRectangle(cornerRadius: 9, style: .circular).fill(floatingGroup))
@@ -2497,7 +2497,7 @@ struct FloatingColors: View {
     @State private var dragFrom: CGPoint?
 
     private var title: some View {
-        Text(verbatim: model.colorMode == .palettes ? "Palettes" : "Colors")
+        Text(verbatim: model.colorMode == .palettes ? tr("Palettes") : tr("Colors"))
             .font(.system(size: 24, weight: .bold))
             .foregroundStyle(Pc.panelTitle)
             .frame(height: 40)
@@ -2576,7 +2576,7 @@ struct FloatingColors: View {
         } else if model.floatingColorsAt != nil, let tab = laid, tab.folded {
             FloatingTab(
                 shown: tab,
-                title: model.colorMode == .palettes ? "Palettes" : "Colors",
+                title: model.colorMode == .palettes ? tr("Palettes") : tr("Colors"),
                 onUnfold: { model.foldColours(false) },
                 onDrag: { _, by in model.moveColours(by: by, from: .zero) },
                 onLetGo: { model.letGoColours() }
@@ -2732,8 +2732,8 @@ private struct CompactValue: View {
         let byte: (Float) -> UInt32 = { UInt32(wholeNumber($0 * 255)) }
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                choice("HSB", rgb: false)
-                choice("RGB", rgb: true)
+                choice(tr("HSB"), rgb: false)
+                choice(tr("RGB"), rgb: true)
             }
             .frame(height: 36)
             .background(RoundedRectangle(cornerRadius: 9, style: .circular).fill(group))

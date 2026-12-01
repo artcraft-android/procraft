@@ -378,7 +378,7 @@ final class StudioModel {
     /// A picture from elsewhere as a source image; none if it can't be read.
     func source(fromPicture data: Data?) -> Data? {
         guard let data, let picture = UIImage(data: data), let made = SourceImages.source(from: picture) else {
-            model.showNotice("This picture can't be opened.", warning: true)
+            model.showNotice(tr("This picture can't be opened."), warning: true)
             return nil
         }
         return made
@@ -391,11 +391,11 @@ final class StudioModel {
             return own
         }
         guard let picture = UIPasteboard.general.image else {
-            model.showNotice("There's no picture to paste.", warning: true)
+            model.showNotice(tr("There's no picture to paste."), warning: true)
             return nil
         }
         guard let made = SourceImages.source(from: picture) else {
-            model.showNotice("This picture can't be opened.", warning: true)
+            model.showNotice(tr("This picture can't be opened."), warning: true)
             return nil
         }
         return made

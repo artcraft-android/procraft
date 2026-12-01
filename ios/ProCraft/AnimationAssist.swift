@@ -218,7 +218,7 @@ final class AnimationAssist {
             DispatchQueue.main.async {
                 guard let self, self.model.session === session else { return }
                 if made == nil {
-                    self.model.showNotice("An in-between goes between two frames of one layer each, with something drawn.", warning: true)
+                    self.model.showNotice(tr("An in-between goes between two frames of one layer each, with something drawn."), warning: true)
                 }
                 self.model.refresh()
             }
@@ -386,11 +386,11 @@ struct AnimationBar: View {
                 }
                 ZStack(alignment: .topLeading) {
                     HStack(spacing: 0) {
-                        word(pages ? "Page Assist" : tool.playingFrame != nil ? "Pause" : "Play", bold: true,
+                        word(pages ? tr("Page Assist") : tool.playingFrame != nil ? tr("Pause") : tr("Play"), bold: true,
                              action: pages ? nil : { tool.togglePlaying() })
                         Spacer(minLength: 0)
                         if !pages {
-                            word("Settings") {
+                            word(tr("Settings")) {
                                 colorsPage = false
                                 tool.settingsOpen.toggle()
                                 tool.frameOptionsOpen = false
@@ -403,7 +403,7 @@ struct AnimationBar: View {
                                 }
                             }
                         }
-                        word(pages ? "New Page" : "Add Frame") { tool.addFrame() }
+                        word(pages ? tr("New Page") : tr("Add Frame")) { tool.addFrame() }
                             .padding(.leading, 23)
                     }
                     .padding(.horizontal, barInset)
@@ -712,10 +712,10 @@ private struct AnimationSettingsPage: View {
     let onColors: () -> Void
 
     var body: some View {
-        let ways: [(AnimationPlayback, String)] = [(.loop, "Loop"), (.pingPong, "Ping-Pong"), (.oneShot, "One Shot")]
+        let ways: [(AnimationPlayback, String)] = [(.loop, tr("Loop")), (.pingPong, tr("Ping-Pong")), (.oneShot, tr("One Shot"))]
         let onion = Int(settings.onionFrames)
         VStack(alignment: .leading, spacing: 0) {
-            title("Settings", bottom: 21)
+            title(tr("Settings"), bottom: 21)
             group {
                 ForEach(ways.indices, id: \.self) { i in
                     let (way, label) = ways[i]
@@ -740,26 +740,26 @@ private struct AnimationSettingsPage: View {
                 }
             }
             sliderGroup {
-                ValueSlider(label: "Frames Per Second", value: "\(settings.fps)", share: Float(settings.fps - 1) / 59) { v in
+                ValueSlider(label: tr("Frames Per Second"), value: "\(settings.fps)", share: Float(settings.fps - 1) / 59) { v in
                     tool.change { $0.fps = UInt32(1 + wholeNumber(v * 59)) }
                 }
                 ValueSlider(
-                    label: "Onion skin frames", value: onion == 0 ? "None" : onion == mostOnion ? "Max" : "\(onion)",
+                    label: tr("Onion skin frames"), value: onion == 0 ? tr("None") : onion == mostOnion ? tr("Max") : "\(onion)",
                     share: Float(onion) / Float(mostOnion)
                 ) { v in
                     tool.change { $0.onionFrames = UInt32(wholeNumber(v * Float(mostOnion))) }
                 }
-                ValueSlider(label: "Onion skin opacity", value: "\(wholeNumber(settings.onionOpacity * 100)) %", share: settings.onionOpacity) { v in
+                ValueSlider(label: tr("Onion skin opacity"), value: "\(wholeNumber(settings.onionOpacity * 100)) %", share: settings.onionOpacity) { v in
                     tool.change { $0.onionOpacity = v }
                 }
             }
             .padding(.top, 10)
             group {
-                ToggleLine(label: "Blend primary frame", on: settings.blendPrimary, height: 44.5) {
+                ToggleLine(label: tr("Blend primary frame"), on: settings.blendPrimary, height: 44.5) {
                     tool.change { $0.blendPrimary.toggle() }
                 }
                 RowLine()
-                ActLine(label: "Onion skin colors", height: 44.5, action: onColors)
+                ActLine(label: tr("Onion skin colors"), height: 44.5, action: onColors)
             }
             .padding(.top, 9)
         }
@@ -806,11 +806,11 @@ private struct OnionColorsPage: View {
                     .frame(width: 44, height: 34)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onBack)
-                Text(verbatim: "Colors")
+                Text(verbatim: tr("Colors"))
                     .font(.system(size: 23, weight: .bold))
                     .foregroundStyle(Pc.panelTitle)
                 Spacer(minLength: 0)
-                Text(verbatim: "Reset")
+                Text(verbatim: tr("Reset"))
                     .font(.system(size: 17))
                     .foregroundStyle(Pc.slideValue)
                     .padding(.leading, 12)
@@ -865,11 +865,11 @@ private struct FrameOptionsPage: View {
             let foreground = !settings.pages && index == tool.frames.count - 1 && tool.heldPlace == 0
             let background = index == 0 && tool.heldPlace == 0
             VStack(alignment: .leading, spacing: 0) {
-                title(settings.pages ? "Page options" : "Frame options", bottom: 15)
+                title(settings.pages ? tr("Page options") : tr("Frame options"), bottom: 15)
                 if !settings.pages {
                     sliderGroup(top: 4) {
                         ValueSlider(
-                            label: "Hold duration", value: hold == 0 ? "None" : "\(hold)",
+                            label: tr("Hold duration"), value: hold == 0 ? tr("None") : "\(hold)",
                             share: Float(hold) / Float(mostHold), onEnd: { tool.endHold() }
                         ) { v in
                             tool.changeHold(wholeNumber(v * Float(mostHold)))
@@ -881,13 +881,13 @@ private struct FrameOptionsPage: View {
                 // asked again as the plugins change
                 let _ = plugins.changes
                 group {
-                    ActLine(label: "Duplicate") { tool.duplicateFrame() }
+                    ActLine(label: tr("Duplicate")) { tool.duplicateFrame() }
                     RowLine()
-                    ActLine(label: "Delete") { tool.deleteFrame() }
+                    ActLine(label: tr("Delete")) { tool.deleteFrame() }
                     // a plugin's in-betweens: a frame drawn between this one and the next
                     if plugins.store.tweens(), !settings.pages, tool.heldPlace == 0, index < tool.frames.count - 1 {
                         RowLine()
-                        ActLine(label: "In-between") { tool.addInbetween() }
+                        ActLine(label: tr("In-between")) { tool.addInbetween() }
                     }
                     // a plugin's actions for the frame, after the app's own
                     ForEach(plugins.store.actionsIn(place: .frame), id: \.key) { action in
@@ -898,7 +898,7 @@ private struct FrameOptionsPage: View {
                 if foreground || background {
                     group {
                         if foreground {
-                            ToggleLine(label: "Foreground", on: settings.foreground, height: 44) {
+                            ToggleLine(label: tr("Foreground"), on: settings.foreground, height: 44) {
                                 tool.change { $0.foreground.toggle() }
                             }
                         }
@@ -906,7 +906,7 @@ private struct FrameOptionsPage: View {
                             RowLine()
                         }
                         if background {
-                            ToggleLine(label: "Background", on: settings.background, height: 44) {
+                            ToggleLine(label: tr("Background"), on: settings.background, height: 44) {
                                 tool.change { $0.background.toggle() }
                             }
                         }

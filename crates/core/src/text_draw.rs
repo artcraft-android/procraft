@@ -762,6 +762,137 @@ pub fn draw_text(info: TextInfo, width: u32, height: u32) -> Vec<u8> {
     out.rgba
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub struct InterfaceRun<'a> {
+    pub text: &'a str,
+    pub size: f32,
+    pub line_height: f32,
+    pub weight: u16,
+    pub colour: [u8; 4],
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub struct InterfaceText {
+    pub size: [f32; 2],
+    pub pixels: [usize; 2],
+    pub rgba: Vec<u8>,
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn draw_interface_text(
+    runs: &[InterfaceRun<'_>],
+    scale: f32,
+    width: Option<f32>,
+    centered: bool,
+    max_lines: usize,
+) -> Option<InterfaceText> {
+    use cosmic_text::{Color, Ellipsize, EllipsizeHeightLimit, Wrap};
+
+    let first = runs.first()?;
+    let metrics = |run: &InterfaceRun<'_>| Metrics::new(run.size * scale, run.line_height * scale);
+    let mut guard = fonts();
+    let Fonts { system, glyphs, .. } = &mut *guard;
+    let mut buffer = Buffer::new_empty(metrics(first));
+    let width = width.map(|w| (w * scale).max(1.0));
+    buffer.set_size(width, None);
+    buffer.set_wrap(if width.is_some() && max_lines != 1 { Wrap::WordOrGlyph } else { Wrap::None });
+    if max_lines != usize::MAX {
+        buffer.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(max_lines)));
+    }
+    let attrs = Attrs::new().family(Family::Name("Inter")); // i18n: literal
+    let runs = runs.iter().map(|run| {
+        let [r, g, b, a] = run.colour;
+        (run.text, attrs.clone().weight(Weight(run.weight)).metrics(metrics(run)).color(Color::rgba(r, g, b, a)))
+    });
+    buffer.set_rich_text(runs, &attrs, Shaping::Advanced, Some(Align::Left));
+    buffer.shape_until_scroll(system, false);
+    let mut wide: f32 = 0.0;
+    let mut tall: f32 = 0.0;
+    for line in buffer.layout_runs() {
+        wide = wide.max(line.line_w);
+        tall = line.line_top + line.line_height;
+    }
+    let w = wide.ceil() as u32;
+    let h = tall.ceil() as u32;
+    if w == 0 || h == 0 || w > 4092 || h > 4092 || w * h > 2_000_000 {
+        return None;
+    }
+    let mut out = Picture::new(w + 4, h + 4);
+    for line in buffer.layout_runs() {
+        let x = if centered { (wide - line.line_w) * 0.5 } else { 0.0 };
+        for glyph in line.glyphs {
+            let physical = glyph.physical((x + 2.0, line.line_y + 2.0), 1.0);
+            let Some(image) = glyphs.get_image(system, physical.cache_key) else { continue };
+            let [r, g, b, a] = glyph.color_opt.unwrap_or(Color::rgb(255, 255, 255)).as_rgba();
+            let ink = [r, g, b].map(|c| f32::from(c) / 255.0);
+            let alpha = f32::from(a) / 255.0;
+            each_pixel(image, physical.x, physical.y, |x, y, coverage| out.over(x, y, ink, coverage * alpha));
+        }
+    }
+    Some(InterfaceText {
+        size: [wide / scale, tall / scale],
+        pixels: [(w + 4) as usize, (h + 4) as usize],
+        rgba: out.rgba,
+    })
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod interface_text_tests {
+    use super::*;
+
+    #[test]
+    fn bengali_interface_joins_conjuncts() {
+        add_text_font(include_bytes!("../../../android/app/src/main/assets/fonts/Inter-Regular.ttf").to_vec());
+        add_system_text_fonts();
+        let label =
+            InterfaceRun {
+                text: "স্তর", size: 18.0, line_height: 24.0, weight: 400, colour: [255, 255, 255, 255]
+            };
+        let separate = InterfaceRun { text: "স্\u{200c}তর", ..label };
+        let ligature = draw_interface_text(&[label], 2.0, None, false, 1).unwrap();
+        let separated = draw_interface_text(&[separate], 2.0, None, false, 1).unwrap();
+        assert!(ligature.rgba.iter().any(|channel| *channel != 0));
+        assert_ne!(ligature.rgba, separated.rgba);
+    }
+
+    #[test]
+    fn devanagari_interface_joins_conjuncts() {
+        add_text_font(include_bytes!("../../../android/app/src/main/assets/fonts/Inter-Regular.ttf").to_vec());
+        add_system_text_fonts();
+        let label = InterfaceRun {
+            text: "क्षेत्र", size: 18.0, line_height: 24.0, weight: 400, colour: [255; 4]
+        };
+        let separate = InterfaceRun { text: "क्\u{200c}षेत्र", ..label };
+        let joined = draw_interface_text(&[label], 2.0, None, false, 1).unwrap();
+        let separated = draw_interface_text(&[separate], 2.0, None, false, 1).unwrap();
+        assert!(joined.rgba.iter().any(|channel| *channel != 0));
+        assert_ne!(joined.rgba, separated.rgba);
+    }
+
+    #[test]
+    fn arabic_interface_places_the_filename_left_of_the_arabic_label() {
+        add_text_font(include_bytes!("../../../android/app/src/main/assets/fonts/Inter-Regular.ttf").to_vec());
+        add_system_text_fonts();
+        let label =
+            InterfaceRun { text: "طبقة ", size: 16.0, line_height: 20.0, weight: 400, colour: [255, 0, 0, 255] };
+        let filename = InterfaceRun { text: "123.png", colour: [0, 255, 0, 255], ..label };
+        let image = draw_interface_text(&[label, filename], 2.0, None, false, 1).unwrap();
+        let mut first_arabic = usize::MAX;
+        let mut last_latin = None;
+        for (index, pixel) in image.rgba.as_chunks::<4>().0.iter().enumerate() {
+            let x = index % image.pixels[0];
+            if pixel[0] > 32 {
+                first_arabic = first_arabic.min(x);
+            }
+            if pixel[1] > 32 {
+                last_latin = Some(last_latin.map_or(x, |last: usize| last.max(x)));
+            }
+        }
+        assert_ne!(first_arabic, usize::MAX);
+        assert!(last_latin.unwrap() < first_arabic);
+    }
+}
+
 /// The letters (and underlines) laid out as `laid`, each in its run's look, drawn into `out` with
 /// the box's top left at `at`, where `inside` lets them.
 fn letters(f: &mut Fonts, laid: &Laid, out: &mut Picture, at: (f32, f32), inside: impl Fn(i32, i32) -> bool) {

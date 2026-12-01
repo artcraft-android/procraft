@@ -2,6 +2,8 @@
 //! action buttons, the tools, Layers and the colour) and the side bar (brush size, the modify
 //! button, opacity, undo and redo, and a slider's panel).
 
+use procraft_core::tr;
+
 use std::sync::Arc;
 
 use egui::emath::TSTransform;
@@ -63,6 +65,12 @@ impl Bar {
 /// The colour button's brightness under which it is ringed on the dark bar.
 const DARK_RING_BELOW: f32 = 0.35;
 
+fn gallery_text_size(painter: &egui::Painter, label: &str) -> f32 {
+    let size = 18.0;
+    let width = crate::look::text_width(painter, label, size, Weight::Medium);
+    size * pc::GALLERY_WIDTH / width.max(pc::GALLERY_WIDTH)
+}
+
 /// Adds `rect` (points, its corners `corner`) to `glass`: frost, or a window (window pixels: left,
 /// top, right, bottom, corner, how much shows).
 pub fn frost(glass: &mut Vec<f32>, rect: Rect, corner: f32, ppp: f32) {
@@ -109,12 +117,13 @@ pub fn top_bar(ui: &mut Ui, look: &mut Look, tool: ToolKind, colour: Color32, br
         let mut x = r.left() + pc::BAR_MARGIN;
         let gallery = button(x, pc::GALLERY_WIDTH);
         tap(ui, BarButton::Gallery, gallery);
+        let label = tr("Gallery");
         text(
             ui.painter(),
             pos2(gallery.left(), cy - 1.0),
             Align2::LEFT_CENTER,
-            "Gallery",
-            18.0,
+            label,
+            gallery_text_size(ui.painter(), label),
             Weight::Medium,
             argb(pc::BAR_TEXT),
         );
@@ -309,22 +318,21 @@ pub fn top_bar_halves(
                 let gallery = next(pc::GALLERY_WIDTH);
                 tap(ui, BarButton::Gallery, gallery);
                 let ink = argb(pc::BAR_TEXT);
+                let label = tr("Gallery");
+                let size = gallery_text_size(ui.painter(), label);
                 if place.vertical {
                     // reading up the column
-                    let galley =
-                        crate::look::wrapped(ui.painter(), "Gallery", 18.0, Weight::Medium, ink, f32::INFINITY);
+                    let galley = crate::look::wrapped(ui.painter(), label, size, Weight::Medium, ink, f32::INFINITY);
                     let size = galley.size();
                     let corner = pos2(gallery.center().x - size.y / 2.0, gallery.center().y + size.x / 2.0);
-                    let shape =
-                        egui::epaint::TextShape::new(corner, galley, ink).with_angle(-std::f32::consts::FRAC_PI_2);
-                    ui.painter().add(shape);
+                    crate::look::draw_layout_rotated(ui.painter(), corner, galley, ink, -std::f32::consts::FRAC_PI_2);
                 } else {
                     text(
                         ui.painter(),
                         pos2(gallery.left(), gallery.center().y - 1.0),
                         Align2::LEFT_CENTER,
-                        "Gallery",
-                        18.0,
+                        label,
+                        size,
                         Weight::Medium,
                         ink,
                     );
@@ -971,8 +979,8 @@ fn slider_panel(
         // a hairline rim
         painter.rect_stroke(rect, corner, Stroke::new(1.0, argb(pc::GLASS_MENU_EDGE)), egui::StrokeKind::Inside);
         let (name, value) = match which {
-            Slider::Size => ("Size", info.size),
-            Slider::Opacity => ("Opacity", info.opacity),
+            Slider::Size => (tr("Size"), info.size),
+            Slider::Opacity => (tr("Opacity"), info.opacity),
         };
         let shown = format!(" {}%", side_slider_shown_percent(which == Slider::Size, value));
         let line = pos2(rect.left() + 16.0, rect.top() + 6.0 + 16.0);

@@ -1,6 +1,8 @@
 //! The panels hanging from the top bar, as the Android app's (ui/Popover.kt, ui/AppRoot.kt): a
 //! frosted body with an arrow pointing up at its button, a soft shadow around it, and a header.
 
+use procraft_core::tr;
+
 use egui::emath::TSTransform;
 use egui::{Align2, Color32, Pos2, Rect, Sense, Ui, Vec2, pos2};
 use procraft_core::{HangSide, InterfacePart};
@@ -180,13 +182,13 @@ pub fn window_menu(ui: &Ui, at: Rect) -> Option<WindowAct> {
         let pinned = ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("window pinned"))).unwrap_or(false);
         let mut rows = Vec::new();
         if panels_fold(&ctx) {
-            rows.push((WindowAct::Fold, "Fold"));
+            rows.push((WindowAct::Fold, tr("Fold")));
         }
-        rows.push((WindowAct::Hide, "Hide"));
-        rows.push((WindowAct::Pin, if pinned { "Unpin" } else { "Pin to Top" }));
-        rows.push((WindowAct::Reset, "Reset Position"));
+        rows.push((WindowAct::Hide, tr("Hide")));
+        rows.push((WindowAct::Pin, if pinned { tr("Unpin") } else { tr("Pin to Top") }));
+        rows.push((WindowAct::Reset, tr("Reset Position")));
         if let Some(any) = collapse_all(&ctx) {
-            rows.push((WindowAct::CollapseAll, if any { "Open All" } else { "Collapse All" }));
+            rows.push((WindowAct::CollapseAll, if any { tr("Open All") } else { tr("Collapse All") }));
         }
         // in the window's points, over everything
         let origin = to_window(&ctx) * at.left_bottom();

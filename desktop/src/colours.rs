@@ -4,6 +4,8 @@
 //! colour's companions; Value: number sliders and the hex code), the history, the default
 //! palette's swatches and the mode tabs.
 
+use procraft_core::tr;
+
 use crate::scroll::{ScrollArea, ScrollOffset};
 use egui::{Align2, Color32, Pos2, Rect, Sense, TextureHandle, TextureOptions, Ui, UiBuilder, pos2, vec2};
 use std::sync::Arc;
@@ -221,11 +223,11 @@ impl HarmonyKind {
 
     fn label(self) -> &'static str {
         match self {
-            HarmonyKind::Complementary => "Complementary",
-            HarmonyKind::SplitComplementary => "Split Complementary",
-            HarmonyKind::Analogous => "Analogous",
-            HarmonyKind::Triadic => "Triadic",
-            HarmonyKind::Tetradic => "Tetradic",
+            HarmonyKind::Complementary => tr("Complementary"),
+            HarmonyKind::SplitComplementary => tr("Split Complementary"),
+            HarmonyKind::Analogous => tr("Analogous"),
+            HarmonyKind::Triadic => tr("Triadic"),
+            HarmonyKind::Tetradic => tr("Tetradic"),
         }
     }
 
@@ -742,7 +744,7 @@ impl Colours {
                     self.background_done = true;
                 }
             } else if self.mode == Mode::Palettes {
-                panel::header(ui, look, body, "Palettes", 20.0, false, false);
+                panel::header(ui, look, body, tr("Palettes"), 20.0, false, false);
                 // the plus: a new palette, from a file or a picture, or the examples back
                 let plus = Rect::from_min_size(pos2(body.right() - 17.0 - 40.0, body.top() + 12.0), vec2(40.0, 41.0));
                 look.icon(ui, &icons::PLUS_MEDIUM, plus.center(), 41.0, argb(panel::PANEL_GLYPH));
@@ -751,7 +753,7 @@ impl Colours {
                     self.new_palette_menu.open();
                 }
             } else {
-                panel::header(ui, look, body, "Colors", 20.0, false, false);
+                panel::header(ui, look, body, tr("Colors"), 20.0, false, false);
             }
             // the current colour (edged) and the second, which swaps with it when tapped
             let swatch = vec2(43.0, 25.0);
@@ -861,7 +863,7 @@ impl Colours {
                 let band = if history { 44.0 } else { 34.0 };
                 if history {
                     let at = pos2(body.left() + 21.0, y + 13.0);
-                    text(ui.painter(), at, Align2::LEFT_TOP, "History", 14.0, Weight::SemiBold, argb(PANEL_TITLE));
+                    text(ui.painter(), at, Align2::LEFT_TOP, tr("History"), 14.0, Weight::SemiBold, argb(PANEL_TITLE));
                     self.history_strip(ui, session, body, y + band);
                 } else {
                     let at = pos2(body.left() + 21.0, y + 8.0);
@@ -887,7 +889,7 @@ impl Colours {
                     ui.painter(),
                     pos2(body.left() + 21.0, y + 13.0),
                     Align2::LEFT_TOP,
-                    "History",
+                    tr("History"),
                     14.0,
                     Weight::SemiBold,
                     ink,
@@ -898,7 +900,7 @@ impl Colours {
                     ui.painter(),
                     clear.center(),
                     Align2::CENTER_CENTER,
-                    "Clear",
+                    tr("Clear"),
                     13.0,
                     Weight::Regular,
                     argb(CLEAR_TEXT),
@@ -1038,7 +1040,8 @@ impl Colours {
         };
         let mut chosen = None;
         self.short_menu.show(ctx, "short colour menu", rect, rect.right_top(), glass, backdrops, |ui| {
-            for (i, (label, on)) in [("Color history", true), ("Active palette", false)].into_iter().enumerate() {
+            for (i, (label, on)) in [(tr("Color history"), true), (tr("Active palette"), false)].into_iter().enumerate()
+            {
                 let row = Rect::from_min_size(
                     pos2(rect.left(), rect.top() + 6.0 + 40.0 * i as f32),
                     vec2(rect.width(), 40.0),
@@ -1061,7 +1064,7 @@ impl Colours {
                 // a 41 frame centred 29.5 in
                 look.icon(ui, &icons::SWEEP, pos2(row.left() + 29.5, row.center().y), 41.0, danger);
                 let at = pos2(row.left() + 9.0 + 41.0 + 2.0, row.center().y);
-                text(ui.painter(), at, Align2::LEFT_CENTER, "Clear history", 18.0, Weight::Regular, danger);
+                text(ui.painter(), at, Align2::LEFT_CENTER, tr("Clear history"), 18.0, Weight::Regular, danger);
                 if ui.interact(row, ui.scope_id().with("short clear"), Sense::click()).clicked() {
                     chosen = Some(None);
                 }
@@ -1629,7 +1632,7 @@ pub(crate) fn hex_row(
         ui.painter(),
         pos2(row.left() + 13.0, row.center().y),
         Align2::LEFT_CENTER,
-        "Hexadecimal",
+        tr("Hexadecimal"),
         16.0,
         Weight::Regular,
         ink,
@@ -1762,7 +1765,7 @@ impl Colours {
             }
             let ink = if on { Color32::WHITE } else { argb(PANEL_TITLE) };
             let weight = if on { Weight::SemiBold } else { Weight::Regular };
-            let words = ui.painter().layout_no_wrap(label.into(), weight.font(15.0), ink).size().x;
+            let words = crate::look::layout_no_wrap(ui.painter(), label.into(), weight.font(15.0), ink).size().x;
             let left = cell.center().x - (21.0 + 6.0 + words) / 2.0;
             look.icon(ui, icon, pos2(left + 10.5, cell.center().y), 21.0, ink);
             text(ui.painter(), pos2(left + 27.0, cell.center().y), Align2::LEFT_CENTER, label, 15.0, weight, ink);
@@ -1887,9 +1890,14 @@ impl Colours {
                     },
                 );
                 job.wrap.max_width = PALETTE_TILE - 16.0;
-                let galley = painter.layout_job(job);
+                let galley = crate::look::layout_job(&painter, job);
                 // its baseline 11.5 above the bottom, as measured
-                painter.galley(pos2(tile.left() + 8.0, tile.bottom() - 8.0 - galley.size().y), galley, lettering);
+                crate::look::draw_layout(
+                    &painter,
+                    pos2(tile.left() + 8.0, tile.bottom() - 8.0 - galley.size().y),
+                    galley,
+                    lettering,
+                );
                 self.swatch_touch(ui, session, tile, i, slot, Some(rgb));
             }
         } else {
@@ -1956,13 +1964,21 @@ impl Colours {
         let ink = crate::menu::INK;
         let mut entries = Vec::new();
         if self.palettes.default_palette() != i {
-            entries.push(crate::menu::Entry::Item(&icons::MENU_CHECK_CIRCLE, "Set as active", ink));
+            entries.push(crate::menu::Entry::Item(
+                &icons::MENU_CHECK_CIRCLE,
+                procraft_core::message!("Set as active"),
+                ink,
+            ));
         }
-        entries.push(crate::menu::Entry::Item(&icons::MENU_DUPLICATE, "Duplicate", ink));
-        entries.push(crate::menu::Entry::Item(&icons::MENU_SHARE, "Share", ink));
+        entries.push(crate::menu::Entry::Item(&icons::MENU_DUPLICATE, procraft_core::message!("Duplicate"), ink));
+        entries.push(crate::menu::Entry::Item(&icons::MENU_SHARE, procraft_core::message!("Share"), ink));
         if self.palettes.list().len() > 1 {
             entries.push(crate::menu::DIVIDER);
-            entries.push(crate::menu::Entry::Item(&icons::MENU_TRASH, "Delete", crate::menu::DANGER));
+            entries.push(crate::menu::Entry::Item(
+                &icons::MENU_TRASH,
+                procraft_core::message!("Delete"),
+                crate::menu::DANGER,
+            ));
         }
         let size = vec2(crate::menu::LIBRARY_WIDTH, crate::menu::entries_height(&entries));
         let rect = Rect::from_min_size(pos2(button.left() - 5.0 - size.x, button.top() + 25.0), size);
@@ -1986,7 +2002,7 @@ impl Colours {
             "Share" => {
                 let name = self.palettes.list().get(i as usize).map(|p| p.name.clone()).unwrap_or_default();
                 if let Some(bytes) = self.palettes.swatches_file(i) {
-                    crate::files::save_file(&bytes, &name, "swatches", "Palette");
+                    crate::files::save_file(&bytes, &name, "swatches", tr("Palette"));
                 }
             }
             _ => self.palettes.delete(i),
@@ -1999,11 +2015,11 @@ impl Colours {
     fn new_palette_menu(&mut self, ctx: &egui::Context, look: &mut Look, backdrops: &mut Vec<f32>) {
         let ink = crate::menu::INK;
         let entries = [
-            crate::menu::Entry::Item(&MENU_GRID, "Create new palette", ink),
-            crate::menu::Entry::Item(&icons::MENU_FOLDER, "New from file", ink),
-            crate::menu::Entry::Item(&icons::MENU_PHOTO, "New from photos", ink),
+            crate::menu::Entry::Item(&MENU_GRID, procraft_core::message!("Create new palette"), ink),
+            crate::menu::Entry::Item(&icons::MENU_FOLDER, procraft_core::message!("New from file"), ink),
+            crate::menu::Entry::Item(&icons::MENU_PHOTO, procraft_core::message!("New from photos"), ink),
             crate::menu::DIVIDER,
-            crate::menu::Entry::Item(&icons::MENU_RESTORE, "Restore example palettes", ink),
+            crate::menu::Entry::Item(&icons::MENU_RESTORE, procraft_core::message!("Restore example palettes"), ink),
         ];
         let plus = self.new_palette_button;
         let size = vec2(crate::menu::LIBRARY_WIDTH, crate::menu::entries_height(&entries));
@@ -2025,13 +2041,13 @@ impl Colours {
         match i {
             0 => self.palettes.add(),
             1 => {
-                let Some((bytes, name)) = crate::files::pick_file("New palette from a file") else { return };
+                let Some((bytes, name)) = crate::files::pick_file(tr("New palette from a file")) else { return };
                 if !self.palettes.import_file(bytes.clone(), Some(name)) {
                     self.palette_from_picture(&bytes);
                 }
             }
             2 => {
-                let Some((bytes, _)) = crate::files::pick_file("New palette from a picture") else { return };
+                let Some((bytes, _)) = crate::files::pick_file(tr("New palette from a picture")) else { return };
                 self.palette_from_picture(&bytes);
             }
             _ => self.palettes.restore_examples(),
@@ -2041,11 +2057,11 @@ impl Colours {
     /// A palette of a picture's main colours (a PNG's), light to dark, added at the end.
     fn palette_from_picture(&mut self, bytes: &[u8]) {
         let Some(pixels) = crate::files::picture_pixels(bytes) else {
-            crate::files::say("This picture can't be read.");
+            crate::files::say(tr("This picture can't be read."));
             return;
         };
         if !self.palettes.add_from_pixels(pixels) {
-            crate::files::say("This picture can't be read.");
+            crate::files::say(tr("This picture can't be read."));
         }
     }
 }

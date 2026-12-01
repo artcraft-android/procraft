@@ -72,7 +72,7 @@ extension CanvasModel {
         guard exportShown == nil else { return false }
         guard !exportBusy else {
             AppLog.info("ProCraft", "an export asked while the one before still ends: not begun")
-            showNotice("The last export is still stopping. Try again in a moment.", warning: true)
+            showNotice(tr("The last export is still stopping. Try again in a moment."), warning: true)
             return false
         }
         return true
@@ -138,7 +138,7 @@ extension CanvasModel {
     func shareTimeLapse(seconds: Int?) {
         let lapse = timeLapse.lapse
         guard lapse.count > 0 else {
-            saying = ("Time-lapse", "There is no time-lapse to export yet.")
+            saying = (tr("Time-lapse"), tr("There is no time-lapse to export yet."))
             return
         }
         let meter = ExportMeter()
@@ -157,7 +157,7 @@ extension CanvasModel {
                 // frames left in their place, not left out silently
                 DispatchQueue.main.async {
                     self?.showNotice(
-                        "\(unread) frames of the time-lapse can't be read on this device: the one before each shows in its place.",
+                        tr("{0} frames of the time-lapse can't be read on this device: the one before each shows in its place.", unread),
                         warning: true
                     )
                 }
@@ -169,7 +169,7 @@ extension CanvasModel {
     /// The layered package, named with `suffix`.
     func sharePackage(suffix: String) {
         let lapse = timeLapse.lapse
-        exporting(failed: "The artwork couldn't be exported.") { session in
+        exporting(failed: tr("The artwork couldn't be exported.")) { session in
             let base = exportFileName(name: session.name(), package: true)
             let out = Sharing.exportsDir.appendingPathComponent(base + suffix)
             do {
@@ -183,7 +183,7 @@ extension CanvasModel {
     }
 
     func share(_ kind: ShareKind, quality: UInt8 = PdfQuality.best) {
-        exporting(failed: "The artwork couldn't be exported.") { session in
+        exporting(failed: tr("The artwork couldn't be exported.")) { session in
             let dir = Sharing.exportsDir
             let base = exportFileName(name: session.name(), package: false)
             func file(_ suffix: String) -> URL {
@@ -229,7 +229,7 @@ extension CanvasModel {
     /// The model, a picture of it or its textures, to share.
     func shareModel(_ kind: ModelShareKind) {
         let dir = dir
-        exporting(failed: "The model couldn't be exported.") { session in
+        exporting(failed: tr("The model couldn't be exported.")) { session in
             let exports = Sharing.exportsDir
             let base = exportFileName(name: session.name(), package: false)
             func file(_ suffix: String) -> URL {
@@ -277,7 +277,7 @@ extension CanvasModel {
                 if made {
                     Sharing.viewInRoom(out)
                 } else {
-                    self?.showNotice("The model couldn't be exported.", warning: true)
+                    self?.showNotice(tr("The model couldn't be exported."), warning: true)
                 }
             }
         }
@@ -357,7 +357,7 @@ extension CanvasModel {
                     }
                 } else {
                     self.exportShown = nil
-                    self.showNotice("The animation could not be exported.", warning: true)
+                    self.showNotice(tr("The animation could not be exported."), warning: true)
                 }
             }
         }
@@ -365,7 +365,7 @@ extension CanvasModel {
 
     /// The file a plugin makes of the artwork's layers of a kind it adds (`e`), to share.
     func sharePlugin(_ e: PluginExport) {
-        exporting(failed: "The artwork couldn't be exported.") { session in
+        exporting(failed: tr("The artwork couldn't be exported.")) { session in
             let base = exportFileName(name: session.name(), package: false)
             let out = Sharing.exportsDir.appendingPathComponent(base).appendingPathExtension(e.`extension`)
             let made = (try? session.exportPlugin(key: e.key, path: out.path)) != nil
@@ -380,24 +380,24 @@ extension CanvasModel {
     func insertPicture(_ data: Data?, name: String?, isPrivate: Bool, transform: Bool = true) -> Bool {
         closePanels()
         guard let data else {
-            showNotice("This picture can't be opened.", warning: true)
+            showNotice(tr("This picture can't be opened."), warning: true)
             return false
         }
         // a moving GIF: its frames (a still one is a picture)
         if name?.lowercased().hasSuffix(".gif") == true, let done = session.insertGifFrames(bytes: data, private: isPrivate) {
             if done.added == 0 {
-                showNotice(done.full ? noRoomSaid() : "This picture can't be opened.", warning: true)
+                showNotice(done.full ? noRoomSaid() : tr("This picture can't be opened."), warning: true)
                 return false
             }
             refresh()
-            showDone("Frames saved to timeline")
+            showDone(tr("Frames saved to timeline"))
             if done.full {
                 showNotice(noRoomSaid(), warning: true)
             }
             return !done.full
         }
         guard let image = GalleryModel.decode(data, p3: CanvasSpace.shared.p3)?.image else {
-            showNotice("This picture can't be opened.", warning: true)
+            showNotice(tr("This picture can't be opened."), warning: true)
             return false
         }
         // on a model it is placed on the surface, not in the texture
@@ -424,7 +424,7 @@ extension CanvasModel {
     func insertVideo(_ url: URL, isPrivate: Bool, done: @escaping (Bool) -> Void = { _ in }) {
         closePanels()
         guard !scene.open else {
-            showNotice("A video can't be placed on a model.", warning: true)
+            showNotice(tr("A video can't be placed on a model."), warning: true)
             done(false)
             return
         }
@@ -439,7 +439,7 @@ extension CanvasModel {
                     return
                 }
                 guard read.added > 0 else {
-                    self.showNotice(read.full ? self.noRoomSaid() : "This video can't be opened.", warning: true)
+                    self.showNotice(read.full ? self.noRoomSaid() : tr("This video can't be opened."), warning: true)
                     done(false)
                     return
                 }
@@ -449,7 +449,7 @@ extension CanvasModel {
                 } else {
                     self.refresh()
                 }
-                self.showDone("Frames saved to timeline")
+                self.showDone(tr("Frames saved to timeline"))
                 if read.full {
                     self.showNotice(self.noRoomSaid(), warning: true)
                 }
@@ -529,7 +529,7 @@ extension CanvasModel {
                 bytes = try url.readPickedOrWhy()
             } catch {
                 url.dropPickedCopy()
-                ImportProblem.tell("\(url.lastPathComponent): this file couldn't be read.", reason: ImportProblem.reason(error))
+                ImportProblem.tell(tr("{0}: this file couldn't be read.", url.lastPathComponent), reason: ImportProblem.reason(error))
                 return
             }
             url.dropPickedCopy()

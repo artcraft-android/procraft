@@ -470,6 +470,12 @@ const PICTURE_WORK: usize = 16 << 20;
 const PICTURES_AT_ONCE: u64 = 64 << 20;
 
 impl crate::State {
+    pub(crate) fn brush_display_name(&self, (set, index): (usize, usize)) -> Option<String> {
+        let entry = self.library.get(set)?;
+        let brush = entry.brushes.get(index)?;
+        Some(entry.brush_display_name(index, brush, &self.shipped))
+    }
+
     /// The tools' brushes' pictures drawn ahead (see [`warm_pictures`]).
     pub(crate) fn warm_tools_brushes(&self) {
         use crate::ToolKind;
@@ -538,14 +544,18 @@ impl CanvasSession {
             .iter()
             .enumerate()
             .map(|(s, set)| BrushSetInfo {
-                name: set.name.to_owned(),
+                name: set.display_name(&st.shipped),
                 icon: set.icon,
                 chosen: st.set_choice(s).map(|i| i as u32),
                 brushes: set
                     .brushes
                     .iter()
                     .enumerate()
-                    .map(|(i, b)| BrushInfo { set: s as u32, index: i as u32, name: b.name.clone() })
+                    .map(|(i, brush)| BrushInfo {
+                        set: s as u32,
+                        index: i as u32,
+                        name: set.brush_display_name(i, brush, &st.shipped),
+                    })
                     .collect(),
             })
             .collect()
@@ -555,7 +565,10 @@ impl CanvasSession {
     pub fn current_brush(&self) -> BrushInfo {
         let st = self.shared.lock();
         let (set, index) = st.brush_ref(st.tool);
-        BrushInfo { set: set as u32, index: index as u32, name: st.brush(st.tool).name.clone() }
+        let name = st
+            .brush_display_name((set, index))
+            .unwrap_or_else(|| crate::i18n::stock_brush_name(&st.brush(st.tool).name, false));
+        BrushInfo { set: set as u32, index: index as u32, name }
     }
 
     /// The brush library closed with its lists as `scroll` says: they stand so again when it next
@@ -727,10 +740,10 @@ impl CanvasSession {
     /// the one in use (as the original keeps one brush per set, the first until one is chosen).
     pub fn brush_set_choice(&self, set: u32) -> Option<BrushInfo> {
         let st = self.shared.lock();
-        let brushes = &st.library.get(set as usize)?.brushes;
-        let index = st.set_choice(set as usize).filter(|&i| i < brushes.len()).unwrap_or(0);
-        let brush = brushes.get(index)?;
-        Some(BrushInfo { set, index: index as u32, name: brush.name.clone() })
+        let entry = st.library.get(set as usize)?;
+        let index = st.set_choice(set as usize).filter(|&i| i < entry.brushes.len()).unwrap_or(0);
+        let brush = entry.brushes.get(index)?;
+        Some(BrushInfo { set, index: index as u32, name: entry.brush_display_name(index, brush, &st.shipped) })
     }
 
     /// The colour (0xRRGGBB) the brush library shows its sample strokes in, if a plugin gives one by
@@ -886,8 +899,7 @@ impl CanvasSession {
         let set = u32::try_from((key >> 32) - 1).ok()?;
         let index = u32::try_from(key & 0xFFFF_FFFF).ok()?;
         let st = self.shared.lock();
-        let brush = st.library.get(set as usize)?.brushes.get(index as usize)?;
-        Some(crate::PanelBrush { set, index, name: brush.name.clone() })
+        Some(crate::PanelBrush { set, index, name: st.brush_display_name((set as usize, index as usize))? })
     }
 
     /// The key of the brush at `at` of the Recent set (its pinned brushes first, then the latest

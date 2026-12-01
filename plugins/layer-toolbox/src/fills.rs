@@ -27,10 +27,10 @@ pub fn add_grid() {
         return;
     }
     let Some(layer) = app::add_layer() else {
-        app::say("There's no room for another layer.");
+        app::say(kit::message!("There's no room for another layer."));
         return;
     };
-    app::name_layer(layer, "Grid");
+    app::name_layer(layer, kit::message!("Grid"));
     let spacing = (CONTROLS.get(SPACING).round() as u32).max(2);
     let line = (CONTROLS.get(LINE).round() as u32).clamp(1, spacing - 1);
     let rgb = app::brush_colour();

@@ -48,7 +48,7 @@ struct FloatingCollapse: View {
         .frame(width: 40, height: height)
         .contentShape(Rectangle())
         .onTapGesture(perform: onCollapse)
-        .accessibilityLabel("Collapse")
+        .accessibilityLabel(tr("Collapse"))
     }
 }
 
@@ -79,7 +79,7 @@ struct CollapseControls: View {
                             .frame(width: r.width, height: r.height)
                             .contentShape(Circle())
                             .onTapGesture { model.collapseBar(bar, true) }
-                            .accessibilityLabel("Collapse")
+                            .accessibilityLabel(tr("Collapse"))
                             .offset(x: r.minX, y: r.minY)
                         }
                     }
@@ -128,7 +128,7 @@ private struct CollapsedTab: View {
                     onPull(CGSize(width: drag.translation.width / k, height: drag.translation.height / k))
                 }
             )
-            .accessibilityLabel("Collapsed")
+            .accessibilityLabel(tr("Collapsed"))
             .offset(x: CGFloat(r.x), y: CGFloat(r.y))
     }
 }

@@ -4,6 +4,8 @@
 //! locked or not), DPI, resampling, snapping and the turn. The crop itself is the core's
 //! (crop_edit.rs).
 
+use procraft_core::tr;
+
 use egui::{Align2, Color32, Id, Order, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 use procraft_core::{CanvasSession, CropReadout, CropShown};
 
@@ -86,7 +88,7 @@ impl Crop {
         self.size_readout(ctx, &shown, ppp);
         let buttons = [("Cancel", false), ("Settings", self.settings_open), ("Reset", false)];
         let mut ended = false;
-        match tool_header::show(ctx, look, "Crop and Resize", &buttons) {
+        match tool_header::show(ctx, look, tr("Crop and Resize"), &buttons) {
             Some(Tapped::Button(0)) => {
                 session.crop_end(false);
                 ended = true;
@@ -143,7 +145,8 @@ impl Crop {
                 // each row's name from its left half, its value to the right; 8 either side of the
                 // middle
                 let field = rect.shrink2(vec2(10.0, 0.0));
-                for (name, value, y) in [("Width", r.width, rect.top() + 11.0), ("Height", r.height, rect.top() + 43.0)]
+                for (name, value, y) in
+                    [(tr("Width"), r.width, rect.top() + 11.0), (tr("Height"), r.height, rect.top() + 43.0)]
                 {
                     text(painter, pos2(field.left() + 4.0, y), Align2::LEFT_CENTER, name, 13.0, Weight::Bold, ink);
                     let at = pos2(field.right() - 4.0, y);
@@ -169,7 +172,7 @@ impl Crop {
                 ui.painter(),
                 pos2(inner.left() + 14.0, inner.top() + 20.0),
                 Align2::LEFT_CENTER,
-                "Settings",
+                tr("Settings"),
                 22.0,
                 Weight::Bold,
                 ink,
@@ -211,7 +214,7 @@ impl Crop {
                 ui.painter(),
                 pos2(dpi_row.left() + 12.0, dpi_row.center().y),
                 Align2::LEFT_CENTER,
-                "DPI",
+                tr("DPI"),
                 17.0,
                 Weight::Regular,
                 ink,
@@ -224,7 +227,7 @@ impl Crop {
                 session.crop_set_dpi(dpi);
             }
             for (k, (label, on)) in
-                [("Resample canvas", shown.resample), ("Snapping", shown.snapping)].into_iter().enumerate()
+                [(tr("Resample canvas"), shown.resample), (tr("Snapping"), shown.snapping)].into_iter().enumerate()
             {
                 let switch_row = row_at(1.0 + k as f32);
                 text(
@@ -255,7 +258,15 @@ impl Crop {
             ui.painter().rect_filled(turn, 14.0, argb(GROUP));
             let degrees = shown.angle.to_degrees();
             let top = turn.top() + 8.0;
-            text(ui.painter(), pos2(turn.left() + 10.0, top), Align2::LEFT_TOP, "Rotation", 17.0, Weight::Regular, ink);
+            text(
+                ui.painter(),
+                pos2(turn.left() + 10.0, top),
+                Align2::LEFT_TOP,
+                tr("Rotation"),
+                17.0,
+                Weight::Regular,
+                ink,
+            );
             text(
                 ui.painter(),
                 pos2(turn.right() - 10.0, top),
@@ -335,8 +346,10 @@ fn number_field(
     ui.painter().rect_filled(rect, rect.height() / 2.0, argb(FIELD));
     let mut value = typed.clone().unwrap_or_else(|| shown.to_owned());
     let unit_text = unit.map(|u| format!(" {u}")).unwrap_or_default();
-    let galley = ui.painter().layout_no_wrap(format!("{value}{unit_text}"), Weight::Regular.font(17.0), argb(INK));
-    let unit_galley = ui.painter().layout_no_wrap(unit_text.clone(), Weight::Regular.font(17.0), argb(INK));
+    let galley =
+        crate::look::layout_no_wrap(ui.painter(), format!("{value}{unit_text}"), Weight::Regular.font(17.0), argb(INK));
+    let unit_galley =
+        crate::look::layout_no_wrap(ui.painter(), unit_text.clone(), Weight::Regular.font(17.0), argb(INK));
     let value_width = galley.size().x - unit_galley.size().x + 2.0;
     let left = rect.center().x - galley.size().x / 2.0;
     let field = Rect::from_min_size(pos2(left, rect.center().y - 11.0), vec2(value_width.max(8.0), 22.0));

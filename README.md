@@ -192,6 +192,31 @@ Build time dependencies:
 
 *Builds are only tested on Windows 11.*
 
+## Translations
+
+Pass new app labels, accessibility text, and notices through `tr`. Use a full message
+with numbered placeholders for values that may move in another language. Keep saved
+keys, brush settings, and artwork names out of the lookup.
+
+Run `python tools/check_i18n.py --catalog` to list the English messages. The
+App translations are in `crates/core/src/i18n/`. Edit the second string in each
+pair and keep its placeholders. Register new language catalogs
+in `crates/core/src/i18n.rs` using language tags such as `pt-BR`. Missing entries
+use the parent language or English.
+Desktop follows the system language. Set `PROCRAFT_LANGUAGE` to test a language
+for one run.
+
+Android generates its localized widget strings from `android/app/build.gradle.kts`.
+`ios/localize.sh` generates the system Settings, bundle, and widget strings for
+iPad. The pull request check flags new hardcoded text in app and plugin sources
+and checks that the app and bundled plugin catalogs cover their messages.
+
+Plugin manifest labels and descriptions are messages as written. For text produced by
+plugin code, use `kit::message!` on panel labels, choices, and notices. Put translations
+in the plugin manifest's `locales` object, keyed by language tag, then by the English
+message. For panel text and notices with values, use `kit::message!("Value {0}", value)`
+and declare plugin interface 24 or later. The app reads each plugin's own catalog.
+
 <br>
 
 ## License

@@ -30,12 +30,12 @@ private let wideStart: CGFloat = 358
 private let wideEnd: CGFloat = 28
 
 private let tabs: [(label: String, icon: PcIcon, size: CGFloat)] = [
-    ("About this artwork", PcIcons.infoAbout, 39),
-    ("Dimensions", PcIcons.infoDimensions, 51),
-    ("Layers", PcIcons.infoLayers, 35),
-    ("Color profile", PcIcons.infoProfile, 33),
-    ("Video settings", PcIcons.infoVideo, 55),
-    ("Statistics", PcIcons.infoStatistics, 35),
+    (tr("About this artwork"), PcIcons.infoAbout, 39),
+    (tr("Dimensions"), PcIcons.infoDimensions, 51),
+    (tr("Layers"), PcIcons.infoLayers, 35),
+    (tr("Color profile"), PcIcons.infoProfile, 33),
+    (tr("Video settings"), PcIcons.infoVideo, 55),
+    (tr("Statistics"), PcIcons.infoStatistics, 35),
 ]
 
 private func dateText(_ date: Date) -> String {
@@ -62,7 +62,7 @@ struct LicencesPage: View {
             guard let url = Bundle.main.url(forResource: name, withExtension: kind, subdirectory: folder) else { return "" }
             return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
         }
-        let text = "The interface font is Inter, by The Inter Project Authors.\n\n"
+        let text = tr("The interface font is Inter, by The Inter Project Authors.\n\n")
             + bundled("Inter-OFL", "txt", in: "fonts")
             + "\n\nThe app keeps Lucide icons (lucide.dev), by Lucide Icons and Contributors.\n\n"
             + bundled("licenses", "txt")
@@ -86,7 +86,7 @@ struct LicencesPage: View {
                 .padding(.top, 100)
                 .padding(.bottom, 40)
             }
-            ToolHeader(title: "Licences", buttons: [], onDone: onDone)
+            ToolHeader(title: tr("Licences"), buttons: [], onDone: onDone)
         }
         .task {
             let read = await Task.detached(priority: .userInitiated) { Self.read() }.value
@@ -199,9 +199,9 @@ struct CanvasInfoPage: View {
         DispatchQueue.global(qos: .utility).async { [model] in
             var failed: String?
             if let photo, (try? writePhoto(dir: dir, bytes: photo)) == nil {
-                failed = "The photo couldn't be kept."
+                failed = tr("The photo couldn't be kept.")
             } else if (try? writeSignature(dir: dir, strokes: strokes)) == nil {
-                failed = "The signature couldn't be kept."
+                failed = tr("The signature couldn't be kept.")
             }
             if let failed {
                 DispatchQueue.main.async { model.showNotice(failed, warning: true) }
@@ -221,7 +221,7 @@ struct CanvasInfoPage: View {
 
     private var pagesCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: "Canvas Info")
+            Text(verbatim: tr("Canvas Info"))
                 .font(.system(size: 24, weight: .bold))
                 .foregroundStyle(ink)
                 .lineLimit(1)
@@ -302,9 +302,9 @@ struct CanvasInfoPage: View {
                 // Cancel, with Import before it on the colour profile page
                 HStack(spacing: 0) {
                     if page == 3 {
-                        word("Import") { profileAsked = true }
+                        word(tr("Import")) { profileAsked = true }
                     }
-                    word("Cancel", tap: close)
+                    word(tr("Cancel"), tap: close)
                 }
                 .frame(height: 43)
                 .background(Capsule().fill(capsuleFill))
@@ -369,8 +369,8 @@ struct CanvasInfoPage: View {
             VStack(spacing: 21) {
                 AboutCard(photo: photo, author: $author, signature: $signature) { photoAsked = true }
                 Rows(rows: [
-                    ("Date created", created.map(dateText) ?? "—"),
-                    ("Date modified", (savedAt ?? created).map(dateText) ?? "—"),
+                    (tr("Date created"), created.map(dateText) ?? "—"),
+                    (tr("Date modified"), (savedAt ?? created).map(dateText) ?? "—"),
                 ])
             }
         case 1:
@@ -378,31 +378,31 @@ struct CanvasInfoPage: View {
             let dpi = max(c.dpi, 1)
             let mm = { (px: UInt32) in "\(wholeNumber(Float(px) / dpi * 25.4))mm" }
             VStack(spacing: 21) {
-                Rows(rows: [("Pixel width", "\(c.width)px"), ("Pixel height", "\(c.height)px")])
-                Rows(rows: [("Physical width", mm(c.width)), ("Physical height", mm(c.height))])
-                Rows(rows: [("DPI", dpi.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(dpi))" : String(format: "%.1f", dpi))])
+                Rows(rows: [(tr("Pixel width"), tr("{0}px", c.width)), (tr("Pixel height"), tr("{0}px", c.height))])
+                Rows(rows: [(tr("Physical width"), mm(c.width)), (tr("Physical height"), mm(c.height))])
+                Rows(rows: [(tr("DPI"), dpi.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(dpi))" : String(format: "%.1f", dpi))])
             }
         case 2:
             let l = session.layerStats()
             // a model's layers are held by its texture sets, each up to the maximum
             let sets = session.textureSetStats()
             let used: [(String, String)] = sets.isEmpty
-                ? [("Layers used", "\(l.used)"), ("Layers available", "\(l.maximum > l.used ? l.maximum - l.used : 0)")]
+                ? [(tr("Layers used"), "\(l.used)"), (tr("Layers available"), "\(l.maximum > l.used ? l.maximum - l.used : 0)")]
                 : sets.map { ($0.name, "\($0.used) of \($0.maximum)") }
             // a model has no drawing guide to assist with
-            let assisted: [(String, String)] = sets.isEmpty ? [("Assisted layers", "\(l.assisted)")] : []
+            let assisted: [(String, String)] = sets.isEmpty ? [(tr("Assisted layers"), "\(l.assisted)")] : []
             VStack(spacing: 21) {
-                Rows(rows: [("Maximum layers", "\(l.maximum)")])
+                Rows(rows: [(tr("Maximum layers"), "\(l.maximum)")])
                 Rows(rows: used)
                 Rows(rows: assisted + [
-                    ("Clipping layers", "\(l.clipping)"), ("Layer masks", "\(l.masks)"), ("Layer groups", "\(l.groups)"),
+                    (tr("Clipping layers"), "\(l.clipping)"), (tr("Layer masks"), "\(l.masks)"), (tr("Layer groups"), "\(l.groups)"),
                 ])
             }
         case 3:
             let current = session.profile()
             VStack(alignment: .leading, spacing: 0) {
-                Rows(rows: [("Current color profile", current)], tall: 44)
-                Text(verbatim: "Available color profiles")
+                Rows(rows: [(tr("Current color profile"), current)], tall: 44)
+                Text(verbatim: tr("Available color profiles"))
                     .font(.system(size: 17))
                     .foregroundStyle(ink)
                     .padding(.leading, 16)
@@ -417,18 +417,18 @@ struct CanvasInfoPage: View {
             // the settings the artwork was made with: quality, resolution, codec
             let names = timeLapseSettingNames(s: lapse.settings)
             Rows(rows: [
-                ("Video length", String(format: "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)),
-                ("Video quality", names.first ?? "—"),
-                ("Video resolution", names.dropFirst().first ?? "—"),
-                ("Video file size", megabytes(lapse.bytes)),
-                ("Video codec", names.last ?? "—"),
+                (tr("Video length"), String(format: "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)),
+                (tr("Video quality"), names.first ?? "—"),
+                (tr("Video resolution"), names.dropFirst().first ?? "—"),
+                (tr("Video file size"), megabytes(lapse.bytes)),
+                (tr("Video codec"), names.last ?? "—"),
             ])
         default:
             let minutes = info.trackedMs / 60000
             Rows(rows: [
-                ("Total strokes made", "\(info.strokes)"),
-                ("Tracked time", "\(minutes / 60)h \(minutes % 60)m"),
-                ("Total file size", megabytes(folderBytes)),
+                (tr("Total strokes made"), "\(info.strokes)"),
+                (tr("Tracked time"), tr("{0}h {1}m", minutes / 60, minutes % 60)),
+                (tr("Total file size"), megabytes(folderBytes)),
             ])
         }
     }
@@ -453,9 +453,9 @@ struct CanvasInfoPage: View {
             .padding(.top, 100)
             AlertView(
                 content: askProfile ? AlertContent(
-                    title: "Change color profile?",
-                    message: "Its colours keep their values and look as the new profile shows them, in the time-lapse recording too.",
-                    action: "Change", destructive: false, cancel: "Don't change"
+                    title: tr("Change color profile?"),
+                    message: tr("Its colours keep their values and look as the new profile shows them, in the time-lapse recording too."),
+                    action: tr("Change"), destructive: false, cancel: tr("Don't change")
                 ) : nil,
                 onCancel: {
                     askProfile = false
@@ -483,12 +483,12 @@ struct CanvasInfoPage: View {
         .filePicker(isPresented: $profileAsked, types: [.item]) { urls in
             // a profile of the canvas's kind is picked to change to
             guard let url = urls.first, let bytes = url.readPicked() else {
-                ImportProblem.tell("This file couldn't be read.")
+                ImportProblem.tell(tr("This file couldn't be read."))
                 return
             }
             url.dropPickedCopy()
             guard let imported = importProfile(bytes: bytes) else {
-                ImportProblem.tell("This file isn't a colour profile that can be used.")
+                ImportProblem.tell(tr("This file isn't a colour profile that can be used."))
                 return
             }
             if isCmykProfile(name: imported) == model.session.isCmyk() {
@@ -539,7 +539,7 @@ private struct AboutCard: View {
                     }
                     .onEnded { _ in drawing = false }
             )
-            Text(verbatim: "Sign here")
+            Text(verbatim: tr("Sign here"))
                 .font(.system(size: 11))
                 .foregroundStyle(signInk)
                 .offset(x: 50, y: 90)
@@ -574,9 +574,9 @@ private struct AboutCard: View {
             .onTapGesture(perform: onPhoto)
             .padding(.top, 30)
             HStack(alignment: .firstTextBaseline, spacing: 0) {
-                Text(verbatim: "Made by ")
+                Text(verbatim: tr("Made by "))
                     .foregroundStyle(ink)
-                TextField("", text: $author, prompt: Text(verbatim: "Name").foregroundColor(placeholder))
+                TextField("", text: $author, prompt: Text(verbatim: tr("Name")).foregroundColor(placeholder))
                     .foregroundStyle(ink)
                     .tint(.white)
                     .frame(width: author.isEmpty ? 60 : min(CGFloat(author.count) * 12 + 16, 260))

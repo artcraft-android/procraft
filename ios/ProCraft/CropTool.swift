@@ -246,11 +246,11 @@ struct CropOverlay: View {
                         }
                 )
                 ToolHeader(
-                    title: "Crop and Resize",
+                    title: tr("Crop and Resize"),
                     buttons: [
-                        ToolHeaderButton(label: "Cancel") { tool.end(keep: false) },
-                        ToolHeaderButton(label: "Settings", chosen: tool.settingsOpen) { tool.settingsOpen.toggle() },
-                        ToolHeaderButton(label: "Reset") { tool.begin() },
+                        ToolHeaderButton(label: tr("Cancel")) { tool.end(keep: false) },
+                        ToolHeaderButton(label: tr("Settings"), chosen: tool.settingsOpen) { tool.settingsOpen.toggle() },
+                        ToolHeaderButton(label: tr("Reset")) { tool.begin() },
                     ],
                     onDone: { tool.end(keep: true) }
                 )
@@ -284,7 +284,7 @@ private struct CropSizeReadout: View {
                 .lineLimit(1)
                 .padding(.leading, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(verbatim: "\(value)px")
+            Text(verbatim: tr("{0}px", value))
                 .font(.system(size: 13))
                 .foregroundStyle(settingsInk)
                 .lineLimit(1)
@@ -299,8 +299,8 @@ private struct CropSizeReadout: View {
         ZStack(alignment: .topLeading) {
             if let shown = readout ?? last {
                 VStack(spacing: 16) {
-                    row("Width", shown.width)
-                    row("Height", shown.height)
+                    row(tr("Width"), shown.width)
+                    row(tr("Height"), shown.height)
                 }
                 .padding(.top, 3)
                 .frame(width: 148, height: 54, alignment: .top)
@@ -343,7 +343,7 @@ private struct CropSettings: View {
         let group = RoundedRectangle(cornerRadius: 14, style: .circular)
         Popover(width: 348, arrowX: 174.5, fill: popoverFill, corner: 24) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(verbatim: "Settings")
+                Text(verbatim: tr("Settings"))
                     .font(.system(size: 22, weight: .bold))
                     .foregroundStyle(settingsInk)
                     .padding(.leading, 14)
@@ -371,7 +371,7 @@ private struct CropSettings: View {
                 .frame(height: 44)
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
-                        Text(verbatim: "DPI")
+                        Text(verbatim: tr("DPI"))
                             .font(.system(size: 17))
                             .foregroundStyle(settingsInk)
                         Spacer(minLength: 0)
@@ -387,9 +387,9 @@ private struct CropSettings: View {
                     .frame(height: 44)
                     // rows a point apart, no line between them, as measured
                     Color.clear.frame(height: 1)
-                    switchRow("Resample canvas", on: shown.resample) { tool.change { $0.cropSetResample(on: !shown.resample) } }
+                    switchRow(tr("Resample canvas"), on: shown.resample) { tool.change { $0.cropSetResample(on: !shown.resample) } }
                     Color.clear.frame(height: 1)
-                    switchRow("Snapping", on: shown.snapping) { tool.change { $0.cropSetSnapping(on: !shown.snapping) } }
+                    switchRow(tr("Snapping"), on: shown.snapping) { tool.change { $0.cropSetSnapping(on: !shown.snapping) } }
                 }
                 .background(group.fill(groupFill))
                 .clipShape(group)
@@ -460,7 +460,7 @@ private struct RotationSlider: View {
         let degrees = radians * 180 / .pi
         VStack(spacing: -2) {
             HStack(spacing: 0) {
-                Text(verbatim: "Rotation")
+                Text(verbatim: tr("Rotation"))
                 Spacer(minLength: 0)
                 Text(verbatim: String(format: "%.1f°", degrees))
             }

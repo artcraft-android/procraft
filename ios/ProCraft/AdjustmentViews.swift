@@ -138,15 +138,15 @@ struct AdjustmentMenu: View {
                 y: min(max(at.y, reach), max(reach, screen.height - reach - 25))
             )
             ZStack(alignment: .topLeading) {
-                button(PcIcons.apply, "Apply", CGPoint(x: 0, y: -1), centre: centre) { model.applyAdjustment() }
-                button(PcIcons.pieUndo, "Undo", CGPoint(x: -1, y: 0), centre: centre) { model.undoAdjustment() }
-                buttonFace(PcIcons.preview, "Preview")
+                button(PcIcons.apply, tr("Apply"), CGPoint(x: 0, y: -1), centre: centre) { model.applyAdjustment() }
+                button(PcIcons.pieUndo, tr("Undo"), CGPoint(x: -1, y: 0), centre: centre) { model.undoAdjustment() }
+                buttonFace(PcIcons.preview, tr("Preview"))
                     .gesture(DragGesture(minimumDistance: 0).updating($previewHeld) { _, held, _ in held = true })
                     .onChange(of: previewHeld) { _, held in model.previewAdjustment(held) }
                     .onDisappear { model.previewAdjustment(false) }
                     .offset(x: centre.x - 40, y: centre.y - 40)
-                button(PcIcons.cancelAdjust, "Cancel", CGPoint(x: 1, y: 0), centre: centre) { model.endAdjustment(commit: false) }
-                button(PcIcons.pieReset, "Reset", CGPoint(x: 0, y: 1), centre: centre) { model.resetAdjustment() }
+                button(PcIcons.cancelAdjust, tr("Cancel"), CGPoint(x: 1, y: 0), centre: centre) { model.endAdjustment(commit: false) }
+                button(PcIcons.pieReset, tr("Reset"), CGPoint(x: 0, y: 1), centre: centre) { model.resetAdjustment() }
             }
         }
     }
@@ -211,14 +211,14 @@ struct PanelSlider: View {
 }
 
 private let liquifyKinds: [(kind: LiquifyKind, name: String, glyph: PcIcon)] = [
-    (.push, "Push", PcIcons.liquifyPush),
-    (.twirlRight, "Twirl Right", PcIcons.liquifyTwirlRight),
-    (.twirlLeft, "Twirl Left", PcIcons.liquifyTwirlLeft),
-    (.pinch, "Pinch", PcIcons.liquifyPinch),
-    (.expand, "Expand", PcIcons.liquifyExpand),
-    (.crystals, "Crystals", PcIcons.liquifyCrystals),
-    (.edge, "Edge", PcIcons.liquifyEdge),
-    (.reconstruct, "Reconstruct", PcIcons.liquifyReconstruct),
+    (.push, tr("Push"), PcIcons.liquifyPush),
+    (.twirlRight, tr("Twirl Right"), PcIcons.liquifyTwirlRight),
+    (.twirlLeft, tr("Twirl Left"), PcIcons.liquifyTwirlLeft),
+    (.pinch, tr("Pinch"), PcIcons.liquifyPinch),
+    (.expand, tr("Expand"), PcIcons.liquifyExpand),
+    (.crystals, tr("Crystals"), PcIcons.liquifyCrystals),
+    (.edge, tr("Edge"), PcIcons.liquifyEdge),
+    (.reconstruct, tr("Reconstruct"), PcIcons.liquifyReconstruct),
 ]
 
 /// The liquify panel: the brush's size, pressure, distortion and momentum; its way, adjust and
@@ -237,7 +237,7 @@ struct LiquifyPanel: View {
 
     private func percent(_ v: Float, none: String? = nil) -> String {
         if v >= 1 {
-            return "Max"
+            return tr("Max")
         }
         if v <= 0, let none {
             return none
@@ -286,19 +286,19 @@ struct LiquifyPanel: View {
                         model.chooseLiquifyKind(way.kind)
                     }
                 }
-                wideButton(PcIcons.adjustKnob, "Adjust", ink: ink, words: words, size: 39.5, enabled: canAdjust) {
+                wideButton(PcIcons.adjustKnob, tr("Adjust"), ink: ink, words: words, size: 39.5, enabled: canAdjust) {
                     model.liquifyPopup = model.liquifyPopup == 2 ? 0 : 2
                 }
-                wideButton(PcIcons.pieReset, "Reset", ink: ink, words: words, size: 23, enabled: canAdjust) {
+                wideButton(PcIcons.pieReset, tr("Reset"), ink: ink, words: words, size: 23, enabled: canAdjust) {
                     model.resetLiquify()
                 }
             }
             .frame(height: 60)
             HStack(spacing: 11) {
-                slider(0, "Size")
-                slider(1, "Pressure")
-                slider(2, "Distortion", none: "None")
-                slider(3, "Momentum", none: "None")
+                slider(0, tr("Size"))
+                slider(1, tr("Pressure"))
+                slider(2, tr("Distortion"), none: tr("None"))
+                slider(3, tr("Momentum"), none: tr("None"))
             }
         }
         .padding(.horizontal, 16)
@@ -326,13 +326,13 @@ struct LiquifyPanel: View {
         let ink = canAdjust ? menuText : Color(argb: 0xFF57_5757)
         return VStack(spacing: 0) {
             HStack(spacing: 20) {
-                slider(0, "Size")
-                slider(1, "Pressure")
+                slider(0, tr("Size"))
+                slider(1, tr("Pressure"))
             }
             Spacer(minLength: 0)
             HStack(spacing: 20) {
-                slider(2, "Distortion", none: "None")
-                slider(3, "Momentum", none: "None")
+                slider(2, tr("Distortion"), none: tr("None"))
+                slider(3, tr("Momentum"), none: tr("None"))
             }
             Spacer(minLength: 0)
             HStack(spacing: 8) {
@@ -346,7 +346,7 @@ struct LiquifyPanel: View {
                     HStack(spacing: 2) {
                         // a 50 frame shown 39.5 across
                         PcIconView(PcIcons.adjustKnob, size: 39.5, color: ink)
-                        Text(verbatim: "Adjust")
+                        Text(verbatim: tr("Adjust"))
                             .font(.system(size: 15))
                             .foregroundStyle(ink)
                             .lineLimit(1)
@@ -355,7 +355,7 @@ struct LiquifyPanel: View {
                 uprightButton(enabled: canAdjust, action: { model.resetLiquify() }) {
                     HStack(spacing: 2.5) {
                         PcIconView(PcIcons.pieReset, size: 23, color: ink)
-                        Text(verbatim: "Reset")
+                        Text(verbatim: tr("Reset"))
                             .font(.system(size: 15))
                             .foregroundStyle(ink)
                             .lineLimit(1)
@@ -393,7 +393,7 @@ struct LiquifyPanel: View {
         let panelLeft: CGFloat = (screen.width - 654) / 2
         let buttonsTop: CGFloat = wide ? screen.height - 25 - 162 + 28 : screen.height - 25 - 16 - 40
         if model.liquifyPopup == 1, !wide {
-            popover("Liquify Mode", centre: panelLeft + 16 + (654 - 32 - 16) / 6, buttonsTop: buttonsTop) {
+            popover(tr("Liquify Mode"), centre: panelLeft + 16 + (654 - 32 - 16) / 6, buttonsTop: buttonsTop) {
                 VStack(spacing: 0) {
                     ForEach(Array(liquifyKinds.enumerated()), id: \.offset) { i, way in
                         let chosen = model.adjustShown?.liquifyKind == way.kind
@@ -426,10 +426,10 @@ struct LiquifyPanel: View {
             // over the Adjust button: the middle one upright, the ninth of the row when wide
             let centre: CGFloat = wide ? (screen.width - 1093) / 2 + 86 + 94 * 8 + 37.5 : screen.width / 2
             let amount = model.adjustShown?.liquifyAmount ?? 1
-            popover("Adjust", centre: centre, buttonsTop: buttonsTop) {
+            popover(tr("Adjust"), centre: centre, buttonsTop: buttonsTop) {
                 // let go, that drag is an undo step of its own
                 PanelSlider(
-                    label: "Amount", value: amount, shown: "\(wholeNumber(amount * 100))%",
+                    label: tr("Amount"), value: amount, shown: "\(wholeNumber(amount * 100))%",
                     onChange: { model.changeLiquifyAmount($0) }, onLetGo: { model.letGoLiquifyAmount() }
                 )
                 .padding(.vertical, 8)

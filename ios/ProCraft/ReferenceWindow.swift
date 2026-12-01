@@ -339,7 +339,7 @@ final class ReferencePane: Identifiable {
 
     func importPicture(_ data: Data?) {
         guard let picture = data.flatMap(Self.decode) else {
-            model.showNotice("This picture can't be opened.", warning: true)
+            model.showNotice(tr("This picture can't be opened."), warning: true)
             return
         }
         image = picture
@@ -568,7 +568,7 @@ struct ReferenceWindow: View {
             EmptyView()
         case .image:
             if tool.image == nil {
-                Text(verbatim: "Import Image")
+                Text(verbatim: tr("Import Image"))
                     .font(.system(size: 16))
                     .foregroundStyle(muted)
                     .frame(width: 180, height: 60)
@@ -577,7 +577,7 @@ struct ReferenceWindow: View {
                     .onTapGesture { choosing = true }
             }
         case .face:
-            Text(verbatim: "Not available on this device")
+            Text(verbatim: tr("Not available on this device"))
                 .font(.system(size: 14))
                 .foregroundStyle(muted)
                 .allowsHitTesting(false)
@@ -611,7 +611,7 @@ struct ReferenceWindow: View {
 
     private var topBar: some View {
         ZStack(alignment: .topLeading) {
-            Text(verbatim: "Reference")
+            Text(verbatim: tr("Reference"))
                 .font(.system(size: 23, weight: .bold))
                 .foregroundStyle(titleInk)
                 .lineLimit(1)
@@ -620,8 +620,8 @@ struct ReferenceWindow: View {
             // the picture's Clear and Import under the title
             if tool.mode == .image, tool.image != nil {
                 HStack(spacing: 0) {
-                    word("Clear") { tool.clear() }
-                    word("Import") { choosing = true }
+                    word(tr("Clear")) { tool.clear() }
+                    word(tr("Import")) { choosing = true }
                 }
                 .padding(.leading, 12)
                 .padding(.top, 39.5)
@@ -669,13 +669,13 @@ struct ReferenceWindow: View {
 
     private var bottomBar: some View {
         HStack(spacing: 11) {
-            segment(.canvas, "Canvas")
-            segment(.image, "Image")
+            segment(.canvas, tr("Canvas"))
+            segment(.image, tr("Image"))
             // on a model the third is the model itself, in the artwork's own window
             if model.scene.open, tool.index == 0 {
                 segment(.model, "3D")
             } else {
-                segment(.face, "Face")
+                segment(.face, tr("Face"))
             }
         }
         .padding(2)

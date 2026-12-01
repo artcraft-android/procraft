@@ -5,6 +5,8 @@
 //! Interpolation, Reset) with its popovers, and a node's numbers typed in (transform_numeric.rs).
 //! The shared touches work the box.
 
+use procraft_core::tr;
+
 use std::time::Instant;
 
 use egui::epaint::PathShape;
@@ -349,26 +351,26 @@ impl Transform {
     /// The floating toolbar: the four kinds in a pill over the buttons. Returns what was asked.
     fn toolbar(&mut self, ctx: &egui::Context, look: &mut Look) -> Option<Asked> {
         let kinds = [
-            (&icons::FREEFORM, "Freeform", self.kind == TransformKind::Freeform),
-            (&icons::UNIFORM, "Uniform", self.kind == TransformKind::Uniform),
-            (&icons::DISTORT, "Distort", self.kind == TransformKind::Distort),
-            (&icons::WARP, "Warp", self.kind == TransformKind::Warp),
+            (&icons::FREEFORM, tr("Freeform"), self.kind == TransformKind::Freeform),
+            (&icons::UNIFORM, tr("Uniform"), self.kind == TransformKind::Uniform),
+            (&icons::DISTORT, tr("Distort"), self.kind == TransformKind::Distort),
+            (&icons::WARP, tr("Warp"), self.kind == TransformKind::Warp),
         ];
         let all = [TransformKind::Freeform, TransformKind::Uniform, TransformKind::Distort, TransformKind::Warp];
         let warp = self.kind == TransformKind::Warp;
         let buttons: [Button; 7] = [
             if warp {
-                Button::new(&ADVANCED_MESH, "Advanced Mesh", 28.8).active(self.advanced)
+                Button::new(&ADVANCED_MESH, tr("Advanced Mesh"), 28.8).active(self.advanced)
             } else {
-                Button::new(&icons::SNAPPING, "Snapping", 44.0).active(self.popup == Popup::Snapping)
+                Button::new(&icons::SNAPPING, tr("Snapping"), 44.0).active(self.popup == Popup::Snapping)
             },
-            Button::new(&icons::FLIP_HORIZONTAL, "Flip Horizontal", 50.0),
-            Button::new(&icons::FLIP_VERTICAL, "Flip Vertical", 50.0),
-            Button::new(&icons::ROTATE45, "Rotate 45\u{b0}", 44.0),
-            Button::new(&icons::FIT_TO_CANVAS, "Fit to Canvas", 35.0),
+            Button::new(&icons::FLIP_HORIZONTAL, tr("Flip Horizontal"), 50.0),
+            Button::new(&icons::FLIP_VERTICAL, tr("Flip Vertical"), 50.0),
+            Button::new(&icons::ROTATE45, tr("Rotate 45\u{b0}"), 44.0),
+            Button::new(&icons::FIT_TO_CANVAS, tr("Fit to Canvas"), 35.0),
             Button::new(&icons::INTERPOLATION, interpolation_name(self.interpolation, true), 44.0)
                 .active(self.popup == Popup::Interpolation),
-            Button::new(&icons::TRANSFORM_RESET, "Reset", 44.0),
+            Button::new(&icons::TRANSFORM_RESET, tr("Reset"), 44.0),
         ];
         let tapped = floating_toolbar(ctx, look, "transform toolbar", BUTTON_ROOMY, &kinds, &buttons, 43.0)?;
         Some(match tapped {
@@ -405,7 +407,7 @@ impl Transform {
             let title = |ui: &Ui, words: &str| menu_title(ui, inner, words);
             match self.popup {
                 Popup::Interpolation => {
-                    title(ui, "Interpolation");
+                    title(ui, tr("Interpolation"));
                     let group = Rect::from_min_size(pos2(inner.left(), inner.top() + 50.0), vec2(inner.width(), 122.0));
                     ui.painter().rect_filled(group, 13, argb(MENU_GROUP));
                     let all = [Interpolation::Nearest, Interpolation::Bilinear, Interpolation::Bicubic];
@@ -458,12 +460,12 @@ impl Transform {
                     }
                 }
                 _ => {
-                    title(ui, "Settings");
+                    title(ui, tr("Settings"));
                     let mut g = self.guides;
                     let group = Rect::from_min_size(pos2(inner.left(), inner.top() + 44.0), vec2(inner.width(), 99.0));
                     ui.painter().rect_filled(group, 13, argb(MENU_GROUP));
                     for (i, (label, on)) in
-                        [("Magnetics", g.magnetics), ("Snapping", g.snapping)].into_iter().enumerate()
+                        [(tr("Magnetics"), g.magnetics), (tr("Snapping"), g.snapping)].into_iter().enumerate()
                     {
                         let row = Rect::from_min_size(
                             pos2(group.left(), group.top() + 50.0 * i as f32),
@@ -500,12 +502,12 @@ impl Transform {
                     let (lo, hi, default) = SNAP_DISTANCE;
                     let distance = (g.distance - lo) / (hi - lo);
                     let shown = if g.distance <= default {
-                        "None".to_owned()
+                        tr("None").to_owned()
                     } else {
                         format!("{}", g.distance.round() as i32)
                     };
                     let row = Rect::from_min_size(sliders.min, vec2(sliders.width(), 59.0));
-                    if let Some(v) = menu_slider(ui, row, "Distance", distance, &shown) {
+                    if let Some(v) = menu_slider(ui, row, tr("Distance"), distance, &shown) {
                         g.distance = (lo + v * (hi - lo)).round();
                     }
                     ui.painter().rect_filled(
@@ -514,13 +516,13 @@ impl Transform {
                         argb(MENU_LINE),
                     );
                     let shown = if g.velocity >= SNAP_VELOCITY_MAX {
-                        "Max".to_owned()
+                        tr("Max").to_owned()
                     } else {
                         format!("{}", g.velocity.round() as i32)
                     };
                     let row =
                         Rect::from_min_size(pos2(sliders.left(), row.bottom() + 1.0), vec2(sliders.width(), 59.0));
-                    if let Some(v) = menu_slider(ui, row, "Velocity", g.velocity / SNAP_VELOCITY_MAX, &shown) {
+                    if let Some(v) = menu_slider(ui, row, tr("Velocity"), g.velocity / SNAP_VELOCITY_MAX, &shown) {
                         g.velocity = (v * SNAP_VELOCITY_MAX).round();
                     }
                     if g != self.guides {
@@ -707,7 +709,7 @@ fn button_centre(bar: Rect, button: f32, index: usize, count: usize) -> f32 {
 
 /// A segment's name, 13 across.
 fn label_width(ui: &Ui, label: &str) -> f32 {
-    ui.painter().layout_no_wrap(label.into(), Weight::Regular.font(13.0), Color32::WHITE).size().x
+    crate::look::layout_no_wrap(ui.painter(), label.into(), Weight::Regular.font(13.0), Color32::WHITE).size().x
 }
 
 /// The room round a segment's icon and name, and between segments: as measured, or tightened
@@ -876,10 +878,10 @@ pub(crate) fn menu_slider_let_go(ui: &Ui, row: Rect, label: &str, value: f32, sh
 
 fn interpolation_name(i: Interpolation, short: bool) -> &'static str {
     match i {
-        Interpolation::Nearest if short => "Nearest",
-        Interpolation::Nearest => "Nearest Neighbor",
-        Interpolation::Bilinear => "Bilinear",
-        Interpolation::Bicubic => "Bicubic",
+        Interpolation::Nearest if short => tr("Nearest"),
+        Interpolation::Nearest => tr("Nearest Neighbor"),
+        Interpolation::Bilinear => tr("Bilinear"),
+        Interpolation::Bicubic => tr("Bicubic"),
     }
 }
 

@@ -2,6 +2,8 @@
 //! a frame recorded after each change (the core keeps them), the replay over everything, and the
 //! video made of it (full length or 30 seconds) with the system's encoder.
 
+use procraft_core::tr;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -94,15 +96,15 @@ impl TimeLapseUi {
         t.set_recording(on);
         if !on && t.count() > 0 {
             self.purge.ask(Asking {
-                title: "Purge Video?".into(),
-                message: "The video recorded so far will be deleted.
-It can't be brought back."
-                    .into(),
-                action: "Purge".into(),
+                title: tr("Purge Video?").into(),
+                message: tr("The video recorded so far will be deleted.
+It can't be brought back.")
+                .into(),
+                action: tr("Purge").into(),
                 icon: Some(&icons::ALERT_QUESTION),
                 destructive: true,
                 extra: None,
-                first: Some("Don't Purge".into()),
+                first: Some(tr("Don't Purge").into()),
                 alone: false,
             });
         }
@@ -138,7 +140,11 @@ It can't be brought back."
             session.record_time_lapse(Arc::clone(&lapse));
             // one that couldn't be kept is told once, from the window's thread
             if let Some(text) = lapse.take_problem() {
-                let title = if text == procraft_core::NO_ROOM { "Storage full" } else { "Can't keep the time-lapse" };
+                let title = if text == tr(procraft_core::NO_ROOM) {
+                    tr("Storage full")
+                } else {
+                    tr("Can't keep the time-lapse")
+                };
                 crate::files::tell_later(title, &text);
             }
             let _ = tx.send(());
@@ -160,13 +166,13 @@ It can't be brought back."
     /// Export time-lapse video: how long, asked first.
     pub fn ask_length(&mut self) {
         self.length.ask(Asking {
-            title: "Video length".into(),
+            title: tr("Video length").into(),
             message: String::new(),
-            action: "30 Seconds".into(),
+            action: tr("30 Seconds").into(),
             icon: Some(&icons::CLOCK),
             destructive: false,
             extra: None,
-            first: Some("Full length".into()),
+            first: Some(tr("Full length").into()),
             alone: false,
         });
     }
@@ -214,9 +220,9 @@ It can't be brought back."
                         Err(e) if !cancelled => {
                             log::warn!("exporting the time-lapse: {e}");
                             said = Some(if e == crate::video::NO_FFMPEG {
-                                crate::video::NO_FFMPEG
+                                tr(crate::video::NO_FFMPEG)
                             } else {
-                                "The time-lapse video couldn't be made."
+                                tr("The time-lapse video couldn't be made.")
                             });
                         }
                         Err(_) => {}
@@ -237,9 +243,9 @@ It can't be brought back."
     /// The video made off the window's thread: all the frames, or `seconds` of them spread
     /// evenly; each fitted on white into the first one's size, within the settings' side.
     fn export(&mut self, seconds: Option<u32>, name: &str) -> Option<&'static str> {
-        let Some((_, lapse)) = &self.lapse else { return Some("There is no time-lapse to export yet.") };
+        let Some((_, lapse)) = &self.lapse else { return Some(tr("There is no time-lapse to export yet.")) };
         if lapse.count() == 0 {
-            return Some("There is no time-lapse to export yet.");
+            return Some(tr("There is no time-lapse to export yet."));
         }
         if self.card.busy() {
             return None;
@@ -251,7 +257,7 @@ It can't be brought back."
         let exporting = self.card.start(move || f32::from_bits(following.load(std::sync::atomic::Ordering::Relaxed)));
         let told = exporting.clone();
         let name: String = name.chars().filter(|c| c.is_alphanumeric() || " _-".contains(*c)).collect();
-        let name = if name.trim().is_empty() { "Untitled Artwork".to_owned() } else { name.trim().to_owned() };
+        let name = if name.trim().is_empty() { tr("Untitled Artwork").to_owned() } else { name.trim().to_owned() };
         std::thread::spawn(move || {
             let made = (|| {
                 let picks = time_lapse_picks(lapse.count(), seconds);
@@ -306,11 +312,11 @@ It can't be brought back."
                     },
                 )?;
                 if missed.get() > 0 {
-                    let text = format!(
-                        "{} frames of the time-lapse can't be read on this computer: the one before each shows in its place.",
-                        missed.get()
+                    let text = procraft_core::trf(
+                        "{0} frames of the time-lapse can't be read on this computer: the one before each shows in its place.",
+                        &[("0", &missed.get())],
                     );
-                    crate::files::tell_later("Time-lapse", &text);
+                    crate::files::tell_later(tr("Time-lapse"), &text);
                 }
                 Ok(out)
             })();
@@ -547,15 +553,15 @@ fn on_white(frame: &procraft_core::ThumbnailImage, w: u32, h: u32) -> Vec<u8> {
 fn save_as(made: &std::path::Path) {
     let name = made.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let Some(to) = crate::files::dialog()
-        .set_title("Export time-lapse video")
+        .set_title(tr("Export time-lapse video"))
         .set_file_name(name)
-        .add_filter("MP4 video", &["mp4"])
+        .add_filter(tr("MP4 video"), &["mp4"])
         .save_file()
     else {
         return;
     };
     if let Err(e) = crate::files::copy_whole(made, &to) {
-        crate::files::tell("Can't export", &e.to_string());
+        crate::files::tell(tr("Can't export"), &e.to_string());
     }
 }
 
@@ -678,11 +684,11 @@ impl Replay {
             // video this computer decodes) or is gone
             let unread = self.shown.is_none() && self.ahead.as_ref().is_some_and(|a| a.ended);
             let empty = match lapse {
-                _ if self.count == 0 => Some("Nothing recorded yet"),
+                _ if self.count == 0 => Some(tr("Nothing recorded yet")),
                 Some(t) if unread && !t.frame_kept(self.index) => {
-                    Some("Part of the time-lapse is missing from the artwork")
+                    Some(tr("Part of the time-lapse is missing from the artwork"))
                 }
-                _ if unread => Some("The time-lapse can't be read on this device"),
+                _ if unread => Some(tr("The time-lapse can't be read on this device")),
                 _ => None,
             };
             if let Some(empty) = empty {
@@ -722,7 +728,8 @@ impl Replay {
             seconds % 60,
             self.index % TIME_LAPSE_FPS
         );
-        let tapped = tool_header::show_in(ctx, look, "Time-lapse Replay", &[(&time, false)], tool_header::OVER_PICTURE);
+        let tapped =
+            tool_header::show_in(ctx, look, tr("Time-lapse Replay"), &[(&time, false)], tool_header::OVER_PICTURE);
         crate::ui::escape(ctx) || tapped == Some(tool_header::Tapped::Done)
     }
 }

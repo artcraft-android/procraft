@@ -13,6 +13,12 @@ use crate::curve::Curve;
 use crate::preset::{Preset, Resource};
 use crate::rec::{Record, fields};
 
+macro_rules! message {
+    ($source:literal) => {
+        $source
+    };
+}
+
 #[cfg(target_arch = "wasm32")]
 mod app {
     #[link(wasm_import_module = "procraft")]
@@ -111,122 +117,130 @@ enum Shows {
 
 /// A pixel brush's pages, as the page row offers them.
 const PIXEL_PAGES: [(Shows, &str); 8] = [
-    (Shows::Tip, "Tip"),
-    (Shows::Spacing, "Spacing"),
-    (Shows::Size, "Size"),
-    (Shows::OpacityFlow, "Opacity and flow"),
-    (Shows::TurnSquash, "Turn and squash"),
-    (Shows::ScatterMirror, "Scatter and mirror"),
-    (Shows::Colour, "Colour"),
-    (Shows::Texture, "Texture"),
+    (Shows::Tip, message!("Tip")),
+    (Shows::Spacing, message!("Spacing")),
+    (Shows::Size, message!("Size")),
+    (Shows::OpacityFlow, message!("Opacity and flow")),
+    (Shows::TurnSquash, message!("Turn and squash")),
+    (Shows::ScatterMirror, message!("Scatter and mirror")),
+    (Shows::Colour, message!("Colour")),
+    (Shows::Texture, message!("Texture")),
 ];
 
 /// The pages a brush of Krita's engine `paintop` has (each engine's own options), at most eight.
 fn pages(paintop: &str) -> &'static [(Shows, &'static str)] {
     match paintop {
         "colorsmudge" => &[
-            (Shows::Tip, "Tip"),
-            (Shows::Spacing, "Spacing"),
-            (Shows::SizeOpacity, "Size and opacity"),
-            (Shows::TurnSquash, "Turn and squash"),
-            (Shows::ScatterMirror, "Scatter and mirror"),
-            (Shows::Smudge, "Smudge"),
-            (Shows::SmudgeColour, "Radius and colour"),
-            (Shows::Texture, "Texture"),
+            (Shows::Tip, message!("Tip")),
+            (Shows::Spacing, message!("Spacing")),
+            (Shows::SizeOpacity, message!("Size and opacity")),
+            (Shows::TurnSquash, message!("Turn and squash")),
+            (Shows::ScatterMirror, message!("Scatter and mirror")),
+            (Shows::Smudge, message!("Smudge")),
+            (Shows::SmudgeColour, message!("Radius and colour")),
+            (Shows::Texture, message!("Texture")),
         ],
         "tangentnormal" => &[
-            (Shows::Tip, "Tip"),
-            (Shows::Spacing, "Spacing"),
-            (Shows::Size, "Size"),
-            (Shows::OpacityFlow, "Opacity and flow"),
-            (Shows::TurnSquash, "Turn and squash"),
-            (Shows::ScatterMirror, "Scatter and mirror"),
-            (Shows::Tangent, "Tangent tilt"),
-            (Shows::Texture, "Texture"),
+            (Shows::Tip, message!("Tip")),
+            (Shows::Spacing, message!("Spacing")),
+            (Shows::Size, message!("Size")),
+            (Shows::OpacityFlow, message!("Opacity and flow")),
+            (Shows::TurnSquash, message!("Turn and squash")),
+            (Shows::ScatterMirror, message!("Scatter and mirror")),
+            (Shows::Tangent, message!("Tangent tilt")),
+            (Shows::Texture, message!("Texture")),
         ],
         "sketchbrush" => &[
-            (Shows::Tip, "Tip"),
-            (Shows::Sketch, "Sketch"),
-            (Shows::SizeOpacity, "Size and opacity"),
-            (Shows::Lines, "Lines"),
-            (Shows::Turn, "Turn"),
+            (Shows::Tip, message!("Tip")),
+            (Shows::Sketch, message!("Sketch")),
+            (Shows::SizeOpacity, message!("Size and opacity")),
+            (Shows::Lines, message!("Lines")),
+            (Shows::Turn, message!("Turn")),
         ],
         "spraybrush" => &[
-            (Shows::SprayArea, "Spray area"),
-            (Shows::Particles, "Particles"),
-            (Shows::ShapeDynamics, "Shape dynamics"),
-            (Shows::SprayColour, "Colour"),
-            (Shows::SizeOpacity, "Size and opacity"),
-            (Shows::Turn, "Turn"),
-            (Shows::Tip, "Tip"),
+            (Shows::SprayArea, message!("Spray area")),
+            (Shows::Particles, message!("Particles")),
+            (Shows::ShapeDynamics, message!("Shape dynamics")),
+            (Shows::SprayColour, message!("Colour")),
+            (Shows::SizeOpacity, message!("Size and opacity")),
+            (Shows::Turn, message!("Turn")),
+            (Shows::Tip, message!("Tip")),
         ],
-        "roundmarker" => &[(Shows::Quick, "Quick brush"), (Shows::Size, "Size")],
+        "roundmarker" => &[(Shows::Quick, message!("Quick brush")), (Shows::Size, message!("Size"))],
         "hairybrush" => &[
-            (Shows::Bristles, "Bristles"),
-            (Shows::Ink, "Ink"),
-            (Shows::SizeOpacity, "Size and opacity"),
-            (Shows::Turn, "Turn"),
-            (Shows::Tip, "Tip"),
+            (Shows::Bristles, message!("Bristles")),
+            (Shows::Ink, message!("Ink")),
+            (Shows::SizeOpacity, message!("Size and opacity")),
+            (Shows::Turn, message!("Turn")),
+            (Shows::Tip, message!("Tip")),
         ],
         "hatchingbrush" => &[
-            (Shows::Tip, "Tip"),
-            (Shows::Spacing, "Spacing"),
-            (Shows::Hatching, "Hatching"),
-            (Shows::AngleCrosshatching, "Angle and crosshatching"),
-            (Shows::SeparationThickness, "Separation and thickness"),
-            (Shows::SizeOpacity, "Size and opacity"),
+            (Shows::Tip, message!("Tip")),
+            (Shows::Spacing, message!("Spacing")),
+            (Shows::Hatching, message!("Hatching")),
+            (Shows::AngleCrosshatching, message!("Angle and crosshatching")),
+            (Shows::SeparationThickness, message!("Separation and thickness")),
+            (Shows::SizeOpacity, message!("Size and opacity")),
         ],
-        "curvebrush" => &[(Shows::Curves, "Curves"), (Shows::CurveOptions, "Options")],
-        "particlebrush" => &[(Shows::Particles2, "Particles")],
-        "gridbrush" => &[(Shows::Grid, "Grid"), (Shows::GridColour, "Colour")],
-        "chalkbrush" => &[(Shows::Chalk, "Chalk")],
-        "dynabrush" => &[(Shows::Dyna, "Dyna")],
-        "deformbrush" => &[(Shows::Deform, "Deform"), (Shows::SizeOpacity, "Size and opacity"), (Shows::Turn, "Turn")],
+        "curvebrush" => &[(Shows::Curves, message!("Curves")), (Shows::CurveOptions, message!("Options"))],
+        "particlebrush" => &[(Shows::Particles2, message!("Particles"))],
+        "gridbrush" => &[(Shows::Grid, message!("Grid")), (Shows::GridColour, message!("Colour"))],
+        "chalkbrush" => &[(Shows::Chalk, message!("Chalk"))],
+        "dynabrush" => &[(Shows::Dyna, message!("Dyna"))],
+        "deformbrush" => &[
+            (Shows::Deform, message!("Deform")),
+            (Shows::SizeOpacity, message!("Size and opacity")),
+            (Shows::Turn, message!("Turn")),
+        ],
         "duplicate" => &[
-            (Shows::Tip, "Tip"),
-            (Shows::Clone, "Clone"),
-            (Shows::SizeOpacity, "Size and opacity"),
-            (Shows::Turn, "Turn"),
+            (Shows::Tip, message!("Tip")),
+            (Shows::Clone, message!("Clone")),
+            (Shows::SizeOpacity, message!("Size and opacity")),
+            (Shows::Turn, message!("Turn")),
         ],
-        "filter" => &[(Shows::Tip, "Tip"), (Shows::Filter, "Filter"), (Shows::SizeOpacity, "Size and opacity")],
-        "experimentbrush" => &[(Shows::ShapeFill, "Shape")],
+        "filter" => &[
+            (Shows::Tip, message!("Tip")),
+            (Shows::Filter, message!("Filter")),
+            (Shows::SizeOpacity, message!("Size and opacity")),
+        ],
+        "experimentbrush" => &[(Shows::ShapeFill, message!("Shape"))],
         _ => &PIXEL_PAGES,
     }
 }
 
 /// The sensors an option can be set to follow here, by Krita's ids, and what the page calls them.
 const SENSORS: [(&str, &str); 8] = [
-    ("pressure", "Pressure"),
-    ("speed", "Speed"),
-    ("fade", "Fade"),
-    ("distance", "Distance"),
-    ("drawingangle", "Drawing angle"),
-    ("xtilt", "Tilt"),
-    ("rotation", "Rotation"),
-    ("fuzzy", "Random"),
+    ("pressure", message!("Pressure")),
+    ("speed", message!("Speed")),
+    ("fade", message!("Fade")),
+    ("distance", message!("Distance")),
+    ("drawingangle", message!("Drawing angle")),
+    ("xtilt", message!("Tilt")),
+    ("rotation", message!("Rotation")),
+    ("fuzzy", message!("Random")),
 ];
 
 /// Curves to pick, and Krita's way of writing each.
 const CURVES: [(&str, &str); 7] = [
-    ("Straight", "0,0;1,1;"),
-    ("Soft rise", "0,0;0.5,0.25;1,1;"),
-    ("Strong rise", "0,0;0.5,0.75;1,1;"),
-    ("Late", "0,0;0.75,0.1;1,1;"),
-    ("Early", "0,0;0.25,0.9;1,1;"),
-    ("Falling", "0,1;1,0;"),
-    ("Half to whole", "0,0.5;1,1;"),
+    (message!("Straight"), "0,0;1,1;"),
+    (message!("Soft rise"), "0,0;0.5,0.25;1,1;"),
+    (message!("Strong rise"), "0,0;0.5,0.75;1,1;"),
+    (message!("Late"), "0,0;0.75,0.1;1,1;"),
+    (message!("Early"), "0,0;0.25,0.9;1,1;"),
+    (message!("Falling"), "0,1;1,0;"),
+    (message!("Half to whole"), "0,0.5;1,1;"),
 ];
 
 /// Krita's texturing modes the page offers, by their numbers.
 const TEXTURE_MODES: [(u32, &str); 8] = [
-    (0, "Multiply"),
-    (1, "Subtract"),
-    (4, "Darken"),
-    (5, "Overlay"),
-    (6, "Colour dodge"),
-    (7, "Colour burn"),
-    (12, "Height"),
-    (13, "Linear height"),
+    (0, message!("Multiply")),
+    (1, message!("Subtract")),
+    (4, message!("Darken")),
+    (5, message!("Overlay")),
+    (6, message!("Colour dodge")),
+    (7, message!("Colour burn")),
+    (12, message!("Height")),
+    (13, message!("Linear height")),
 ];
 
 /// What a row of the page shown does when touched.
@@ -285,83 +299,87 @@ pub struct Studio {
 /// A MyPaint brush's pages, as Krita sorts its settings, each setting with Krita's name for it.
 const MYPAINT_PAGES: [(&str, &[(&str, &str)]); 8] = [
     (
-        "Basic",
+        message!("Basic"),
         &[
-            ("radius_logarithmic", "Radius Logarithmic"),
-            ("radius_by_random", "Radius by Random"),
-            ("hardness", "Hardness"),
-            ("anti_aliasing", "Anti Aliasing"),
-            ("elliptical_dab_angle", "Elliptical Dab Angle"),
-            ("elliptical_dab_ratio", "Elliptical Dab Ratio"),
-            ("direction_filter", "Direction Filter"),
-            ("snap_to_pixel", "Snap To Pixel"),
-            ("pressure_gain_log", "Pressure Gain"),
+            ("radius_logarithmic", message!("Radius Logarithmic")),
+            ("radius_by_random", message!("Radius by Random")),
+            ("hardness", message!("Hardness")),
+            ("anti_aliasing", message!("Anti Aliasing")),
+            ("elliptical_dab_angle", message!("Elliptical Dab Angle")),
+            ("elliptical_dab_ratio", message!("Elliptical Dab Ratio")),
+            ("direction_filter", message!("Direction Filter")),
+            ("snap_to_pixel", message!("Snap To Pixel")),
+            ("pressure_gain_log", message!("Pressure Gain")),
         ],
     ),
     (
-        "Color",
+        message!("Color"),
         &[
-            ("change_color_h", "Change Color H"),
-            ("change_color_l", "Change Color L"),
-            ("change_color_v", "Change Color V"),
-            ("change_color_hsl_s", "Change Color HSL S"),
-            ("change_color_hsv_s", "Change Color HSV S"),
-            ("colorize", "Colorize"),
-            ("posterize", "Posterize"),
-            ("posterize_num", "Posterization Levels"),
+            ("change_color_h", message!("Change Color H")),
+            ("change_color_l", message!("Change Color L")),
+            ("change_color_v", message!("Change Color V")),
+            ("change_color_hsl_s", message!("Change Color HSL S")),
+            ("change_color_hsv_s", message!("Change Color HSV S")),
+            ("colorize", message!("Colorize")),
+            ("posterize", message!("Posterize")),
+            ("posterize_num", message!("Posterization Levels")),
         ],
     ),
     (
-        "Speed",
+        message!("Speed"),
         &[
-            ("speed1_gamma", "Fine Speed Gamma"),
-            ("speed2_gamma", "Gross Speed Gamma"),
-            ("speed1_slowness", "Fine Speed Slowness"),
-            ("speed2_slowness", "Gross Speed Slowness"),
-            ("offset_by_speed", "Offset By Speed"),
-            ("offset_by_speed_slowness", "Offset by Speed Filter"),
-            ("offset_by_random", "Offset By Random"),
+            ("speed1_gamma", message!("Fine Speed Gamma")),
+            ("speed2_gamma", message!("Gross Speed Gamma")),
+            ("speed1_slowness", message!("Fine Speed Slowness")),
+            ("speed2_slowness", message!("Gross Speed Slowness")),
+            ("offset_by_speed", message!("Offset By Speed")),
+            ("offset_by_speed_slowness", message!("Offset by Speed Filter")),
+            ("offset_by_random", message!("Offset By Random")),
         ],
     ),
     (
-        "Dabs",
+        message!("Dabs"),
         &[
-            ("dabs_per_basic_radius", "Dabs Per Basic Radius"),
-            ("dabs_per_actual_radius", "Dabs Per Actual Radius"),
-            ("dabs_per_second", "Dabs per Second"),
+            ("dabs_per_basic_radius", message!("Dabs Per Basic Radius")),
+            ("dabs_per_actual_radius", message!("Dabs Per Actual Radius")),
+            ("dabs_per_second", message!("Dabs per Second")),
         ],
     ),
     (
-        "Opacity",
-        &[("opaque", "Opaque"), ("opaque_linearize", "Opaque Linearize"), ("opaque_multiply", "Opaque Multiply")],
-    ),
-    (
-        "Tracking",
+        message!("Opacity"),
         &[
-            ("slow_tracking_per_dab", "Slow tracking per dab"),
-            ("slow_tracking", "Slow Tracking"),
-            ("tracking_noise", "Tracking Noise"),
+            ("opaque", message!("Opaque")),
+            ("opaque_linearize", message!("Opaque Linearize")),
+            ("opaque_multiply", message!("Opaque Multiply")),
         ],
     ),
     (
-        "Smudge",
+        message!("Tracking"),
         &[
-            ("smudge", "Smudge"),
-            ("smudge_length", "Smudge Length"),
-            ("smudge_length_log", "Smudge Length Multiplier"),
-            ("smudge_radius_log", "Smudge Radius Log"),
-            ("smudge_transparency", "Smudge Transparency"),
-            ("smudge_bucket", "Smudge Bucket"),
+            ("slow_tracking_per_dab", message!("Slow tracking per dab")),
+            ("slow_tracking", message!("Slow Tracking")),
+            ("tracking_noise", message!("Tracking Noise")),
         ],
     ),
     (
-        "Stroke",
+        message!("Smudge"),
         &[
-            ("stroke_duration_logarithmic", "Stroke Duration log"),
-            ("stroke_holdtime", "Stroke Holdtime"),
-            ("stroke_threshold", "Stroke Threshold"),
-            ("custom_input", "Custom Input"),
-            ("custom_input_slowness", "Custom Input Slowness"),
+            ("smudge", message!("Smudge")),
+            ("smudge_length", message!("Smudge Length")),
+            ("smudge_length_log", message!("Smudge Length Multiplier")),
+            ("smudge_radius_log", message!("Smudge Radius Log")),
+            ("smudge_transparency", message!("Smudge Transparency")),
+            ("smudge_bucket", message!("Smudge Bucket")),
+        ],
+    ),
+    (
+        message!("Stroke"),
+        &[
+            ("stroke_duration_logarithmic", message!("Stroke Duration log")),
+            ("stroke_holdtime", message!("Stroke Holdtime")),
+            ("stroke_threshold", message!("Stroke Threshold")),
+            ("custom_input", message!("Custom Input")),
+            ("custom_input_slowness", message!("Custom Input Slowness")),
         ],
     ),
 ];
@@ -370,9 +388,9 @@ impl Studio {
     /// Opens on the brush the app hands over.
     pub fn open(&mut self) {
         let Some(data) = read_data() else {
-            show(
-                r#"{ "title": "Krita brush studio", "rows": [{ "type": "text", "text": "Pick a brush that came from a Krita file, then open its studio." }] }"#,
-            );
+            let mut page = Page::new(message!("Krita brush studio"));
+            page.message(message!("Pick a brush that came from a Krita file, then open its studio."));
+            show(&page.json());
             return;
         };
         self.read(&data);
@@ -518,13 +536,13 @@ impl Studio {
     fn show_mypaint(&mut self) {
         let Some(json) = self.mypaint.as_ref() else { return };
         let brush = crate::mypaint::MyPaint::read(&json.write()).unwrap_or_else(crate::mypaint::MyPaint::defaults);
-        let mut page = Page::new("MyPaint brush");
+        let mut page = Page::new(message!("MyPaint brush"));
         self.page = self.page.min(MYPAINT_PAGES.len() - 1);
         let names: Vec<&str> = MYPAINT_PAGES.iter().map(|(name, _)| *name).collect();
-        page.choice(Does::Page, "Page", &names, self.page);
+        page.choice(Does::Page, message!("Page"), &names, self.page);
         let (_, settings) = MYPAINT_PAGES[self.page];
         if self.page == 0 {
-            page.switch(Does::MyPaintEraser, "Eraser Mode", brush.erases());
+            page.switch(Does::MyPaintEraser, message!("Eraser Mode"), brush.erases());
         }
         for (name, label) in settings {
             let Some(index) = crate::mypaint::SETTINGS.iter().position(|s| s.0 == *name) else { continue };
@@ -534,10 +552,10 @@ impl Studio {
             if !m.constant() {
                 let inputs: Vec<&str> =
                     m.curves.iter().filter_map(|(i, _)| crate::mypaint::INPUTS.get(*i).copied()).collect();
-                page.text(&format!("{label} follows {}", inputs.join(", ")));
+                page.message(&format_message("{0} follows {1}", &[Word::Message(label), Word::Messages(&inputs)]));
             }
         }
-        page.button(Does::Reset, "Back to the brush as it came");
+        page.button(Does::Reset, message!("Back to the brush as it came"));
         self.rows = page.does.clone();
         show(&page.json());
     }
@@ -551,38 +569,43 @@ impl Studio {
         let all = pages(&p.paintop);
         self.page = self.page.min(all.len() - 1);
         let names: Vec<&str> = all.iter().map(|(_, name)| *name).collect();
-        page.choice(Does::Page, "Page", &names, self.page);
+        page.choice(Does::Page, message!("Page"), &names, self.page);
         match all[self.page].0 {
             Shows::Tip => tip_page(p, &self.files, &mut page),
             Shows::Spacing => spacing_page(p, &mut page),
-            Shows::Size => option_rows(p, &mut page, "Size", "Size", true),
+            Shows::Size => option_rows(p, &mut page, "Size", message!("Size"), true),
             Shows::OpacityFlow => {
                 let wash = p.number("PaintOpAction", 2.0) != 1.0;
-                page.choice(Does::PaintingMode, "Painting mode", &["Build up", "Wash"], usize::from(wash));
-                option_rows(p, &mut page, "Opacity", "Opacity", false);
-                option_rows(p, &mut page, "Flow", "Flow", false);
+                page.choice(
+                    Does::PaintingMode,
+                    message!("Painting mode"),
+                    &[message!("Build up"), message!("Wash")],
+                    usize::from(wash),
+                );
+                option_rows(p, &mut page, "Opacity", message!("Opacity"), false);
+                option_rows(p, &mut page, "Flow", message!("Flow"), false);
             }
             Shows::SizeOpacity => {
-                option_rows(p, &mut page, "Size", "Size", true);
-                option_rows(p, &mut page, "Opacity", "Opacity", false);
+                option_rows(p, &mut page, "Size", message!("Size"), true);
+                option_rows(p, &mut page, "Opacity", message!("Opacity"), false);
             }
             Shows::TurnSquash => {
-                option_rows(p, &mut page, "Rotation", "Rotation", true);
-                option_rows(p, &mut page, "Ratio", "Ratio", true);
+                option_rows(p, &mut page, "Rotation", message!("Rotation"), true);
+                option_rows(p, &mut page, "Ratio", message!("Ratio"), true);
             }
-            Shows::Turn => option_rows(p, &mut page, "Rotation", "Rotation", true),
+            Shows::Turn => option_rows(p, &mut page, "Rotation", message!("Rotation"), true),
             Shows::Smudge => smudge_page(p, &mut page),
             Shows::SmudgeColour => {
-                option_rows(p, &mut page, "SmudgeRadius", "Smudge radius", true);
-                option_rows(p, &mut page, "ColorRate", "Colour rate", true);
-                option_rows(p, &mut page, "Gradient", "Gradient", true);
+                option_rows(p, &mut page, "SmudgeRadius", message!("Smudge radius"), true);
+                option_rows(p, &mut page, "ColorRate", message!("Colour rate"), true);
+                option_rows(p, &mut page, "Gradient", message!("Gradient"), true);
             }
             Shows::Tangent => tangent_page(p, &mut page),
             Shows::Sketch => sketch_page(p, &mut page),
             Shows::Lines => {
-                option_rows(p, &mut page, "Line width", "Line width", true);
-                option_rows(p, &mut page, "Offset scale", "Offset scale", true);
-                option_rows(p, &mut page, "Density", "Density", true);
+                option_rows(p, &mut page, "Line width", message!("Line width"), true);
+                option_rows(p, &mut page, "Offset scale", message!("Offset scale"), true);
+                option_rows(p, &mut page, "Density", message!("Density"), true);
             }
             Shows::Quick => quick_page(p, &mut page),
             Shows::SprayArea => spray_area_page(p, &mut page),
@@ -593,28 +616,28 @@ impl Studio {
             Shows::Ink => ink_page(p, &mut page),
             Shows::Hatching => hatching_page(p, &mut page),
             Shows::AngleCrosshatching => {
-                option_rows(p, &mut page, "Angle", "Angle", true);
-                option_rows(p, &mut page, "Crosshatching", "Crosshatching", true);
+                option_rows(p, &mut page, "Angle", message!("Angle"), true);
+                option_rows(p, &mut page, "Crosshatching", message!("Crosshatching"), true);
             }
             Shows::SeparationThickness => {
-                option_rows(p, &mut page, "Separation", "Separation", true);
-                option_rows(p, &mut page, "Thickness", "Thickness", true);
+                option_rows(p, &mut page, "Separation", message!("Separation"), true);
+                option_rows(p, &mut page, "Thickness", message!("Thickness"), true);
             }
             Shows::Curves => curves_page(p, &mut page),
             Shows::CurveOptions => {
-                option_rows(p, &mut page, "Line width", "Line width", true);
-                option_rows(p, &mut page, "Curves opacity", "Curves opacity", true);
-                option_rows(p, &mut page, "Opacity", "Opacity", false);
+                option_rows(p, &mut page, "Line width", message!("Line width"), true);
+                option_rows(p, &mut page, "Curves opacity", message!("Curves opacity"), true);
+                option_rows(p, &mut page, "Opacity", message!("Opacity"), false);
             }
             Shows::Particles2 => particle_page(p, &mut page),
             Shows::Grid => grid_page(p, &mut page),
             Shows::GridColour => grid_colour_page(p, &mut page),
             Shows::Chalk => {
-                page.setting(p, "Chalk/radius", "Radius", (0.0, 100.0), 1.0, 5.0, " px");
-                page.flag(p, "Chalk/inkDepletion", "Ink runs out", false);
-                page.flag(p, "Chalk/opacity", "Opacity falls", false);
-                page.flag(p, "Chalk/saturation", "Saturation falls", false);
-                option_rows(p, &mut page, "Opacity", "Opacity", false);
+                page.setting(p, "Chalk/radius", message!("Radius"), (0.0, 100.0), 1.0, 5.0, " px");
+                page.flag(p, "Chalk/inkDepletion", message!("Ink runs out"), false);
+                page.flag(p, "Chalk/opacity", message!("Opacity falls"), false);
+                page.flag(p, "Chalk/saturation", message!("Saturation falls"), false);
+                option_rows(p, &mut page, "Opacity", message!("Opacity"), false);
             }
             Shows::Dyna => dyna_page(p, &mut page),
             Shows::Deform => deform_page(p, &mut page),
@@ -622,26 +645,36 @@ impl Studio {
             Shows::Filter => filter_page(p, &mut page),
             Shows::ShapeFill => shape_page(p, &mut page),
             Shows::ScatterMirror => {
-                option_rows(p, &mut page, "Scatter", "Scatter", true);
+                option_rows(p, &mut page, "Scatter", message!("Scatter"), true);
                 let (x, y) = (p.flag("Scattering/AxisX", true), p.flag("Scattering/AxisY", true));
                 let axes = match (x, y) {
                     (true, false) => 1,
                     (false, true) => 2,
                     _ => 0,
                 };
-                page.choice(Does::ScatterAxes, "Scatter", &["Both ways", "Along", "Across"], axes);
-                option_rows(p, &mut page, "Mirror", "Mirror", true);
+                page.choice(
+                    Does::ScatterAxes,
+                    message!("Scatter"),
+                    &[message!("Both ways"), message!("Along"), message!("Across")],
+                    axes,
+                );
+                option_rows(p, &mut page, "Mirror", message!("Mirror"), true);
                 let (h, v) = (p.flag("HorizontalMirrorEnabled", false), p.flag("VerticalMirrorEnabled", false));
                 let mirror = match (h, v) {
                     (true, true) => 2,
                     (false, true) => 1,
                     _ => 0,
                 };
-                page.choice(Does::MirrorAxes, "Mirror", &["Across", "Down", "Both"], mirror);
+                page.choice(
+                    Does::MirrorAxes,
+                    message!("Mirror"),
+                    &[message!("Across"), message!("Down"), message!("Both")],
+                    mirror,
+                );
             }
             Shows::Colour => {
-                option_rows(p, &mut page, "Darken", "Darken", true);
-                option_rows(p, &mut page, "Mix", "Mix", true);
+                option_rows(p, &mut page, "Darken", message!("Darken"), true);
+                option_rows(p, &mut page, "Mix", message!("Mix"), true);
             }
             Shows::Texture => texture_page(p, &mut page),
         }
@@ -655,6 +688,27 @@ struct Page {
     title: String,
     rows: Vec<String>,
     does: Vec<Does>,
+}
+
+enum Word<'a> {
+    Value(&'a str),
+    Message(&'a str),
+    Messages(&'a [&'a str]),
+}
+
+fn format_message(source: &str, args: &[Word<'_>]) -> String {
+    let args: Vec<String> = args
+        .iter()
+        .map(|arg| match arg {
+            Word::Value(value) => quoted(value),
+            Word::Message(message) => format!(r#"{{"message":{}}}"#, quoted(message)),
+            Word::Messages(messages) => {
+                let entries: Vec<String> = messages.iter().map(|message| quoted(message)).collect();
+                format!(r#"{{"messages":[{}]}}"#, entries.join(","))
+            }
+        })
+        .collect();
+    format!("@procraft:i18n:[{},[{}]]", quoted(source), args.join(","))
 }
 
 /// Text as JSON writes it.
@@ -696,6 +750,10 @@ impl Page {
     fn text(&mut self, text: &str) {
         let text: String = text.chars().take(400).collect();
         self.row(format!(r#"{{ "type": "text", "text": {} }}"#, quoted(&text)), Does::Nothing);
+    }
+
+    fn message(&mut self, text: &str) {
+        self.row(format!(r#"{{ "type": "text", "text": {} }}"#, quoted(text)), Does::Nothing);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -786,7 +844,7 @@ fn tip_element(p: &Preset) -> Option<crate::xml::Element> {
 
 fn tip_page(p: &Preset, files: &[(String, Vec<u8>)], page: &mut Page) {
     let Some(tip) = tip_element(p) else {
-        page.text("This brush's tip can't be read.");
+        page.text(message!("This brush's tip can't be read."));
         return;
     };
     let attr = |name: &str, child: bool| -> f32 {
@@ -796,24 +854,43 @@ fn tip_page(p: &Preset, files: &[(String, Vec<u8>)], page: &mut Page) {
     if tip.attribute("type") == Some("auto_brush") {
         let g = tip.child("MaskGenerator");
         let shape = match g.and_then(|g| g.attribute("type")) {
-            Some("rect") => "rectangle",
-            _ => "circle",
+            Some("rect") => message!("rectangle"),
+            _ => message!("circle"),
         };
         let edge = match g.and_then(|g| g.attribute("id")) {
-            Some("soft") => "soft",
-            Some("gauss") => "Gaussian",
-            _ => "default",
+            Some("soft") => message!("soft"),
+            Some("gauss") => message!("Gaussian"),
+            _ => message!("default"),
         };
-        page.text(&format!("An auto tip: a {shape}, its edge {edge}."));
-        page.slider(set("diameter", true, 1.0), "Diameter", 1.0, 1000.0, 1.0, attr("diameter", true), " px");
-        page.slider(set("ratio", true, 0.01), "Ratio", 1.0, 100.0, 1.0, attr("ratio", true) * 100.0, "%");
-        page.slider(set("hfade", true, 0.01), "Fade across", 0.0, 100.0, 1.0, attr("hfade", true) * 100.0, "%");
-        page.slider(set("vfade", true, 0.01), "Fade down", 0.0, 100.0, 1.0, attr("vfade", true) * 100.0, "%");
-        page.slider(set("spikes", true, 1.0), "Spikes", 2.0, 20.0, 1.0, attr("spikes", true).max(2.0), "");
-        page.slider(set("density", false, 0.01), "Density", 0.0, 100.0, 1.0, attr("density", false) * 100.0, "%");
+        page.message(&format_message(
+            "An auto tip: a {0}, its edge {1}.",
+            &[Word::Message(shape), Word::Message(edge)],
+        ));
+        page.slider(set("diameter", true, 1.0), message!("Diameter"), 1.0, 1000.0, 1.0, attr("diameter", true), " px");
+        page.slider(set("ratio", true, 0.01), message!("Ratio"), 1.0, 100.0, 1.0, attr("ratio", true) * 100.0, "%");
+        page.slider(
+            set("hfade", true, 0.01),
+            message!("Fade across"),
+            0.0,
+            100.0,
+            1.0,
+            attr("hfade", true) * 100.0,
+            "%",
+        );
+        page.slider(set("vfade", true, 0.01), message!("Fade down"), 0.0, 100.0, 1.0, attr("vfade", true) * 100.0, "%");
+        page.slider(set("spikes", true, 1.0), message!("Spikes"), 2.0, 20.0, 1.0, attr("spikes", true).max(2.0), "");
+        page.slider(
+            set("density", false, 0.01),
+            message!("Density"),
+            0.0,
+            100.0,
+            1.0,
+            attr("density", false) * 100.0,
+            "%",
+        );
         page.slider(
             set("randomness", false, 0.01),
-            "Randomness",
+            message!("Randomness"),
             0.0,
             100.0,
             1.0,
@@ -821,40 +898,43 @@ fn tip_page(p: &Preset, files: &[(String, Vec<u8>)], page: &mut Page) {
             "%",
         );
     } else {
-        let file = tip.attribute("filename").unwrap_or("its picture");
+        let file = tip.attribute("filename");
         // carried in the preset, or beside it
         let plain = |n: &str| n.rsplit(['/', '\\']).next().unwrap_or(n).to_owned();
-        let carried = p.resource(file).is_some() || files.iter().any(|(n, _)| plain(n) == plain(file));
+        let carried =
+            file.is_some_and(|file| p.resource(file).is_some() || files.iter().any(|(n, _)| plain(n) == plain(file)));
+        let shown = file.map_or(Word::Message(message!("its picture")), Word::Value);
         if carried {
-            page.text(&format!("A picture tip: {file}."));
+            page.message(&format_message("A picture tip: {0}.", &[shown]));
         } else {
-            page.text(&format!(
-                "A picture tip: {file}, which the file doesn't hold. As in Krita, its default tip stands in: round, 40 px across."
+            page.message(&format_message(
+                "A picture tip: {0}, which the file doesn't hold. As in Krita, its default tip stands in: round, 40 px across.",
+                &[shown],
             ));
         }
-        page.slider(set("scale", false, 0.01), "Scale", 1.0, 1000.0, 1.0, attr("scale", false) * 100.0, "%");
+        page.slider(set("scale", false, 0.01), message!("Scale"), 1.0, 1000.0, 1.0, attr("scale", false) * 100.0, "%");
     }
     let degrees = attr("angle", false).to_degrees().rem_euclid(360.0);
-    page.slider(set("angle", false, std::f32::consts::PI / 180.0), "Angle", 0.0, 360.0, 1.0, degrees, "°");
+    page.slider(set("angle", false, std::f32::consts::PI / 180.0), message!("Angle"), 0.0, 360.0, 1.0, degrees, "°");
     if p.get("MaskingBrush/Enabled").is_some() {
         page.switch(
             Does::Flag("MaskingBrush/Enabled".to_owned()),
-            "Masking brush",
+            message!("Masking brush"),
             p.flag("MaskingBrush/Enabled", false),
         );
     }
-    page.button(Does::Reset, "Back to the preset as it came");
+    page.button(Does::Reset, message!("Back to the preset as it came"));
 }
 
 fn spacing_page(p: &Preset, page: &mut Page) {
     let Some(tip) = tip_element(p) else { return };
     let auto = matches!(tip.attribute("useAutoSpacing"), Some("1" | "true"));
-    page.switch(Does::AutoSpacing, "Auto spacing", auto);
+    page.switch(Does::AutoSpacing, message!("Auto spacing"), auto);
     if auto {
         let coeff = tip.number("autoSpacingCoeff").unwrap_or(1.0);
         page.slider(
             Does::Attribute { child: false, name: "autoSpacingCoeff".to_owned(), per: 0.01 },
-            "Spacing",
+            message!("Spacing"),
             10.0,
             1000.0,
             1.0,
@@ -865,7 +945,7 @@ fn spacing_page(p: &Preset, page: &mut Page) {
         let spacing = tip.number("spacing").unwrap_or(0.1);
         page.slider(
             Does::Attribute { child: false, name: "spacing".to_owned(), per: 0.01 },
-            "Spacing",
+            message!("Spacing"),
             1.0,
             1000.0,
             1.0,
@@ -873,48 +953,63 @@ fn spacing_page(p: &Preset, page: &mut Page) {
             "%",
         );
     }
-    page.switch(Does::Flag("Spacing/Isotropic".to_owned()), "The same every way", p.flag("Spacing/Isotropic", false));
-    option_rows(p, page, "Spacing", "Spacing", true);
+    page.switch(
+        Does::Flag("Spacing/Isotropic".to_owned()),
+        message!("The same every way"),
+        p.flag("Spacing/Isotropic", false),
+    );
+    option_rows(p, page, "Spacing", message!("Spacing"), true);
 }
 
 fn texture_page(p: &Preset, page: &mut Page) {
     let on = p.flag("Texture/Pattern/Enabled", false);
-    page.switch(Does::Flag("Texture/Pattern/Enabled".to_owned()), "Texture", on);
+    page.switch(Does::Flag("Texture/Pattern/Enabled".to_owned()), message!("Texture"), on);
     if let Some(name) = p.get("Texture/Pattern/Name").or_else(|| p.get("Texture/Pattern/PatternFileName")) {
-        page.text(&format!("Its pattern: {}.", name.trim()));
+        page.message(&format_message("Its pattern: {0}.", &[Word::Value(name.trim())]));
     }
     let k = |key: &str, otherwise: f32| p.number(&format!("Texture/Pattern/{key}"), otherwise);
     let num = |key: &str, per: f32| Does::Number { key: format!("Texture/Pattern/{key}"), per };
-    page.slider(num("Scale", 0.01), "Scale", 1.0, 1000.0, 1.0, k("Scale", 1.0) * 100.0, "%");
-    page.slider(num("Brightness", 0.01), "Brightness", -100.0, 100.0, 1.0, k("Brightness", 0.0) * 100.0, "%");
-    page.slider(num("Contrast", 0.01), "Contrast", 0.0, 200.0, 1.0, k("Contrast", 1.0) * 100.0, "%");
+    page.slider(num("Scale", 0.01), message!("Scale"), 1.0, 1000.0, 1.0, k("Scale", 1.0) * 100.0, "%");
+    page.slider(num("Brightness", 0.01), message!("Brightness"), -100.0, 100.0, 1.0, k("Brightness", 0.0) * 100.0, "%");
+    page.slider(num("Contrast", 0.01), message!("Contrast"), 0.0, 200.0, 1.0, k("Contrast", 1.0) * 100.0, "%");
     let mode = k("TexturingMode", 0.0) as u32;
     let names: Vec<&str> = TEXTURE_MODES.iter().map(|(_, n)| *n).collect();
     let at = TEXTURE_MODES.iter().position(|(m, _)| *m == mode).unwrap_or(0);
-    page.choice(Does::TextureMode, "Texturing", &names, at);
-    page.switch(Does::Flag("Texture/Pattern/Invert".to_owned()), "Inverted", p.flag("Texture/Pattern/Invert", false));
+    page.choice(Does::TextureMode, message!("Texturing"), &names, at);
+    page.switch(
+        Does::Flag("Texture/Pattern/Invert".to_owned()),
+        message!("Inverted"),
+        p.flag("Texture/Pattern/Invert", false),
+    );
     page.switch(
         Does::Flag("Texture/Pattern/UseSoftTexturing".to_owned()),
-        "Soft texturing",
+        message!("Soft texturing"),
         p.flag("Texture/Pattern/UseSoftTexturing", false),
     );
-    option_rows(p, page, "Texture/Strength/", "Strength", true);
+    option_rows(p, page, "Texture/Strength/", message!("Strength"), true);
 }
 
 /// A colour smudge brush's smudge: its length option, smearing or dulling, and how it lays.
 fn smudge_page(p: &Preset, page: &mut Page) {
-    option_rows(p, page, "SmudgeRate", "Smudge length", true);
-    page.chosen(p, "SmudgeRateMode", "Smudge mode", &["Smearing", "Dulling"], &["0", "1"], 0);
-    page.flag(p, "SmudgeRateSmearAlpha", "Smear alpha", true);
-    page.flag(p, "SmudgeRateUseNewEngine", "Use new smudge algorithm", false);
-    page.flag(p, "MergedPaint", "Overlay mode", false);
+    option_rows(p, page, "SmudgeRate", message!("Smudge length"), true);
+    page.chosen(
+        p,
+        "SmudgeRateMode",
+        message!("Smudge mode"),
+        &[message!("Smearing"), message!("Dulling")],
+        &["0", "1"],
+        0,
+    );
+    page.flag(p, "SmudgeRateSmearAlpha", message!("Smear alpha"), true);
+    page.flag(p, "SmudgeRateUseNewEngine", message!("Use new smudge algorithm"), false);
+    page.flag(p, "MergedPaint", message!("Overlay mode"), false);
     // (a lightness tip's: its paint kept with the layer, lit by how thick it is)
-    option_rows(p, page, "PaintThickness", "Paint thickness", true);
+    option_rows(p, page, "PaintThickness", message!("Paint thickness"), true);
     page.chosen(
         p,
         "PaintThicknessThicknessMode",
-        "Paint thickness mode",
-        &["Overwrite existing thickness", "Paint over existing thickness"],
+        message!("Paint thickness mode"),
+        &[message!("Overwrite existing thickness"), message!("Paint over existing thickness")],
         &["1", "2"],
         1,
     );
@@ -924,61 +1019,61 @@ fn smudge_page(p: &Preset, page: &mut Page) {
 fn tangent_page(p: &Preset, page: &mut Page) {
     const AXES: [&str; 6] = ["X+", "X-", "Y+", "Y-", "Z+", "Z-"];
     const AXIS_VALUES: &[&str] = &["0", "1", "2", "3", "4", "5"];
-    page.chosen(p, "Tangent/swizzleRed", "Red", &AXES, AXIS_VALUES, 0);
-    page.chosen(p, "Tangent/swizzleGreen", "Green", &AXES, AXIS_VALUES, 2);
-    page.chosen(p, "Tangent/swizzleBlue", "Blue", &AXES, AXIS_VALUES, 4);
+    page.chosen(p, "Tangent/swizzleRed", message!("Red"), &AXES, AXIS_VALUES, 0);
+    page.chosen(p, "Tangent/swizzleGreen", message!("Green"), &AXES, AXIS_VALUES, 2);
+    page.chosen(p, "Tangent/swizzleBlue", message!("Blue"), &AXES, AXIS_VALUES, 4);
     page.chosen(
         p,
         "Tangent/directionType",
-        "Tilt options",
-        &["Tilt", "Direction", "Rotation", "Direction/Tilt Mix"],
+        message!("Tilt options"),
+        &[message!("Tilt"), message!("Direction"), message!("Rotation"), message!("Direction/Tilt Mix")],
         &["0", "1", "2", "3"],
         0,
     );
-    page.setting(p, "Tangent/elevationSensitivity", "Elevation Sensitivity", (0.0, 100.0), 1.0, 100.0, "%");
-    page.setting(p, "Tangent/mixValue", "Direction/Tilt Mix Value", (0.0, 100.0), 1.0, 50.0, "%");
+    page.setting(p, "Tangent/elevationSensitivity", message!("Elevation Sensitivity"), (0.0, 100.0), 1.0, 100.0, "%");
+    page.setting(p, "Tangent/mixValue", message!("Direction/Tilt Mix Value"), (0.0, 100.0), 1.0, 50.0, "%");
 }
 
 /// A sketch brush's lines: how far they reach out, how likely, how wide, and what they do.
 fn sketch_page(p: &Preset, page: &mut Page) {
-    page.setting(p, "Sketch/offset", "Offset scale", (0.0, 200.0), 1.0, 30.0, "%");
-    page.setting(p, "Sketch/probability", "Density", (0.0, 100.0), 0.01, 0.5, "%");
-    page.setting(p, "Sketch/lineWidth", "Line width", (1.0, 100.0), 1.0, 1.0, " px");
-    page.flag(p, "Sketch/makeConnection", "Paint connection line", true);
-    page.flag(p, "Sketch/magnetify", "Magnetify", true);
-    page.flag(p, "Sketch/randomRGB", "Random RGB", false);
-    page.flag(p, "Sketch/randomOpacity", "Random opacity", false);
-    page.flag(p, "Sketch/distanceDensity", "Use distance density", true);
-    page.flag(p, "Sketch/distanceOpacity", "Distance opacity", false);
+    page.setting(p, "Sketch/offset", message!("Offset scale"), (0.0, 200.0), 1.0, 30.0, "%");
+    page.setting(p, "Sketch/probability", message!("Density"), (0.0, 100.0), 0.01, 0.5, "%");
+    page.setting(p, "Sketch/lineWidth", message!("Line width"), (1.0, 100.0), 1.0, 1.0, " px");
+    page.flag(p, "Sketch/makeConnection", message!("Paint connection line"), true);
+    page.flag(p, "Sketch/magnetify", message!("Magnetify"), true);
+    page.flag(p, "Sketch/randomRGB", message!("Random RGB"), false);
+    page.flag(p, "Sketch/randomOpacity", message!("Random opacity"), false);
+    page.flag(p, "Sketch/distanceDensity", message!("Use distance density"), true);
+    page.flag(p, "Sketch/distanceOpacity", message!("Distance opacity"), false);
 }
 
 /// A quick brush's own settings: its diameter and spacing.
 fn quick_page(p: &Preset, page: &mut Page) {
-    page.setting(p, "diameter", "Diameter", (1.0, 1000.0), 1.0, 30.0, " px");
+    page.setting(p, "diameter", message!("Diameter"), (1.0, 1000.0), 1.0, 30.0, " px");
     let auto = p.flag("useAutoSpacing", false);
-    page.flag(p, "useAutoSpacing", "Auto spacing", false);
+    page.flag(p, "useAutoSpacing", message!("Auto spacing"), false);
     if auto {
-        page.setting(p, "autoSpacingCoeff", "Spacing", (10.0, 1000.0), 0.01, 1.0, "%");
+        page.setting(p, "autoSpacingCoeff", message!("Spacing"), (10.0, 1000.0), 0.01, 1.0, "%");
     } else {
-        page.setting(p, "spacing", "Spacing", (1.0, 1000.0), 0.01, 0.02, "%");
+        page.setting(p, "spacing", message!("Spacing"), (1.0, 1000.0), 0.01, 0.02, "%");
     }
-    option_rows(p, page, "Spacing", "Spacing", true);
+    option_rows(p, page, "Spacing", message!("Spacing"), true);
 }
 
 /// A spray brush's area: its size, shape, spacing and how many particles it lays, spread how.
 fn spray_area_page(p: &Preset, page: &mut Page) {
-    page.setting(p, "Spray/diameter", "Diameter", (1.0, 1000.0), 1.0, 100.0, " px");
-    page.setting(p, "Spray/aspect", "Aspect ratio", (0.0, 200.0), 0.01, 1.0, "%");
-    page.setting(p, "Spray/rotation", "Angle", (0.0, 360.0), 1.0, 0.0, "°");
-    page.setting(p, "Spray/scale", "Scale", (0.0, 1000.0), 0.01, 1.0, "%");
-    page.setting(p, "Spray/spacing", "Spacing", (0.0, 500.0), 0.01, 0.5, "%");
-    page.flag(p, "Spray/jitterMovement", "Jitter movement", false);
-    page.setting(p, "Spray/jitterMoveAmount", "Jitter", (0.0, 500.0), 0.01, 0.0, "%");
-    page.flag(p, "Spray/useDensity", "Use density", false);
+    page.setting(p, "Spray/diameter", message!("Diameter"), (1.0, 1000.0), 1.0, 100.0, " px");
+    page.setting(p, "Spray/aspect", message!("Aspect ratio"), (0.0, 200.0), 0.01, 1.0, "%");
+    page.setting(p, "Spray/rotation", message!("Angle"), (0.0, 360.0), 1.0, 0.0, "°");
+    page.setting(p, "Spray/scale", message!("Scale"), (0.0, 1000.0), 0.01, 1.0, "%");
+    page.setting(p, "Spray/spacing", message!("Spacing"), (0.0, 500.0), 0.01, 0.5, "%");
+    page.flag(p, "Spray/jitterMovement", message!("Jitter movement"), false);
+    page.setting(p, "Spray/jitterMoveAmount", message!("Jitter"), (0.0, 500.0), 0.01, 0.0, "%");
+    page.flag(p, "Spray/useDensity", message!("Use density"), false);
     if p.flag("Spray/useDensity", false) {
-        page.setting(p, "Spray/coverage", "Coverage", (0.0, 100.0), 1.0, 10.0, "%");
+        page.setting(p, "Spray/coverage", message!("Coverage"), (0.0, 100.0), 1.0, 10.0, "%");
     } else {
-        page.setting(p, "Spray/particleCount", "Particles", (1.0, 1000.0), 1.0, 12.0, "");
+        page.setting(p, "Spray/particleCount", message!("Particles"), (1.0, 1000.0), 1.0, 12.0, "");
     }
     let gaussian = match p.get("Spray/radialDistributionType").map(str::trim) {
         Some("gaussian") => true,
@@ -987,35 +1082,43 @@ fn spray_area_page(p: &Preset, page: &mut Page) {
     };
     page.choice(
         Does::Choose { key: "Spray/radialDistributionType".to_owned(), values: &["uniform", "gaussian"] },
-        "Radial distribution",
-        &["Uniform", "Gaussian"],
+        message!("Radial distribution"),
+        &[message!("Uniform"), message!("Gaussian")],
         usize::from(gaussian),
     );
     if gaussian {
-        page.setting(p, "Spray/radialDistributionStdDeviation", "Standard deviation", (1.0, 100.0), 0.01, 0.5, "%");
+        page.setting(
+            p,
+            "Spray/radialDistributionStdDeviation",
+            message!("Standard deviation"),
+            (1.0, 100.0),
+            0.01,
+            0.5,
+            "%",
+        );
     }
-    page.flag(p, "Spray/radialDistributionCenterBiased", "Center biased", true);
+    page.flag(p, "Spray/radialDistributionCenterBiased", message!("Center biased"), true);
 }
 
 /// A spray brush's particles: their shape and size, or the brush's tip.
 fn particles_page(p: &Preset, page: &mut Page) {
     let own = p.flag("SprayShape/enabled", true);
-    page.flag(p, "SprayShape/enabled", "Spray shape (off: the brush tip)", true);
+    page.flag(p, "SprayShape/enabled", message!("Spray shape (off: the brush tip)"), true);
     if !own {
-        page.text("Each particle is the brush's tip (see Tip).");
+        page.text(message!("Each particle is the brush's tip (see Tip)."));
         return;
     }
     page.chosen(
         p,
         "SprayShape/shape",
-        "Shape",
-        &["Ellipse", "Rectangle", "Anti-aliased pixel", "Pixel"],
+        message!("Shape"),
+        &[message!("Ellipse"), message!("Rectangle"), message!("Anti-aliased pixel"), message!("Pixel")],
         &["0", "1", "2", "3"],
         0,
     );
-    page.setting(p, "SprayShape/width", "Width", (1.0, 1000.0), 1.0, 6.0, " px");
-    page.setting(p, "SprayShape/height", "Height", (1.0, 1000.0), 1.0, 6.0, " px");
-    page.flag(p, "SprayShape/proportional", "Proportional", false);
+    page.setting(p, "SprayShape/width", message!("Width"), (1.0, 1000.0), 1.0, 6.0, " px");
+    page.setting(p, "SprayShape/height", message!("Height"), (1.0, 1000.0), 1.0, 6.0, " px");
+    page.flag(p, "SprayShape/proportional", message!("Proportional"), false);
 }
 
 /// A spray brush's particles' dynamics: their size and turn, at random, fixed or following.
@@ -1024,37 +1127,37 @@ fn shape_dynamics_page(p: &Preset, page: &mut Page) {
     let newer = p.get("ShapeDynamicsVersion").is_some_and(|v| v.trim() != "2.2");
     let at = |key: &str| if newer { format!("ShapeDynamics/{key}") } else { format!("SprayShape/{key}") };
     if newer {
-        page.flag(p, &at("enabled"), "Shape dynamics", false);
+        page.flag(p, &at("enabled"), message!("Shape dynamics"), false);
     }
-    page.flag(p, &at("randomSize"), "Random size", false);
-    page.flag(p, &at("fixedRotation"), "Fixed rotation", false);
-    page.setting(p, &at("fixedAngle"), "Fixed rotation angle", (0.0, 360.0), 1.0, 0.0, "°");
-    page.flag(p, &at("randomRotation"), "Randomize rotation", false);
-    page.setting(p, &at("randomRotationWeight"), "Randomize rotation weight", (0.0, 100.0), 0.01, 0.5, "%");
-    page.flag(p, &at("followCursor"), "Follow cursor", false);
-    page.setting(p, &at("followCursorWeigth"), "Follow cursor weight", (0.0, 100.0), 0.01, 0.5, "%");
-    page.flag(p, &at("followDrawingAngle"), "Follow drawing angle", false);
-    page.setting(p, &at("followDrawingAngleWeigth"), "Angle weight", (0.0, 100.0), 0.01, 0.5, "%");
+    page.flag(p, &at("randomSize"), message!("Random size"), false);
+    page.flag(p, &at("fixedRotation"), message!("Fixed rotation"), false);
+    page.setting(p, &at("fixedAngle"), message!("Fixed rotation angle"), (0.0, 360.0), 1.0, 0.0, "°");
+    page.flag(p, &at("randomRotation"), message!("Randomize rotation"), false);
+    page.setting(p, &at("randomRotationWeight"), message!("Randomize rotation weight"), (0.0, 100.0), 0.01, 0.5, "%");
+    page.flag(p, &at("followCursor"), message!("Follow cursor"), false);
+    page.setting(p, &at("followCursorWeigth"), message!("Follow cursor weight"), (0.0, 100.0), 0.01, 0.5, "%");
+    page.flag(p, &at("followDrawingAngle"), message!("Follow drawing angle"), false);
+    page.setting(p, &at("followDrawingAngleWeigth"), message!("Angle weight"), (0.0, 100.0), 0.01, 0.5, "%");
 }
 
 /// A spray brush's particles' colours.
 fn spray_colour_page(p: &Preset, page: &mut Page) {
-    page.flag(p, "ColorOption/useRandomHSV", "Random HSV", false);
-    page.setting(p, "ColorOption/hue", "Hue", (-180.0, 180.0), 1.0, 0.0, "°");
-    page.setting(p, "ColorOption/saturation", "Saturation", (-100.0, 100.0), 1.0, 0.0, "%");
-    page.setting(p, "ColorOption/value", "Value", (-100.0, 100.0), 1.0, 0.0, "%");
-    page.flag(p, "ColorOption/useRandomOpacity", "Random opacity", false);
-    page.flag(p, "ColorOption/colorPerParticle", "Color per particle", false);
-    page.flag(p, "ColorOption/mixBgColor", "Mix with background color", false);
+    page.flag(p, "ColorOption/useRandomHSV", message!("Random HSV"), false);
+    page.setting(p, "ColorOption/hue", message!("Hue"), (-180.0, 180.0), 1.0, 0.0, "°");
+    page.setting(p, "ColorOption/saturation", message!("Saturation"), (-100.0, 100.0), 1.0, 0.0, "%");
+    page.setting(p, "ColorOption/value", message!("Value"), (-100.0, 100.0), 1.0, 0.0, "%");
+    page.flag(p, "ColorOption/useRandomOpacity", message!("Random opacity"), false);
+    page.flag(p, "ColorOption/colorPerParticle", message!("Color per particle"), false);
+    page.flag(p, "ColorOption/mixBgColor", message!("Mix with background color"), false);
 }
 
 /// The hatching styles a hatching brush offers, by the flag Krita keeps each as (none the first).
 const HATCH_STYLES: [(&str, &str); 5] = [
-    ("Hatching/bool_nocrosshatching", "No crosshatching"),
-    ("Hatching/bool_perpendicular", "Perpendicular plane"),
-    ("Hatching/bool_minusthenplus", "-45° then +45°"),
-    ("Hatching/bool_plusthenminus", "+45° then -45°"),
-    ("Hatching/bool_moirepattern", "Moiré pattern"),
+    ("Hatching/bool_nocrosshatching", message!("No crosshatching")),
+    ("Hatching/bool_perpendicular", message!("Perpendicular plane")),
+    ("Hatching/bool_minusthenplus", message!("-45° then +45°")),
+    ("Hatching/bool_plusthenminus", message!("+45° then -45°")),
+    ("Hatching/bool_moirepattern", message!("Moiré pattern")),
 ];
 
 /// A choice of a curve for setting `key` (one of its own shown as such).
@@ -1063,7 +1166,7 @@ fn curve_choice(p: &Preset, page: &mut Page, key: &str, label: &str) {
     let mut names: Vec<&str> = CURVES.iter().map(|(n, _)| *n).collect();
     let at = CURVES.iter().position(|(_, c)| same_curve(c, &curve));
     let chosen = at.unwrap_or_else(|| {
-        names.push("Its own");
+        names.push(message!("Its own"));
         names.len() - 1
     });
     page.choice(Does::PlainCurve(key.to_owned()), label, &names, chosen);
@@ -1071,90 +1174,104 @@ fn curve_choice(p: &Preset, page: &mut Page, key: &str, label: &str) {
 
 /// A bristle brush's bristles: how far apart, sheared, shaken, how many, and how they draw.
 fn bristles_page(p: &Preset, page: &mut Page) {
-    page.setting(p, "HairyBristle/scale", "Scale", (-1000.0, 1000.0), 0.01, 2.0, "%");
-    page.setting(p, "HairyBristle/shear", "Shear", (-200.0, 200.0), 0.01, 0.0, "%");
-    page.setting(p, "HairyBristle/random", "Random offset", (-1000.0, 1000.0), 0.01, 2.0, "%");
-    page.setting(p, "HairyBristle/density", "Density", (0.0, 100.0), 1.0, 100.0, "%");
-    page.flag(p, "HairyBristle/threshold", "Threshold", false);
-    page.flag(p, "HairyBristle/isConnected", "Connect hairs", false);
-    page.flag(p, "HairyBristle/antialias", "Anti-aliasing", false);
-    page.flag(p, "HairyBristle/useCompositing", "Composite bristles", false);
-    page.flag(p, "HairyBristle/useMousePressure", "Mouse pressure", false);
+    page.setting(p, "HairyBristle/scale", message!("Scale"), (-1000.0, 1000.0), 0.01, 2.0, "%");
+    page.setting(p, "HairyBristle/shear", message!("Shear"), (-200.0, 200.0), 0.01, 0.0, "%");
+    page.setting(p, "HairyBristle/random", message!("Random offset"), (-1000.0, 1000.0), 0.01, 2.0, "%");
+    page.setting(p, "HairyBristle/density", message!("Density"), (0.0, 100.0), 1.0, 100.0, "%");
+    page.flag(p, "HairyBristle/threshold", message!("Threshold"), false);
+    page.flag(p, "HairyBristle/isConnected", message!("Connect hairs"), false);
+    page.flag(p, "HairyBristle/antialias", message!("Anti-aliasing"), false);
+    page.flag(p, "HairyBristle/useCompositing", message!("Composite bristles"), false);
+    page.flag(p, "HairyBristle/useMousePressure", message!("Mouse pressure"), false);
 }
 
 /// A bristle brush's ink: whether it runs out, how fast, and what that takes away.
 fn ink_page(p: &Preset, page: &mut Page) {
-    page.flag(p, "HairyInk/enabled", "Ink depletion", false);
-    page.setting(p, "HairyInk/inkAmount", "Ink Amount", (1.0, 10000.0), 1.0, 1024.0, "");
-    curve_choice(p, page, "HairyInk/inkDepletionCurve", "Ink depletion curve");
-    page.flag(p, "HairyInk/useOpacity", "Opacity", true);
-    page.flag(p, "HairyInk/useSaturation", "Saturation", false);
-    page.flag(p, "HairyInk/useWeights", "Weighted saturation", false);
-    page.setting(p, "HairyInk/pressureWeights", "Pressure Weight", (0.0, 100.0), 1.0, 50.0, "%");
-    page.setting(p, "HairyInk/bristleLengthWeights", "Bristle Length Weight", (0.0, 100.0), 1.0, 50.0, "%");
-    page.setting(p, "HairyInk/bristleInkAmountWeight", "Bristle Ink Weight", (0.0, 100.0), 1.0, 50.0, "%");
-    page.setting(p, "HairyInk/inkDepletionWeight", "Ink Depletion Curve Weight", (0.0, 100.0), 1.0, 50.0, "%");
-    page.flag(p, "HairyInk/soak", "Soak ink", false);
+    page.flag(p, "HairyInk/enabled", message!("Ink depletion"), false);
+    page.setting(p, "HairyInk/inkAmount", message!("Ink Amount"), (1.0, 10000.0), 1.0, 1024.0, "");
+    curve_choice(p, page, "HairyInk/inkDepletionCurve", message!("Ink depletion curve"));
+    page.flag(p, "HairyInk/useOpacity", message!("Opacity"), true);
+    page.flag(p, "HairyInk/useSaturation", message!("Saturation"), false);
+    page.flag(p, "HairyInk/useWeights", message!("Weighted saturation"), false);
+    page.setting(p, "HairyInk/pressureWeights", message!("Pressure Weight"), (0.0, 100.0), 1.0, 50.0, "%");
+    page.setting(p, "HairyInk/bristleLengthWeights", message!("Bristle Length Weight"), (0.0, 100.0), 1.0, 50.0, "%");
+    page.setting(p, "HairyInk/bristleInkAmountWeight", message!("Bristle Ink Weight"), (0.0, 100.0), 1.0, 50.0, "%");
+    page.setting(
+        p,
+        "HairyInk/inkDepletionWeight",
+        message!("Ink Depletion Curve Weight"),
+        (0.0, 100.0),
+        1.0,
+        50.0,
+        "%",
+    );
+    page.flag(p, "HairyInk/soak", message!("Soak ink"), false);
 }
 
 /// A hatching brush's hatching: its lines' angle, separation and thickness, where they start, and
 /// how they cross.
 fn hatching_page(p: &Preset, page: &mut Page) {
-    page.setting(p, "Hatching/angle", "Angle", (-90.0, 90.0), 1.0, -60.0, "°");
-    page.setting(p, "Hatching/separation", "Separation", (1.0, 30.0), 1.0, 6.0, " px");
-    page.setting(p, "Hatching/thickness", "Thickness", (1.0, 30.0), 1.0, 1.0, " px");
-    page.setting(p, "Hatching/origin_x", "Origin X", (-300.0, 300.0), 1.0, 50.0, " px");
-    page.setting(p, "Hatching/origin_y", "Origin Y", (-300.0, 300.0), 1.0, 50.0, " px");
+    page.setting(p, "Hatching/angle", message!("Angle"), (-90.0, 90.0), 1.0, -60.0, "°");
+    page.setting(p, "Hatching/separation", message!("Separation"), (1.0, 30.0), 1.0, 6.0, " px");
+    page.setting(p, "Hatching/thickness", message!("Thickness"), (1.0, 30.0), 1.0, 1.0, " px");
+    page.setting(p, "Hatching/origin_x", message!("Origin X"), (-300.0, 300.0), 1.0, 50.0, " px");
+    page.setting(p, "Hatching/origin_y", message!("Origin Y"), (-300.0, 300.0), 1.0, 50.0, " px");
     let style = if p.flag("Hatching/bool_moirepattern", false) {
         4
     } else {
         HATCH_STYLES.iter().take(4).position(|(key, _)| p.flag(key, *key == HATCH_STYLES[0].0)).unwrap_or(0)
     };
     let names: Vec<&str> = HATCH_STYLES.iter().map(|(_, n)| *n).collect();
-    page.choice(Does::HatchStyle, "Crosshatching", &names, style);
-    page.setting(p, "Hatching/separationintervals", "Input-based intervals", (2.0, 7.0), 1.0, 2.0, "");
-    page.flag(p, "Hatching/bool_antialias", "Antialiased lines", false);
-    page.flag(p, "Hatching/bool_opaquebackground", "Color background", false);
-    page.flag(p, "Hatching/bool_subpixelprecision", "Subpixel precision", false);
+    page.choice(Does::HatchStyle, message!("Crosshatching"), &names, style);
+    page.setting(p, "Hatching/separationintervals", message!("Input-based intervals"), (2.0, 7.0), 1.0, 2.0, "");
+    page.flag(p, "Hatching/bool_antialias", message!("Antialiased lines"), false);
+    page.flag(p, "Hatching/bool_opaquebackground", message!("Color background"), false);
+    page.flag(p, "Hatching/bool_subpixelprecision", message!("Subpixel precision"), false);
 }
 
 /// A curve brush's curves: their width, how many points they go through, how they bend.
 fn curves_page(p: &Preset, page: &mut Page) {
-    page.setting(p, "Curve/lineWidth", "Line width", (1.0, 100.0), 1.0, 1.0, " px");
-    page.flag(p, "Curve/makeConnection", "Paint connection line", false);
-    page.setting(p, "Curve/strokeHistorySize", "History size", (2.0, 300.0), 1.0, 30.0, "");
-    page.flag(p, "Curve/smoothing", "Smoothing", false);
-    page.setting(p, "Curve/curvesOpacity", "Curves opacity", (0.0, 100.0), 0.01, 0.0, "%");
+    page.setting(p, "Curve/lineWidth", message!("Line width"), (1.0, 100.0), 1.0, 1.0, " px");
+    page.flag(p, "Curve/makeConnection", message!("Paint connection line"), false);
+    page.setting(p, "Curve/strokeHistorySize", message!("History size"), (2.0, 300.0), 1.0, 30.0, "");
+    page.flag(p, "Curve/smoothing", message!("Smoothing"), false);
+    page.setting(p, "Curve/curvesOpacity", message!("Curves opacity"), (0.0, 100.0), 0.01, 0.0, "%");
 }
 
 /// A particle brush's particles: how many, how many steps, how they are pulled.
 fn particle_page(p: &Preset, page: &mut Page) {
-    page.setting(p, "Particle/count", "Particles", (1.0, 500.0), 1.0, 50.0, "");
-    page.setting(p, "Particle/iterations", "Iterations", (1.0, 200.0), 1.0, 10.0, "");
-    page.setting(p, "Particle/gravity", "Gravity", (-1000.0, 1000.0), 0.001, 0.989, "‰");
-    page.setting(p, "Particle/weight", "Opacity weight", (1.0, 100.0), 0.01, 0.2, "%");
+    page.setting(p, "Particle/count", message!("Particles"), (1.0, 500.0), 1.0, 50.0, "");
+    page.setting(p, "Particle/iterations", message!("Iterations"), (1.0, 200.0), 1.0, 10.0, "");
+    page.setting(p, "Particle/gravity", message!("Gravity"), (-1000.0, 1000.0), 0.001, 0.989, "‰");
+    page.setting(p, "Particle/weight", message!("Opacity weight"), (1.0, 100.0), 0.01, 0.2, "%");
     page.setting(p, "Particle/scaleX", "dx scale", (-1000.0, 1000.0), 0.01, 0.3, "%");
     page.setting(p, "Particle/scaleY", "dy scale", (-1000.0, 1000.0), 0.01, 0.3, "%");
 }
 
 /// A grid brush's grid: its reach, cells, offset, division and borders, and its cells' shape.
 fn grid_page(p: &Preset, page: &mut Page) {
-    page.setting(p, "Grid/diameter", "Diameter", (1.0, 999.0), 1.0, 25.0, " px");
-    page.setting(p, "Grid/gridWidth", "Grid width", (1.0, 999.0), 1.0, 25.0, " px");
-    page.setting(p, "Grid/gridHeight", "Grid height", (1.0, 999.0), 1.0, 25.0, " px");
-    page.setting(p, "Grid/scale", "Scale", (10.0, 1000.0), 0.01, 1.0, "%");
-    page.setting(p, "Grid/horizontalOffset", "Horizontal offset", (-50.0, 50.0), 1.0, 0.0, " px");
-    page.setting(p, "Grid/verticalOffset", "Vertical offset", (-50.0, 50.0), 1.0, 0.0, " px");
-    page.setting(p, "Grid/divisionLevel", "Division level", (0.0, 25.0), 1.0, 0.0, "");
-    page.flag(p, "Grid/pressureDivision", "Division by pressure", false);
-    page.setting(p, "Grid/verticalBorder", "Vertical border", (0.0, 100.0), 1.0, 0.0, " px");
-    page.setting(p, "Grid/horizontalBorder", "Horizontal border", (0.0, 100.0), 1.0, 0.0, " px");
-    page.flag(p, "Grid/randomBorder", "Jitter borders", false);
+    page.setting(p, "Grid/diameter", message!("Diameter"), (1.0, 999.0), 1.0, 25.0, " px");
+    page.setting(p, "Grid/gridWidth", message!("Grid width"), (1.0, 999.0), 1.0, 25.0, " px");
+    page.setting(p, "Grid/gridHeight", message!("Grid height"), (1.0, 999.0), 1.0, 25.0, " px");
+    page.setting(p, "Grid/scale", message!("Scale"), (10.0, 1000.0), 0.01, 1.0, "%");
+    page.setting(p, "Grid/horizontalOffset", message!("Horizontal offset"), (-50.0, 50.0), 1.0, 0.0, " px");
+    page.setting(p, "Grid/verticalOffset", message!("Vertical offset"), (-50.0, 50.0), 1.0, 0.0, " px");
+    page.setting(p, "Grid/divisionLevel", message!("Division level"), (0.0, 25.0), 1.0, 0.0, "");
+    page.flag(p, "Grid/pressureDivision", message!("Division by pressure"), false);
+    page.setting(p, "Grid/verticalBorder", message!("Vertical border"), (0.0, 100.0), 1.0, 0.0, " px");
+    page.setting(p, "Grid/horizontalBorder", message!("Horizontal border"), (0.0, 100.0), 1.0, 0.0, " px");
+    page.flag(p, "Grid/randomBorder", message!("Jitter borders"), false);
     page.chosen(
         p,
         "GridShape/shape",
-        "Shape",
-        &["Ellipse", "Rectangle", "Line", "Pixel", "Anti-aliased pixel"],
+        message!("Shape"),
+        &[
+            message!("Ellipse"),
+            message!("Rectangle"),
+            message!("Line"),
+            message!("Pixel"),
+            message!("Anti-aliased pixel"),
+        ],
         &["0", "1", "2", "3", "4"],
         0,
     );
@@ -1162,31 +1279,38 @@ fn grid_page(p: &Preset, page: &mut Page) {
 
 /// A dyna brush's weight and what it draws.
 fn dyna_page(p: &Preset, page: &mut Page) {
-    page.chosen(p, "Dyna/action", "Draws", &["Circles", "A ribbon", "Its outline", "Lines"], &["0", "1", "2", "3"], 0);
-    page.setting(p, "Dyna/mass", "Mass", (0.0, 100.0), 0.01, 0.5, "%");
-    page.setting(p, "Dyna/drag", "Drag", (0.0, 100.0), 0.01, 0.5, "%");
-    page.setting(p, "Dyna/width", "Width", (0.0, 1000.0), 0.01, 1.0, "%");
-    page.setting(p, "Dyna/widthRange", "Width range", (0.0, 100.0), 0.01, 0.0, "%");
-    page.setting(p, "Dyna/diameter", "Circles' diameter", (1.0, 100.0), 1.0, 6.0, " px");
-    page.flag(p, "Dyna/useTwoCirles", "Two circles", false);
-    page.flag(p, "Dyna/useFixedAngle", "Fixed angle", false);
-    page.setting(p, "Dyna/angle", "Angle", (0.0, 360.0), 1.0, 0.0, "°");
-    page.setting(p, "Dyna/lineCount", "Lines", (1.0, 200.0), 1.0, 10.0, "");
-    page.setting(p, "Dyna/lineSpacing", "Lines' spacing", (0.0, 100.0), 1.0, 1.0, "");
-    page.flag(p, "Dyna/enableLine", "A line along it", false);
+    page.chosen(
+        p,
+        "Dyna/action",
+        message!("Draws"),
+        &[message!("Circles"), message!("A ribbon"), message!("Its outline"), message!("Lines")],
+        &["0", "1", "2", "3"],
+        0,
+    );
+    page.setting(p, "Dyna/mass", message!("Mass"), (0.0, 100.0), 0.01, 0.5, "%");
+    page.setting(p, "Dyna/drag", message!("Drag"), (0.0, 100.0), 0.01, 0.5, "%");
+    page.setting(p, "Dyna/width", message!("Width"), (0.0, 1000.0), 0.01, 1.0, "%");
+    page.setting(p, "Dyna/widthRange", message!("Width range"), (0.0, 100.0), 0.01, 0.0, "%");
+    page.setting(p, "Dyna/diameter", message!("Circles' diameter"), (1.0, 100.0), 1.0, 6.0, " px");
+    page.flag(p, "Dyna/useTwoCirles", message!("Two circles"), false);
+    page.flag(p, "Dyna/useFixedAngle", message!("Fixed angle"), false);
+    page.setting(p, "Dyna/angle", message!("Angle"), (0.0, 360.0), 1.0, 0.0, "°");
+    page.setting(p, "Dyna/lineCount", message!("Lines"), (1.0, 200.0), 1.0, 10.0, "");
+    page.setting(p, "Dyna/lineSpacing", message!("Lines' spacing"), (0.0, 100.0), 1.0, 1.0, "");
+    page.flag(p, "Dyna/enableLine", message!("A line along it"), false);
 }
 
 /// A grid brush's cells' colours.
 fn grid_colour_page(p: &Preset, page: &mut Page) {
-    page.flag(p, "ColorOption/sampleInputColor", "Sample input layer", false);
-    page.flag(p, "ColorOption/fillBackground", "Fill background", false);
-    page.flag(p, "ColorOption/mixBgColor", "Mix with background color", false);
-    page.flag(p, "ColorOption/useRandomHSV", "Random HSV", false);
-    page.setting(p, "ColorOption/hue", "Hue", (-180.0, 180.0), 1.0, 0.0, "°");
-    page.setting(p, "ColorOption/saturation", "Saturation", (-100.0, 100.0), 1.0, 0.0, "%");
-    page.setting(p, "ColorOption/value", "Value", (-100.0, 100.0), 1.0, 0.0, "%");
-    page.flag(p, "ColorOption/useRandomOpacity", "Random opacity", false);
-    page.flag(p, "ColorOption/colorPerParticle", "Color per particle", false);
+    page.flag(p, "ColorOption/sampleInputColor", message!("Sample input layer"), false);
+    page.flag(p, "ColorOption/fillBackground", message!("Fill background"), false);
+    page.flag(p, "ColorOption/mixBgColor", message!("Mix with background color"), false);
+    page.flag(p, "ColorOption/useRandomHSV", message!("Random HSV"), false);
+    page.setting(p, "ColorOption/hue", message!("Hue"), (-180.0, 180.0), 1.0, 0.0, "°");
+    page.setting(p, "ColorOption/saturation", message!("Saturation"), (-100.0, 100.0), 1.0, 0.0, "%");
+    page.setting(p, "ColorOption/value", message!("Value"), (-100.0, 100.0), 1.0, 0.0, "%");
+    page.flag(p, "ColorOption/useRandomOpacity", message!("Random opacity"), false);
+    page.flag(p, "ColorOption/colorPerParticle", message!("Color per particle"), false);
 }
 
 /// A deform brush's action and its own brush (Krita's deform options and brush size).
@@ -1194,31 +1318,40 @@ fn deform_page(p: &Preset, page: &mut Page) {
     page.chosen(
         p,
         "Deform/deformAction",
-        "Action",
-        &["Grow", "Shrink", "Swirl CW", "Swirl CCW", "Move", "Lens zoom in", "Lens zoom out", "Color deformation"],
+        message!("Action"),
+        &[
+            message!("Grow"),
+            message!("Shrink"),
+            message!("Swirl CW"),
+            message!("Swirl CCW"),
+            message!("Move"),
+            message!("Lens zoom in"),
+            message!("Lens zoom out"),
+            message!("Color deformation"),
+        ],
         &["1", "2", "3", "4", "5", "6", "7", "8"],
         0,
     );
-    page.setting(p, "Deform/deformAmount", "Deform amount", (0.0, 100.0), 0.01, 0.2, "%");
-    page.flag(p, "Deform/bilinear", "Bilinear interpolation", false);
-    page.flag(p, "Deform/useCounter", "Use counter", false);
-    page.flag(p, "Deform/useOldData", "Use undeformed image", false);
-    page.setting(p, "Brush/diameter", "Diameter", (1.0, 1000.0), 1.0, 20.0, " px");
-    page.setting(p, "Brush/aspect", "Aspect ratio", (1.0, 200.0), 0.01, 1.0, "%");
-    page.setting(p, "Brush/scale", "Scale", (0.0, 1000.0), 0.01, 1.0, "%");
-    page.setting(p, "Brush/rotation", "Rotation", (0.0, 360.0), 1.0, 0.0, "°");
-    page.setting(p, "Brush/spacing", "Spacing", (1.0, 1000.0), 0.01, 0.3, "%");
-    page.setting(p, "Brush/density", "Density", (0.0, 100.0), 0.01, 1.0, "%");
-    page.flag(p, "Brush/jitterMovementEnabled", "Jitter movement", false);
-    page.setting(p, "Brush/jitterMovement", "Jitter amount", (0.0, 500.0), 0.01, 0.0, "%");
+    page.setting(p, "Deform/deformAmount", message!("Deform amount"), (0.0, 100.0), 0.01, 0.2, "%");
+    page.flag(p, "Deform/bilinear", message!("Bilinear interpolation"), false);
+    page.flag(p, "Deform/useCounter", message!("Use counter"), false);
+    page.flag(p, "Deform/useOldData", message!("Use undeformed image"), false);
+    page.setting(p, "Brush/diameter", message!("Diameter"), (1.0, 1000.0), 1.0, 20.0, " px");
+    page.setting(p, "Brush/aspect", message!("Aspect ratio"), (1.0, 200.0), 0.01, 1.0, "%");
+    page.setting(p, "Brush/scale", message!("Scale"), (0.0, 1000.0), 0.01, 1.0, "%");
+    page.setting(p, "Brush/rotation", message!("Rotation"), (0.0, 360.0), 1.0, 0.0, "°");
+    page.setting(p, "Brush/spacing", message!("Spacing"), (1.0, 1000.0), 0.01, 0.3, "%");
+    page.setting(p, "Brush/density", message!("Density"), (0.0, 100.0), 0.01, 1.0, "%");
+    page.flag(p, "Brush/jitterMovementEnabled", message!("Jitter movement"), false);
+    page.setting(p, "Brush/jitterMovement", message!("Jitter amount"), (0.0, 500.0), 0.01, 0.0, "%");
 }
 
 /// A clone brush's options; its source is set by a tap.
 fn clone_page(p: &Preset, page: &mut Page) {
-    page.text("A tap sets where it clones from.");
-    page.flag(p, "Duplicateop/MoveSourcePoint", "Source point move", true);
-    page.flag(p, "Duplicateop/CloneFromProjection", "Clone from all visible layers", false);
-    page.flag(p, "Duplicateop/Healing", "Healing (not drawn)", false);
+    page.text(message!("A tap sets where it clones from."));
+    page.flag(p, "Duplicateop/MoveSourcePoint", message!("Source point move"), true);
+    page.flag(p, "Duplicateop/CloneFromProjection", message!("Clone from all visible layers"), false);
+    page.flag(p, "Duplicateop/Healing", message!("Healing (not drawn)"), false);
 }
 
 /// A filter brush's filter and its own settings, as far as they are drawn.
@@ -1226,34 +1359,34 @@ fn filter_page(p: &Preset, page: &mut Page) {
     let id = p.get("Filter/id").map(str::trim).unwrap_or("");
     match id {
         "gaussian blur" => {
-            page.text("Filter: Gaussian blur.");
-            page.setting(p, "Filter/config/horizRadius", "Horizontal radius", (0.0, 100.0), 1.0, 5.0, " px");
-            page.setting(p, "Filter/config/vertRadius", "Vertical radius", (0.0, 100.0), 1.0, 5.0, " px");
+            page.text(message!("Filter: Gaussian blur."));
+            page.setting(p, "Filter/config/horizRadius", message!("Horizontal radius"), (0.0, 100.0), 1.0, 5.0, " px");
+            page.setting(p, "Filter/config/vertRadius", message!("Vertical radius"), (0.0, 100.0), 1.0, 5.0, " px");
         }
         "blur" => {
-            page.text("Filter: Blur.");
-            page.setting(p, "Filter/config/halfWidth", "Half width", (0.0, 100.0), 1.0, 5.0, " px");
-            page.setting(p, "Filter/config/halfHeight", "Half height", (0.0, 100.0), 1.0, 5.0, " px");
-            page.setting(p, "Filter/config/strength", "Strength", (0.0, 100.0), 1.0, 100.0, "%");
+            page.text(message!("Filter: Blur."));
+            page.setting(p, "Filter/config/halfWidth", message!("Half width"), (0.0, 100.0), 1.0, 5.0, " px");
+            page.setting(p, "Filter/config/halfHeight", message!("Half height"), (0.0, 100.0), 1.0, 5.0, " px");
+            page.setting(p, "Filter/config/strength", message!("Strength"), (0.0, 100.0), 1.0, 100.0, "%");
         }
         "unsharp" => {
-            page.text("Filter: Unsharp mask.");
-            page.setting(p, "Filter/config/halfSize", "Half-size", (1.0, 100.0), 1.0, 1.0, " px");
-            page.setting(p, "Filter/config/amount", "Amount", (0.0, 1000.0), 0.01, 0.5, "%");
+            page.text(message!("Filter: Unsharp mask."));
+            page.setting(p, "Filter/config/halfSize", message!("Half-size"), (1.0, 100.0), 1.0, 1.0, " px");
+            page.setting(p, "Filter/config/amount", message!("Amount"), (0.0, 1000.0), 0.01, 0.5, "%");
         }
-        other => page.text(&format!("Filter \"{other}\": not drawn here.")),
+        other => page.message(&format_message("Filter \"{0}\": not drawn here.", &[Word::Value(other)])),
     }
 }
 
 /// A shape brush's options.
 fn shape_page(p: &Preset, page: &mut Page) {
-    page.text("Filled as the stroke ends.");
-    page.flag(p, "Experiment/speedEnabled", "Speed", false);
-    page.setting(p, "Experiment/speed", "Speed amount", (0.0, 100.0), 1.0, 42.0, "%");
-    page.flag(p, "Experiment/smoothing", "Smooth", false);
-    page.setting(p, "Experiment/smoothingValue", "Smoothing threshold", (0.0, 100.0), 1.0, 20.0, " px");
-    page.flag(p, "Experiment/windingFill", "Winding fill", false);
-    page.flag(p, "Experiment/hardEdge", "Hard edge", false);
+    page.text(message!("Filled as the stroke ends."));
+    page.flag(p, "Experiment/speedEnabled", message!("Speed"), false);
+    page.setting(p, "Experiment/speed", message!("Speed amount"), (0.0, 100.0), 1.0, 42.0, "%");
+    page.flag(p, "Experiment/smoothing", message!("Smooth"), false);
+    page.setting(p, "Experiment/smoothingValue", message!("Smoothing threshold"), (0.0, 100.0), 1.0, 20.0, " px");
+    page.flag(p, "Experiment/windingFill", message!("Winding fill"), false);
+    page.flag(p, "Experiment/hardEdge", message!("Hard edge"), false);
 }
 
 /// An option's rows: whether it follows the pen (where it can be switched off), its strength, the
@@ -1261,7 +1394,11 @@ fn shape_page(p: &Preset, page: &mut Page) {
 fn option_rows(p: &Preset, page: &mut Page, id: &str, label: &str, checkable: bool) {
     if checkable {
         let key = format!("Pressure{id}");
-        page.switch(Does::Flag(key.clone()), &format!("{label} follows the pen"), p.flag(&key, false));
+        page.switch(
+            Does::Flag(key.clone()),
+            &format_message("{0} follows the pen", &[Word::Message(label)]),
+            p.flag(&key, false),
+        );
     }
     let (per, most, unit) = match id {
         "Rotation" => (1.0 / 180.0, 180.0, "°"),
@@ -1281,19 +1418,20 @@ fn option_rows(p: &Preset, page: &mut Page, id: &str, label: &str, checkable: bo
     let sensors = sensor_ids(p, id);
     let chosen = sensors.first().and_then(|s| SENSORS.iter().position(|(k, _)| k == s)).unwrap_or(0);
     let names: Vec<&str> = SENSORS.iter().map(|(_, n)| *n).collect();
-    page.choice(Does::Sensor(id.to_owned()), &format!("{label} by"), &names, chosen);
+    page.choice(Does::Sensor(id.to_owned()), &format_message("{0} by", &[Word::Message(label)]), &names, chosen);
     if sensors.len() > 1 {
-        page.text(&format!("{label} follows {} together.", sensors.join(", ")));
+        let names: Vec<&str> = sensors.iter().map(String::as_str).collect();
+        page.message(&format_message("{0} follows {1} together.", &[Word::Message(label), Word::Messages(&names)]));
     }
     // the curve its sensors share, as the engine reads it
     let curve = crate::options::common_curve(p, "", id);
     let mut names: Vec<&str> = CURVES.iter().map(|(n, _)| *n).collect();
     let at = CURVES.iter().position(|(_, c)| same_curve(c, &curve));
     let chosen = at.unwrap_or_else(|| {
-        names.push("Its own");
+        names.push(message!("Its own"));
         names.len() - 1
     });
-    page.choice(Does::Curve(id.to_owned()), &format!("{label} curve"), &names, chosen);
+    page.choice(Does::Curve(id.to_owned()), &format_message("{0} curve", &[Word::Message(label)]), &names, chosen);
 }
 
 /// Whether two curves are the same, near enough.

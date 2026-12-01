@@ -5,6 +5,8 @@
 //! environment shows, the exposure, and which environment lights the model. Also the environments
 //! themselves (our own panoramas, bundled with the Android app) a model is lit by.
 
+use procraft_core::tr;
+
 use crate::scroll::ScrollArea;
 use egui::{Align2, Color32, Id, Order, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 use procraft_core::{CanvasSession, ModelLight};
@@ -43,7 +45,7 @@ const SLOP: f32 = 8.0;
 pub const DEFAULT_ENVIRONMENT: &str = "mountain";
 
 macro_rules! environment {
-    ($label:literal, $asset:literal, $icon:path) => {
+    ($label:expr, $asset:literal, $icon:path) => {
         (
             $label,
             $asset,
@@ -55,17 +57,17 @@ macro_rules! environment {
 
 /// The environments as the studio lists them: their names, assets, pictures and panoramas.
 const ENVIRONMENTS: [(&str, &str, &Icon, &[u8]); 11] = [
-    environment!("Studio", "studio", icons::ENV_STUDIO),
-    environment!("Coast", "coast", icons::ENV_COAST),
-    environment!("Auditorium", "auditorium", icons::ENV_AUDITORIUM),
-    environment!("City", "city", icons::ENV_CITY),
-    environment!("Nightlife", "nightlife", icons::ENV_NIGHTLIFE),
-    environment!("Portside", "portside", icons::ENV_PORTSIDE),
-    environment!("Industrial", "industrial", icons::ENV_INDUSTRIAL),
-    environment!("Sunrise", "sunrise", icons::ENV_SUNRISE),
-    environment!("Beach", "beach", icons::ENV_BEACH),
-    environment!("Mountain", "mountain", icons::ENV_MOUNTAIN),
-    environment!("Daytime", "daytime", icons::ENV_DAYTIME),
+    environment!(procraft_core::message!("Studio"), "studio", icons::ENV_STUDIO),
+    environment!(procraft_core::message!("Coast"), "coast", icons::ENV_COAST),
+    environment!(procraft_core::message!("Auditorium"), "auditorium", icons::ENV_AUDITORIUM),
+    environment!(procraft_core::message!("City"), "city", icons::ENV_CITY),
+    environment!(procraft_core::message!("Nightlife"), "nightlife", icons::ENV_NIGHTLIFE),
+    environment!(procraft_core::message!("Portside"), "portside", icons::ENV_PORTSIDE),
+    environment!(procraft_core::message!("Industrial"), "industrial", icons::ENV_INDUSTRIAL),
+    environment!(procraft_core::message!("Sunrise"), "sunrise", icons::ENV_SUNRISE),
+    environment!(procraft_core::message!("Beach"), "beach", icons::ENV_BEACH),
+    environment!(procraft_core::message!("Mountain"), "mountain", icons::ENV_MOUNTAIN),
+    environment!(procraft_core::message!("Daytime"), "daytime", icons::ENV_DAYTIME),
 ];
 
 /// Lights the model by environment `name`; false if there's no such one.
@@ -119,9 +121,9 @@ fn hue_colour(t: f32) -> Color32 {
 /// A share as a light's sliders show it: None, a percentage, or Max.
 fn level(v: f32) -> String {
     if v <= 0.0 {
-        "None".into()
+        tr("None").into()
     } else if v >= 1.0 {
-        "Max".into()
+        tr("Max").into()
     } else {
         format!("{}%", (v * 100.0).round())
     }
@@ -235,7 +237,7 @@ impl LightingStudio {
                     ui.painter(),
                     bar.min + vec2(32.0, 27.0),
                     Align2::LEFT_TOP,
-                    "Lighting Studio",
+                    tr("Lighting Studio"),
                     20.0,
                     Weight::Bold,
                     argb(STUDIO_TITLE),
@@ -247,7 +249,10 @@ impl LightingStudio {
                 ui.painter().rect_filled(pill, 21.5, argb(PILL_FILL));
                 ui.painter().rect_stroke(pill, 21.5, Stroke::new(1.0, argb(PILL_EDGE)), egui::StrokeKind::Inside);
                 let mut x = pill.left();
-                for (label, width) in [("Cancel", 73.0), ("Add Light", 92.0), ("Environment", 113.0)] {
+                use procraft_core::message;
+                for (label, width) in
+                    [(message!("Cancel"), 73.0), (message!("Add Light"), 92.0), (message!("Environment"), 113.0)]
+                {
                     let cell = Rect::from_min_size(pos2(x, pill.top()), vec2(width, 43.0));
                     x += width;
                     if label == "Environment" && self.environment_open {
@@ -257,7 +262,7 @@ impl LightingStudio {
                         ui.painter(),
                         cell.center(),
                         Align2::CENTER_CENTER,
-                        label,
+                        tr(label),
                         17.0,
                         Weight::Regular,
                         argb(PILL_INK),
@@ -269,7 +274,7 @@ impl LightingStudio {
                                 self.environment_open = false;
                                 self.light_open = None;
                                 if !session.add_model_light() {
-                                    said = Some("A model can have four lights at most.");
+                                    said = Some(tr("A model can have four lights at most."));
                                 }
                             }
                             _ => self.environment_open = !self.environment_open,
@@ -335,7 +340,7 @@ impl LightingStudio {
                     ui.painter(),
                     rect.min + vec2(26.0, 8.0 + 20.0),
                     Align2::LEFT_CENTER,
-                    "Environment",
+                    tr("Environment"),
                     24.0,
                     Weight::Bold,
                     argb(PANEL_TITLE),
@@ -349,7 +354,7 @@ impl LightingStudio {
                     ui.painter(),
                     pos2(row.left() + 16.0, row.center().y),
                     Align2::LEFT_CENTER,
-                    "Show Environment",
+                    tr("Show Environment"),
                     17.0,
                     Weight::Regular,
                     argb(LABEL_INK),
@@ -404,7 +409,7 @@ impl LightingStudio {
                             ui.painter(),
                             pos2(cell.left() + 11.0, cell.center().y),
                             Align2::LEFT_CENTER,
-                            label,
+                            tr(label),
                             16.0,
                             Weight::Regular,
                             ink,
@@ -457,7 +462,7 @@ impl LightingStudio {
                     ui.painter(),
                     body.min + vec2(16.0, 5.0 + 20.0),
                     Align2::LEFT_CENTER,
-                    "Light Settings",
+                    tr("Light Settings"),
                     24.0,
                     Weight::Bold,
                     argb(PANEL_TITLE),
@@ -472,21 +477,21 @@ impl LightingStudio {
                 let degrees = if light.hue >= 1.0 { 360.0 } else { egui::ecolor::Hsva::from(hue).h * 360.0 };
                 let rows: [(&str, String, f32, [Color32; 2], Color32); 3] = [
                     (
-                        "Hue",
-                        if light.saturation <= 0.0 { "None".into() } else { format!("{}°", degrees.round()) },
+                        tr("Hue"),
+                        if light.saturation <= 0.0 { tr("None").into() } else { format!("{}°", degrees.round()) },
                         light.hue,
                         [Color32::TRANSPARENT; 2],
                         hue,
                     ),
                     (
-                        "Saturation",
+                        tr("Saturation"),
                         level(light.saturation),
                         light.saturation,
                         [argb(SATURATION_START), hue],
                         crate::look::mix(argb(SATURATION_START), hue, light.saturation),
                     ),
                     (
-                        "Intensity",
+                        tr("Intensity"),
                         level(light.intensity),
                         light.intensity,
                         [Color32::BLACK, Color32::WHITE],
@@ -581,7 +586,7 @@ impl LightingStudio {
                         if k == 0 {
                             session.delete_model_light(index);
                         } else if !session.duplicate_model_light(index) {
-                            said = Some("A model can have four lights at most.");
+                            said = Some(tr("A model can have four lights at most."));
                         }
                         self.light_open = None;
                     }
@@ -610,14 +615,22 @@ fn gradient(ui: &Ui, rect: Rect, a: Color32, b: Color32) {
 fn exposure_slider(ui: &Ui, session: &CanvasSession, rect: Rect, held: &mut Option<(Id, f32)>) {
     let value = session.model_exposure();
     let shown = if value <= 0.0 {
-        "Min".to_owned()
+        tr("Min").to_owned()
     } else if value >= MOST_EXPOSURE {
-        "Max".to_owned()
+        tr("Max").to_owned()
     } else {
         format!("{}%", (value * 100.0).round())
     };
     ui.painter().rect_filled(rect, 14, argb(GROUP_FILL));
-    text(ui.painter(), rect.min + vec2(16.0, 19.0), Align2::LEFT_TOP, "Exposure", 17.0, Weight::Regular, argb(DIM_INK));
+    text(
+        ui.painter(),
+        rect.min + vec2(16.0, 19.0),
+        Align2::LEFT_TOP,
+        tr("Exposure"),
+        17.0,
+        Weight::Regular,
+        argb(DIM_INK),
+    );
     text(
         ui.painter(),
         pos2(rect.right() - 16.0, rect.top() + 19.0),

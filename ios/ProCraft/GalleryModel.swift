@@ -83,7 +83,7 @@ final class GalleryModel {
     static let shareFormats = ["ProCraft", "Procreate", "PSD", "PDF", "JPEG", "PNG", "TIFF"] + animatedFormats.map(\.title)
 
     /// Several artworks shared as one PDF are named this, unless they are a stack's.
-    static let groupName = "Artworks"
+    static let groupName = tr("Artworks")
 
     private static let presetsKey = "canvasPresets"
 
@@ -133,7 +133,7 @@ final class GalleryModel {
 
     @ObservationIgnored private let work = DispatchQueue(label: "gallery", qos: .userInitiated)
     /// Where an artwork is read to open: not behind an export or import under way.
-    @ObservationIgnored private let opener = DispatchQueue(label: "gallery open", qos: .userInitiated)
+    @ObservationIgnored private let opener = DispatchQueue(label: tr("gallery open"), qos: .userInitiated)
     @ObservationIgnored private var cancelled = false
     @ObservationIgnored private var creep: Timer?
 
@@ -285,7 +285,7 @@ final class GalleryModel {
     func renameStack(_ dir: String, _ name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         if openStack?.dir == dir {
-            openStack = (dir, trimmed.isEmpty ? "Stack" : trimmed)
+            openStack = (dir, trimmed.isEmpty ? tr("Stack") : trimmed)
         }
         changing { Gallery.store.renameStack(dir: dir, name: name) }
     }
@@ -333,7 +333,7 @@ final class GalleryModel {
                 } else if let session {
                     self.onOpen(OpenArtwork(session: session, dir: a.dir, animated: animated))
                 } else {
-                    self.message = "This artwork can't be opened."
+                    self.message = tr("This artwork can't be opened.")
                 }
             }
         }
@@ -381,7 +381,7 @@ final class GalleryModel {
                 if made {
                     self.onOpen(OpenArtwork(session: session, dir: Gallery.store.newFolder(folder: folder)))
                 } else {
-                    self.message = "The plugin couldn't make this artwork."
+                    self.message = tr("The plugin couldn't make this artwork.")
                 }
             }
         }
@@ -392,7 +392,7 @@ final class GalleryModel {
         let rgb = [(p.background >> 16) & 255, (p.background >> 8) & 255, p.background & 255].map { Float($0) / 255 }
         let session = CanvasSession.newCustom(
             width: presetWidth(preset: p), height: presetHeight(preset: p), dpi: p.dpi, background: rgb,
-            backgroundVisible: !p.backgroundHidden, name: "Untitled Artwork"
+            backgroundVisible: !p.backgroundHidden, name: tr("Untitled Artwork")
         )
         session.madeWithScreenTurned(turns: Self.screenTurns())
         _ = session.setNewProfile(name: p.profile)
@@ -504,19 +504,19 @@ final class GalleryModel {
     /// A picture from Photos as a new canvas.
     func newFromPicture(_ data: Data?) {
         guard let data else {
-            message = "This picture can't be opened."
+            message = tr("This picture can't be opened.")
             return
         }
         let dir = Gallery.store.newFolder(folder: folder)
         work.async { [weak self] in
-            let session = onBigStack { Self.session(of: data, title: "Untitled Artwork") }
+            let session = onBigStack { Self.session(of: data, title: tr("Untitled Artwork")) }
             DispatchQueue.main.async {
                 guard let self else { return }
                 if let session {
                     self.onOpen(OpenArtwork(session: session, dir: dir))
                 } else {
                     Gallery.store.delete(dir: dir)
-                    self.message = "This picture can't be opened."
+                    self.message = tr("This picture can't be opened.")
                 }
             }
         }
@@ -530,7 +530,7 @@ final class GalleryModel {
     func importFiles(_ urls: [URL], picked: Bool = false) {
         guard !urls.isEmpty else { return }
         guard importShown == nil, exportShown == nil else {
-            ImportProblem.tell("Another import or an export is still under way. Try again once it has finished.")
+            ImportProblem.tell(tr("Another import or an export is still under way. Try again once it has finished."))
             return
         }
         cancelled = false
@@ -613,7 +613,7 @@ final class GalleryModel {
         } catch {
             // the device full says so, rather than that the file is wrong
             let full = (error as? CocoaError)?.code == .fileWriteOutOfSpace
-            let said = full ? "There isn't enough room on this device to import this file." : "This file couldn't be read."
+            let said = full ? tr("There isn't enough room on this device to import this file.") : tr("This file couldn't be read.")
             let access = scoped ? "access started" : "no access to start"
             finishImport(.failed(said, reason: "\(ImportProblem.reason(error)); \(access)"), name: name, folder: folder, open: open)
             return
@@ -659,7 +659,7 @@ final class GalleryModel {
                     try session.save(dir: dir)
                 } catch {
                     Gallery.store.delete(dir: dir)
-                    failed = ("This picture couldn't be kept in the gallery.", ImportProblem.reason(error))
+                    failed = (tr("This picture couldn't be kept in the gallery."), ImportProblem.reason(error))
                 }
             }
         }
@@ -714,9 +714,9 @@ final class GalleryModel {
         if foreign || kind == .swatches {
             guard let bytes = try? Data(contentsOf: copy),
                   CanvasModel.paletteStore.importFile(bytes: bytes, fileName: name) else {
-                return .failed("This palette can't be read.")
+                return .failed(tr("This palette can't be read."))
             }
-            return .said("Palette added.")
+            return .said(tr("Palette added."))
         }
         if Self.isModel(name) {
             return bringModel(copy, name: name, files: companions)
@@ -726,7 +726,7 @@ final class GalleryModel {
             let dir = Gallery.store.newFolder(folder: folder)
             guard unpackModelArtwork(path: copy.path, dir: dir) else {
                 Gallery.store.delete(dir: dir)
-                return .failed("This file can't be opened.")
+                return .failed(tr("This file can't be opened."))
             }
             return .made(dir)
         }
@@ -754,13 +754,13 @@ final class GalleryModel {
         do {
             data = try Data(contentsOf: copy)
         } catch {
-            return .failed("This file couldn't be read.", reason: ImportProblem.reason(error))
+            return .failed(tr("This file couldn't be read."), reason: ImportProblem.reason(error))
         }
-        guard let session = Self.session(of: data, title: title.isEmpty ? "Untitled Artwork" : title) else {
+        guard let session = Self.session(of: data, title: title.isEmpty ? tr("Untitled Artwork") : title) else {
             // its first bytes, when they are letters, say what it may be
             let plain = !tag.isEmpty && tag.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value < 0x7F }
             let begins = plain ? " (it begins \"\(tag)\")" : ""
-            return .failed("This file can't be opened.", reason: "not a picture, an artwork, a PSD, a PDF, brushes or a palette\(begins)")
+            return .failed(tr("This file can't be opened."), reason: tr("not a picture, an artwork, a PSD, a PDF, brushes or a palette{0}", begins))
         }
         return .picture(session)
     }
@@ -773,17 +773,17 @@ final class GalleryModel {
         do {
             bytes = try Data(contentsOf: copy)
         } catch {
-            return .failed("This model couldn't be read.", reason: ImportProblem.reason(error))
+            return .failed(tr("This model couldn't be read."), reason: ImportProblem.reason(error))
         }
         let artwork = (title ?? (name as NSString).deletingPathExtension).trimmingCharacters(in: .whitespaces)
         do {
             let session = try CanvasSession.openModel(
-                file: bytes, fileName: name, files: files, name: artwork.isEmpty ? "Untitled Artwork" : artwork, textureSize: 0
+                file: bytes, fileName: name, files: files, name: artwork.isEmpty ? tr("Untitled Artwork") : artwork, textureSize: 0
             )
             _ = session.loadModelTextures()
             return .picture(session)
         } catch {
-            return .failed("This model can't be opened.", reason: ImportProblem.reason(error))
+            return .failed(tr("This model can't be opened."), reason: ImportProblem.reason(error))
         }
     }
 
@@ -796,14 +796,14 @@ final class GalleryModel {
             let reading = BrushFileReading()
             follow(reading, name: name)
             guard readBrushesFile(path: copy.path, fileName: name, reading: reading) != nil else {
-                return .failed("This file has no brushes in it.")
+                return .failed(tr("This file has no brushes in it."))
             }
         }
         let to = Gallery.pendingBrushes.appendingPathComponent("\(UUID().uuidString)-\(name)")
         guard !cancelled, (try? FileManager.default.moveItem(at: copy, to: to)) != nil else {
-            return .failed("This file can't be opened.")
+            return .failed(tr("This file can't be opened."))
         }
-        return .said("Brushes added to the library.")
+        return .said(tr("Brushes added to the library."))
     }
 
     /// The card's pie following `reading` from where the copy left it, its Cancel stopping it,
@@ -831,16 +831,16 @@ final class GalleryModel {
             return .made(dir)
         case let .tooManyLayers(most):
             Gallery.store.delete(dir: dir)
-            return .failed("This file has more layers than a canvas its size can hold (\(most)).")
+            return .failed(tr("This file has more layers than a canvas its size can hold ({0}).", most))
         case .tooLarge:
             Gallery.store.delete(dir: dir)
-            return .failed("This file's canvas is larger than this device can hold.")
+            return .failed(tr("This file's canvas is larger than this device can hold."))
         case .unsupported:
             Gallery.store.delete(dir: dir)
-            return .failed("This kind of PSD can't be opened.")
+            return .failed(tr("This kind of PSD can't be opened."))
         case .unreadable:
             Gallery.store.delete(dir: dir)
-            return .failed("This file can't be opened.")
+            return .failed(tr("This file can't be opened."))
         }
     }
 
@@ -850,14 +850,14 @@ final class GalleryModel {
         do {
             session = try CanvasSession.openPackage(path: copy.path)
         } catch {
-            return .failed("This file can't be opened.", reason: ImportProblem.reason(error))
+            return .failed(tr("This file can't be opened."), reason: ImportProblem.reason(error))
         }
         let dir = Gallery.store.newFolder(folder: folder)
         do {
             try session.save(dir: dir)
         } catch {
             Gallery.store.delete(dir: dir)
-            return .failed("This artwork couldn't be kept in the gallery.", reason: ImportProblem.reason(error))
+            return .failed(tr("This artwork couldn't be kept in the gallery."), reason: ImportProblem.reason(error))
         }
         // its time-lapse: the settings, and its videos as they are
         let segments = FileManager.default.temporaryDirectory.appendingPathComponent("segments-\(UUID().uuidString)")
@@ -874,7 +874,7 @@ final class GalleryModel {
     /// `pdfDpi` (the long side kept within `pdfMostSide`) and fitted to the first page's size.
     private func bringPdf(_ copy: URL, title: String, folder: String?) -> Imported {
         guard let document = PDFDocument(url: copy), document.pageCount > 0, let first = document.page(at: 0) else {
-            return .failed("This PDF can't be opened.")
+            return .failed(tr("This PDF can't be opened."))
         }
         func size(_ page: PDFPage) -> CGSize {
             let box = page.bounds(for: .cropBox).size
@@ -887,7 +887,7 @@ final class GalleryModel {
         // more pages than a canvas this size holds as layers: none drawn, as none will be taken
         let most = layersFor(width: UInt32(w), height: UInt32(h))
         guard UInt32(document.pageCount) <= most else {
-            return .failed("This PDF has more pages than a canvas its size can hold as layers (\(most)).")
+            return .failed(tr("This PDF has more pages than a canvas its size can hold as layers ({0}).", most))
         }
         let pages = FileManager.default.temporaryDirectory.appendingPathComponent("pdf-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: pages, withIntermediateDirectories: true)
@@ -921,10 +921,10 @@ final class GalleryModel {
             return .made(dir)
         case let .tooManyPages(most):
             Gallery.store.delete(dir: dir)
-            return .failed("This PDF has more pages than a canvas its size can hold as layers (\(most)).")
+            return .failed(tr("This PDF has more pages than a canvas its size can hold as layers ({0}).", most))
         case .unreadable:
             Gallery.store.delete(dir: dir)
-            return .failed("This PDF can't be opened.")
+            return .failed(tr("This PDF can't be opened."))
         }
     }
 
@@ -1127,14 +1127,14 @@ final class GalleryModel {
         }
         guard !files.isEmpty else {
             exportShown = nil
-            message = "The artwork couldn't be exported."
+            message = tr("The artwork couldn't be exported.")
             return
         }
         // some written, some not: those left out said, not shared as if all were
         if missed > 0 {
             message = missed == 1
-                ? "1 of \(count) artworks couldn't be exported and was left out."
-                : "\(missed) of \(count) artworks couldn't be exported and were left out."
+                ? tr("1 of {0} artworks couldn't be exported and was left out.", count)
+                : tr("{0} of {1} artworks couldn't be exported and were left out.", missed, count)
         }
         exportShown = ProgressShown(progress: 1, done: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + doneShown) { [weak self] in

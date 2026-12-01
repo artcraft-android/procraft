@@ -54,6 +54,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSDictionary",
     "NSEnumerator",
     "NSError",
+    "NSLocale",
     "NSObject",
     "NSProcessInfo",
     "NSString",
@@ -84,7 +85,6 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 ] }
 # The fonts for other scripts found by family (Core Text), and their faces in a collection
 objc2-core-text = { version = "0.3", default-features = false, features = ["std", "CTFont", "CTFontDescriptor"] }
-swash = "0.2"
 # A PDF's pages drawn by the system's renderer (Core Graphics)
 objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "std",
@@ -130,6 +130,7 @@ windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Gdi",
+    "Win32_Globalization",
     "Win32_Media_Audio",
     "Win32_Media_MediaFoundation",
     "Win32_System_Com",
@@ -151,6 +152,7 @@ clipboard-win = "5.4"
 # unwinder; the version the workspace already has)
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+swash = "0.2"
 
 # A tablet's pen under X11, which winit gives as the mouse: its pressure, lean and eraser end from
 # its own XInput 2 events
