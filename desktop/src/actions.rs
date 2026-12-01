@@ -1814,6 +1814,11 @@ pub enum PanelTouch {
     Touch(u32, f32),
     /// A row of the plugin's texture control kept under `.0` clicked: its Textures sheet opens.
     Textures(String),
+    /// A curve row `row` changed: `points` is its whole curve, x and y flat.
+    Curve {
+        row: u32,
+        points: Vec<f32>,
+    },
     Close,
 }
 
@@ -1837,11 +1842,16 @@ fn panel_row_height(painter: &Painter, row: &PanelRow, inside: f32) -> f32 {
             wrapped(painter, text, 15.0, Weight::Regular, Color32::WHITE, inside - 32.0).size().y + 22.0
         }
         PanelRow::Slider { .. } => SLIDE_HEIGHT,
+        // its label, then its curve under it
+        PanelRow::Curve { .. } => CURVE_ROW_HEIGHT,
         // its label, then its brushes under it
         PanelRow::Brushes { .. } => BRUSHES_ROW_HEIGHT,
         _ => ROW_HEIGHT,
     }
 }
+
+/// A plugin panel's row of pressure curve: its label above a box the curve is drawn in.
+const CURVE_ROW_HEIGHT: f32 = 120.0;
 
 /// A plugin panel's row of brushes: how tall, how big each brush's disc is and how far apart.
 const BRUSHES_ROW_HEIGHT: f32 = 86.0;
@@ -1966,6 +1976,7 @@ pub fn plugin_panel(
     plugins: &Plugins,
     panel: &PluginPanel,
     held: &mut Option<(usize, f32)>,
+    curves: &mut HashMap<u32, crate::curve::CurveEditor>,
     backdrops: &mut Vec<f32>,
     strokes: &Strokes,
 ) -> Option<PanelTouch> {
@@ -2215,6 +2226,39 @@ pub fn plugin_panel(
                                     if tapped(ui) {
                                         asked = Some(PanelTouch::Textures(key.clone()));
                                     }
+                                }
+                            }
+                            // its label, then its curve in a box of its own, drawn and edited as
+                            // the brush studio's is; the whole curve is told back when it changes
+                            PanelRow::Curve { label, points } => {
+                                text(
+                                    &painter,
+                                    pos2(cell.left() + 16.0, cell.top() + 11.0),
+                                    Align2::LEFT_TOP,
+                                    label,
+                                    15.0,
+                                    Weight::Regular,
+                                    argb(ACTIONS_ROW),
+                                );
+                                let square = Rect::from_min_size(
+                                    pos2(cell.left() + 16.0, cell.top() + 27.0),
+                                    vec2(cell.width() - 32.0, cell.height() - 34.0),
+                                );
+                                let mut curve: Vec<[f32; 2]> = points.chunks_exact(2).map(|p| [p[0], p[1]]).collect();
+                                let editor = curves.entry(row_at).or_default();
+                                let changed = editor.show(
+                                    ui,
+                                    square,
+                                    &mut curve,
+                                    &crate::curve::STUDIO,
+                                    &format!("plugin {row_at}"),
+                                );
+                                let changed = editor.menu(ui.ctx(), &mut curve) || changed;
+                                if changed {
+                                    asked = asked.take().or(Some(PanelTouch::Curve {
+                                        row: row_at,
+                                        points: curve.iter().flatten().copied().collect(),
+                                    }));
                                 }
                             }
                         }
@@ -2550,6 +2594,7 @@ mod tests {
         let rect = Rect::from_min_size(pos2(left, top), vec2(PANEL_WIDTH, 300.0));
         let point = crate::chrome::scaled_from(rect.min, scale) * at(rect);
         let (mut time, mut asked, mut held) = (0.0, None, None);
+        let mut curves = HashMap::new();
         let press = |pos, pressed| Event::PointerButton {
             pos,
             button: PointerButton::Primary,
@@ -2578,6 +2623,7 @@ mod tests {
                     &Plugins::new(),
                     &panel,
                     &mut held,
+                    &mut curves,
                     &mut Vec::new(),
                     &Strokes::new(),
                 ));
@@ -2648,6 +2694,7 @@ mod tests {
         frames.push(vec![touch(egui::TouchPhase::End, end), button(end, false), Event::PointerGone]);
         frames.push(Vec::new());
         let (mut time, mut asked, mut held) = (0.0, None, None);
+        let mut curves = HashMap::new();
         for events in frames {
             time += 1.0 / 60.0;
             let raw = RawInput {
@@ -2663,6 +2710,7 @@ mod tests {
                     &Plugins::new(),
                     &panel,
                     &mut held,
+                    &mut curves,
                     &mut Vec::new(),
                     &Strokes::new(),
                 ));

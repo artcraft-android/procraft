@@ -557,7 +557,11 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
                     val box = this
                     val k = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING)
                     PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING) {
-                        with(box) { PluginPanelView(vm, Modifier.align(Alignment.TopEnd).padding(top = (Pc.barShown + 12.dp) / k, end = 12.dp / k).then(swallows)) }
+                        // a plugin's studio the brush studio screen holds as its page shows there,
+                        // not floating here
+                        if (!(vm.studioOpen && vm.studioPlugin)) {
+                            with(box) { PluginPanelView(vm, Modifier.align(Alignment.TopEnd).padding(top = (Pc.barShown + 12.dp) / k, end = 12.dp / k).then(swallows)) }
+                        }
                     }
                 }
             }

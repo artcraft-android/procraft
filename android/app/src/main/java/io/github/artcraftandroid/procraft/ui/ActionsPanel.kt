@@ -916,6 +916,7 @@ fun PluginPanelView(vm: CanvasViewModel, modifier: Modifier = Modifier) {
                         is PanelRow.Switch -> ActionRowView(Toggle(row.label, row.on) { vm.touchPluginPanel(i, if (it) 1f else 0f) })
                         is PanelRow.Choice -> PanelChoiceRow(row) { vm.touchPluginPanel(i, it.toFloat()) }
                         is PanelRow.Button -> PluginActionRow(row.label) { vm.touchPluginPanel(i, 1f) }
+                        is PanelRow.Curve -> PluginCurveRow(row) { vm.panelCurveTouched(i, it) }
                         is PanelRow.Colours -> PanelColoursRow(row) { vm.touchPluginPanel(i, it.toFloat()) }
                         is PanelRow.Keys -> PanelKeysRow(row) { vm.touchPluginPanel(i, 1f) }
                         is PanelRow.Brushes -> PanelBrushesRow(vm, row) { vm.touchPluginPanel(i, it.toFloat()) }
@@ -952,6 +953,16 @@ private fun PanelSliderRow(row: PanelRow.Slider, onSet: (Float) -> Unit) {
             },
         ),
     )
+}
+
+/** A pressure curve on a plugin's panel: its label over the curve, edited as the brush studio's are. */
+@Composable
+private fun PluginCurveRow(row: PanelRow.Curve, onSet: (List<Float>) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Text(row.label, color = Pc.ActionsRow, fontSize = 15.sp, maxLines = 1)
+        val points = androidx.compose.runtime.remember(row) { row.points.chunked(2).filter { it.size == 2 }.map { androidx.compose.ui.geometry.Offset(it[0], it[1]) } }
+        PressureCurve(points) { ps -> onSet(ps.flatMap { listOf(it.x, it.y) }) }
+    }
 }
 
 /** A choice on a plugin's panel: its label, the one picked in blue; a tap picks the next. */

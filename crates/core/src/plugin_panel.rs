@@ -36,9 +36,9 @@
 
 use serde::Deserialize;
 
-/// The most rows a panel may have, the most choices one row may give (colours too), and the most
-/// presses a row of keys shows.
-const MOST_ROWS: usize = 16;
+/// The most rows a panel may have (the apps scroll a panel's list, so a studio of sections fits),
+/// the most choices one row may give (colours too), and the most presses a row of keys shows.
+const MOST_ROWS: usize = 40;
 const MOST_OPTIONS: usize = 8;
 const MOST_KEYS: usize = 8;
 /// The most rows a ring has, and the most colours or brushes on each of them.
@@ -129,6 +129,13 @@ pub enum PanelRow {
     Control {
         key: String,
     },
+    /// A pressure curve, `points` x and y flat (each 0..1), drawn and edited as the brush
+    /// studio's are; the whole curve told back when it is (see
+    /// [`crate::Plugins::panel_curve_touched`]).
+    Curve {
+        label: String,
+        points: Vec<f32>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -191,6 +198,10 @@ enum RawRow {
     Control {
         key: String,
     },
+    Curve {
+        label: String,
+        points: Vec<f64>,
+    },
 }
 
 /// Words that show as they are: some, not too many, and no control characters.
@@ -235,6 +246,21 @@ fn read_row(
 ) -> Option<PanelRow> {
     let most = if ring { MOST_ON_A_RING } else { MOST_OPTIONS };
     Some(match raw {
+        RawRow::Curve { label, points } => {
+            // whole pairs only, each x past the one before, all in 0..1
+            let pairs = points.as_chunks::<2>().0;
+            let fits = plain(&label, 40)
+                && (2..=64).contains(&points.len())
+                && points.iter().all(|p| p.is_finite() && (-0.01..=1.01).contains(p))
+                && pairs.iter().zip(pairs.iter().skip(1)).all(|(a, b)| b[0] > a[0]);
+            if !fits {
+                return None;
+            }
+            PanelRow::Curve {
+                label,
+                points: points.into_iter().map(|p| p as f32).collect(),
+            }
+        }
         RawRow::Text { text } => {
             // a few lines: line breaks are the only control characters it may have
             let shows = !text.trim().is_empty()
@@ -317,8 +343,8 @@ pub(crate) fn touched(panel: &PluginPanel, row: usize, value: f32) -> Option<f32
             (at >= 0.0 && (at as usize) < brushes.len()).then_some(at)
         }
         PanelRow::Button { .. } | PanelRow::Keys { .. } => Some(1.0),
-        // set as on its card
-        PanelRow::Control { .. } => None,
+        // set as on its card, or a curve told whole by another call
+        PanelRow::Control { .. } | PanelRow::Curve { .. } => None,
     }
 }
 
@@ -367,7 +393,7 @@ mod tests {
         assert!(one(r#"{ "type": "button", "label": "Go" }"#).is_some());
         // no rows, too many, a kind this app doesn't have, a field it doesn't know
         assert!(read_panel(r#"{ "title": "T", "rows": [] }"#).is_none());
-        let many = vec![r#"{ "type": "button", "label": "Go" }"#; 17].join(",");
+        let many = vec![r#"{ "type": "button", "label": "Go" }"#; 41].join(",");
         assert!(read_panel(&format!(r#"{{ "title": "T", "rows": [{many}] }}"#)).is_none());
         assert!(one(r#"{ "type": "web", "label": "Go" }"#).is_none());
         assert!(one(r#"{ "type": "button", "label": "Go", "script": "x" }"#).is_none());

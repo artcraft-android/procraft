@@ -2451,6 +2451,29 @@ impl Plugins {
         self.panel_answered(&id, &running, answer)
     }
 
+    /// A curve row `row` of the panel open touched with its whole `points` (x and y flat), on the
+    /// artwork `session`: the plugin is told, and what it changes is one step undo takes back. It
+    /// may show the panel changed, or close it. A long call, not for the main thread. False once
+    /// the panel is closed (by the plugin, or as it stopped).
+    pub fn panel_curve_touched(&self, row: u32, points: Vec<f32>, session: Arc<crate::CanvasSession>) -> bool {
+        let (id, running) = {
+            let open = self.open_panel();
+            let Some(panel) = open.as_ref() else { return false };
+            (panel.id.clone(), Arc::clone(&panel.running))
+        };
+        let mut code = running.lock().unwrap_or_else(|e| e.into_inner());
+        let step = session.plugin_step();
+        let ran = code.panel_points(row as usize, &points);
+        drop(step);
+        let answer = ran.and_then(|()| {
+            let shown = code.take_panel();
+            self.keep_from(&id, &mut code)?;
+            Ok(shown)
+        });
+        drop(code);
+        self.panel_answered(&id, &running, answer)
+    }
+
     /// The key `press` (its key named as [`crate::key_shortcut`] takes it) while the panel open asks
     /// for one: told to its plugin, on the artwork `session`, as a touch on it is (it may show the
     /// panel changed, or close it). The panel asked for that press alone, and asks again for another.
@@ -6392,9 +6415,9 @@ mod tests {
                 assert!(same_value(&got, value), "{id} off: {now}: {got}, not {value}");
             }
         }
-        // fourteen in all, each off as the app comes
+        // fifteen in all, each off as the app comes
         let plugins = app_at(&dir);
-        assert_eq!(plugins.plugins().len(), 14);
+        assert_eq!(plugins.plugins().len(), 15);
         assert!(plugins.plugins().iter().all(|p| !p.on));
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1,0 +1,142 @@
+# SAI wet mix brushes, as a .saimix file: a [Name] section a brush, key = value lines.
+# The keys: size, min_size, density, min_density, hardness, blending, dilution,
+# persistence, stabilizer, grain, drag, blur, keep_wet, taps, paint_mode (normal,
+# vivid or multiply), eraser, and the three pressure curves, each points across:up.
+
+[Pencil]
+size = 8
+min_size = 0.25
+density = 0.92
+min_density = 0.20
+hardness = 0.82
+blending = 0.12
+dilution = 0.05
+persistence = 0.20
+stabilizer = 3
+grain = 0.42
+paint_mode = normal
+dilution_curve = 0:1.0, 1:0.0
+
+[Brush]
+size = 34
+min_size = 0.15
+density = 0.78
+min_density = 0.10
+hardness = 0.45
+blending = 0.65
+dilution = 0.35
+persistence = 0.72
+stabilizer = 4
+grain = 0.18
+drag = 0.25
+blur = 0.05
+keep_wet = 1
+taps = 3
+capped = 1
+paint_mode = normal
+dilution_curve = 0:1.0, 1:0.0
+
+[Watercolour]
+size = 46
+min_size = 0.20
+density = 0.52
+min_density = 0.05
+hardness = 0.25
+blending = 0.82
+dilution = 0.68
+persistence = 0.85
+stabilizer = 5
+grain = 0.28
+drag = 0.40
+blur = 0.12
+keep_wet = 1
+taps = 3
+capped = 1
+paint_mode = normal
+dilution_curve = 0:1.0, 1:0.0
+
+[Acrylic]
+size = 38
+min_size = 0.30
+density = 0.95
+min_density = 0.35
+hardness = 0.75
+blending = 0.42
+dilution = 0.12
+persistence = 0.55
+stabilizer = 3
+grain = 0.24
+drag = 0.08
+keep_wet = 1
+capped = 1
+paint_mode = vivid
+
+[Blender]
+size = 48
+min_size = 0.25
+density = 0.45
+min_density = 0.10
+hardness = 0.12
+blending = 0.98
+dilution = 0.94
+persistence = 0.94
+stabilizer = 6
+grain = 0.06
+drag = 0.85
+blur = 0.30
+keep_wet = 1
+taps = 3
+capped = 1
+paint_mode = normal
+dilution_curve = 0:1.0, 1:0.0
+
+[Water]
+size = 50
+min_size = 0.20
+density = 0.35
+min_density = 0.05
+hardness = 0.12
+blending = 0.90
+dilution = 0.85
+persistence = 0.90
+stabilizer = 5
+grain = 0.10
+drag = 0.90
+blur = 0.45
+keep_wet = 1
+taps = 3
+capped = 1
+paint_mode = normal
+dilution_curve = 0:1.0, 1:0.0
+
+[Gradient]
+size = 40
+min_size = 0.25
+density = 0.70
+min_density = 0.10
+hardness = 0.30
+blending = 0.55
+dilution = 0.50
+persistence = 0.97
+stabilizer = 5
+grain = 0.08
+drag = 0.15
+blur = 0.08
+keep_wet = 1
+taps = 3
+capped = 1
+paint_mode = normal
+dilution_curve = 0:1.0, 1:0.0
+
+[Eraser]
+size = 36
+min_size = 0.20
+density = 0.90
+min_density = 0.15
+hardness = 0.65
+blending = 0.0
+dilution = 0.0
+persistence = 0.0
+stabilizer = 4
+grain = 0.05
+eraser = 1

@@ -208,6 +208,23 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::{Duration, Instant};
 
 use crate::plugin_commands::{Host, PluginPermission};
+
+/// Temporary tracing of the brush-engine calls. Set `PROCRAFT_PLUGIN_TRACE=1` to print them to
+/// stderr when running the desktop app from a terminal; by default nothing is printed.
+static PLUGIN_TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+pub(crate) fn plugin_tracing() -> bool {
+    *PLUGIN_TRACE.get_or_init(|| std::env::var_os("PROCRAFT_PLUGIN_TRACE").is_some())
+}
+
+#[macro_export]
+macro_rules! plugin_trace {
+    ($($arg:tt)*) => {
+        if $crate::plugin_run::plugin_tracing() {
+            eprintln!("[procraft plugin] {}", format_args!($($arg)*));
+        }
+    };
+}
 use wasmi::errors::ErrorKind;
 use wasmi::{
     Config, EnforcedLimits, Engine, Linker, Memory, Module, Store, StoreLimitsBuilder, TrapCode, TypedFunc,
@@ -351,6 +368,10 @@ const ACTION: &str = "procraft_action";
 /// layer added).
 const EVENT: &str = "procraft_event";
 const PANEL_EVENT: &str = "procraft_panel_event";
+/// Where `len` bytes go for the next call, and a panel's curve row touched with its whole curve
+/// (f32s, x and y flat), by its row's place.
+const PANEL_IN: &str = "procraft_panel_in";
+const PANEL_POINTS: &str = "procraft_panel_points";
 const CANVAS_NEW: &str = "procraft_canvas_new";
 const CANVAS_TOUCH: &str = "procraft_canvas_touch";
 const CANVAS_DRAW: &str = "procraft_canvas_draw";
@@ -1178,6 +1199,8 @@ pub(crate) struct Running {
     control: Option<TypedFunc<(i32, f32), ()>>,
     action: Option<TypedFunc<i32, i32>>,
     panel_event: Option<TypedFunc<(i32, f32), i32>>,
+    panel_in: Option<TypedFunc<i32, i32>>,
+    panel_points: Option<TypedFunc<i32, i32>>,
     event: Option<TypedFunc<i32, i32>>,
     canvas: Option<CanvasCalls>,
     layers: Option<LayerCalls>,
@@ -1253,6 +1276,13 @@ impl Running {
         most_memory: usize,
         permissions: &[PluginPermission],
     ) -> Result<Running, Stop> {
+        // A cheap fingerprint: compare this with the same line after repacking to prove the app is
+        // running a different wasm, not just a different version string in the manifest.
+        let mut fingerprint = 0xcbf2_9ce4_8422_2325_u64;
+        for byte in bytes {
+            fingerprint = (fingerprint ^ u64::from(*byte)).wrapping_mul(0x1000_0001b3);
+        }
+        plugin_trace!("start wasm bytes={} fnv={fingerprint:016x}", bytes.len());
         let mut running = guarded(|| {
             let engine = engine();
             let module = Module::new(&engine, bytes).map_err(|_| Stop::Damaged)?;
@@ -1355,6 +1385,8 @@ impl Running {
             let control = instance.get_typed_func(&store, CONTROL).ok();
             let action = instance.get_typed_func(&store, ACTION).ok();
             let panel_event = instance.get_typed_func(&store, PANEL_EVENT).ok();
+            let panel_in = instance.get_typed_func(&store, PANEL_IN).ok();
+            let panel_points = instance.get_typed_func(&store, PANEL_POINTS).ok();
             let event = instance.get_typed_func(&store, EVENT).ok();
             let canvas = (|| {
                 Some(CanvasCalls {
@@ -1461,6 +1493,8 @@ impl Running {
                 control,
                 action,
                 panel_event,
+                panel_in,
+                panel_points,
                 event,
                 canvas,
                 layers,
@@ -1685,6 +1719,27 @@ impl Running {
         ran
     }
 
+    /// A panel's curve row `row` touched with its whole `points` (x and y flat), as a long call.
+    pub(crate) fn panel_points(&mut self, row: usize, points: &[f32]) -> Result<(), Stop> {
+        let Running { store, panel_in, panel_points, memory, .. } = self;
+        let (Some(panel_in), Some(panel_points), Some(memory)) = (panel_in.as_ref(), panel_points.as_ref(), memory.as_ref())
+        else {
+            return Ok(());
+        };
+        let row = i32::try_from(row).map_err(|_| Stop::Nonsense)?;
+        let mut bytes = Vec::with_capacity(points.len() * 4);
+        for p in points {
+            let p = p.clamp(0.0, 1.0);
+            bytes.extend_from_slice(&p.to_le_bytes());
+        }
+        let len = i32::try_from(bytes.len()).map_err(|_| Stop::Nonsense)?;
+        let (mut left, until) = (ACTION_FUEL, Instant::now() + MOST_ACTION_TIME);
+        let at = usize::try_from(guarded(|| long_call(store, panel_in, len, &mut left, until))?)
+            .map_err(|_| Stop::Nonsense)?;
+        memory.write(&mut *store, at, &bytes).map_err(|_| Stop::Nonsense)?;
+        guarded(|| long_call(store, panel_points, row, &mut left, until).map(|_| ()))
+    }
+
     /// A new artwork of its own, `width` × `height`: whether it made one (false with no canvas).
     pub(crate) fn canvas_new(&mut self, width: u32, height: u32) -> Result<bool, Stop> {
         let Running { store, canvas, .. } = self;
@@ -1802,6 +1857,7 @@ impl Running {
         (steps, time): (u64, Duration),
         following: &Following,
     ) -> Result<Vec<u8>, Stop> {
+        plugin_trace!("brush_import engine={engine} file={} span={span:?}", file.len());
         let (mut left, until) = (steps, Instant::now() + time);
         let host = self.store.data_mut();
         (host.cancel, host.read) = (following.cancel.clone(), following.read.clone());
@@ -1821,6 +1877,11 @@ impl Running {
         let host = self.store.data_mut();
         (host.cancel, host.read, host.file_span) = (None, None, None);
         self.spent = steps - left;
+        plugin_trace!(
+            "brush_import <- {:?} ({} bytes made)",
+            out.as_ref().err(),
+            out.as_ref().map(Vec::len).unwrap_or(0)
+        );
         out
     }
 
@@ -1842,6 +1903,7 @@ impl Running {
         data: &[u8],
         (steps, time): (u64, Duration),
     ) -> Result<Option<Vec<u8>>, Stop> {
+        plugin_trace!("brush_load engine={engine} data={}", data.len());
         let (mut left, until) = (steps, Instant::now() + time);
         let len = self.brush_in(data, &mut left, until)?;
         let engine = i32::try_from(engine).map_err(|_| Stop::Nonsense)?;
@@ -1856,24 +1918,33 @@ impl Running {
         }
         let out = self.brush_out(look, MOST_LOOK, &mut left, until).map(Some);
         self.spent = steps - left;
+        plugin_trace!(
+            "brush_load <- {:?} (look={:?} bytes)",
+            out.as_ref().err(),
+            out.as_ref().ok().and_then(Option::as_ref).map(Vec::len)
+        );
         out
     }
 
     /// A stroke started (`stroke`, a record): its number, or none if its brush must be loaded first.
     pub(crate) fn brush_begin(&mut self, stroke: &[u8]) -> Result<Option<i32>, Stop> {
+        plugin_trace!("brush_begin stroke={}", stroke.len());
         let (mut left, until) = (DAB_FUEL, Instant::now() + MOST_DAB_TIME);
         let len = self.brush_in(stroke, &mut left, until)?;
         let Running { store, brushes, .. } = self;
         let Some(calls) = brushes.as_ref() else { return Err(Stop::Damaged) };
-        match guarded(|| long_call(store, &calls.begin, len, &mut left, until))? {
+        let answer = match guarded(|| long_call(store, &calls.begin, len, &mut left, until))? {
             -1 => Ok(None),
             number if number >= 0 => Ok(Some(number)),
             _ => Err(Stop::Nonsense),
-        }
+        };
+        plugin_trace!("brush_begin <- {answer:?}");
+        answer
     }
 
     /// The dabs stroke `stroke`'s `samples` (32 bytes each) lay, [`DAB_BYTES`] each.
     pub(crate) fn brush_add(&mut self, stroke: i32, samples: &[u8]) -> Result<Vec<u8>, Stop> {
+        plugin_trace!("brush_add stroke={stroke} samples={}", samples.len() / 32);
         let (mut left, until) = (DAB_FUEL, Instant::now() + MOST_DAB_TIME);
         let len = self.brush_in(samples, &mut left, until)?;
         let count = {
@@ -1881,12 +1952,19 @@ impl Running {
             let Some(calls) = brushes.as_ref() else { return Err(Stop::Damaged) };
             guarded(|| long_call(store, &calls.add, (stroke, len), &mut left, until))?
         };
-        self.dabs(count, &mut left, until)
+        let out = self.dabs(count, &mut left, until);
+        plugin_trace!(
+            "brush_add <- {:?} ({} dabs)",
+            out.as_ref().err(),
+            out.as_ref().map(Vec::len).unwrap_or(0)
+        );
+        out
     }
 
     /// Stroke `stroke` is handed the colours under the dabs it asked about (`colours`, four f32
     /// each), if it takes them.
     pub(crate) fn brush_under(&mut self, stroke: i32, colours: &[u8]) -> Result<(), Stop> {
+        plugin_trace!("brush_under stroke={stroke} colours={}", colours.len() / 16);
         if self.brushes.as_ref().is_none_or(|calls| calls.under.is_none()) {
             return Ok(());
         }
@@ -1894,18 +1972,27 @@ impl Running {
         let len = self.brush_in(colours, &mut left, until)?;
         let Running { store, brushes, .. } = self;
         let Some(under) = brushes.as_ref().and_then(|calls| calls.under.as_ref()) else { return Ok(()) };
-        guarded(|| long_call(store, under, (stroke, len), &mut left, until)).map(|_| ())
+        let answer = guarded(|| long_call(store, under, (stroke, len), &mut left, until)).map(|_| ());
+        plugin_trace!("brush_under <- {answer:?}");
+        answer
     }
 
     /// The dabs stroke `stroke` lays as it ends, [`DAB_BYTES`] each.
     pub(crate) fn brush_end(&mut self, stroke: i32) -> Result<Vec<u8>, Stop> {
+        plugin_trace!("brush_end stroke={stroke}");
         let (mut left, until) = (DAB_FUEL, Instant::now() + MOST_DAB_TIME);
         let count = {
             let Running { store, brushes, .. } = self;
             let Some(calls) = brushes.as_ref() else { return Err(Stop::Damaged) };
             guarded(|| long_call(store, &calls.end, stroke, &mut left, until))?
         };
-        self.dabs(count, &mut left, until)
+        let out = self.dabs(count, &mut left, until);
+        plugin_trace!(
+            "brush_end <- {:?} ({} dabs)",
+            out.as_ref().err(),
+            out.as_ref().map(Vec::len).unwrap_or(0)
+        );
+        out
     }
 
     /// `count` dabs at `procraft_brush_out()`.
@@ -2931,6 +3018,8 @@ impl Running {
 }
 
 #[cfg(test)]
+
+
 pub(crate) mod tests {
     use super::*;
 

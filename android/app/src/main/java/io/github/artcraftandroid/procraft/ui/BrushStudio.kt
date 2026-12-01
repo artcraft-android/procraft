@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.canvas.CanvasViewModel
 import io.github.artcraftandroid.procraft.canvas.PadSurfaceView
 import io.github.artcraftandroid.procraft.core.ListSliderTouch
+import io.github.artcraftandroid.procraft.core.PanelRow
 import io.github.artcraftandroid.procraft.core.SourceKind
 import io.github.artcraftandroid.procraft.core.curveSamples
 import io.github.artcraftandroid.procraft.core.listSliderTouch
@@ -722,6 +723,17 @@ private fun StudioRail(vm: CanvasViewModel) {
                 Icon(tab.icon, contentDescription = tab.name, tint = if (on) Color.White else StudioTabIcon, modifier = Modifier.requiredSize(tab.iconSize))
             }
         }
+        // a plugin's brush studio, the brush an engine's: its page last, as its own tab
+        if (vm.studioPlugin && vm.pluginPanel != null) {
+            val on = vm.studioTab >= STUDIO_TABS.size
+            Box(
+                Modifier.padding(start = 8.dp).size(65.dp, 45.dp).clip(RoundedCornerShape(22.5.dp))
+                    .background(if (on) Pc.Accent else Color.Transparent).tap { vm.studioTab = STUDIO_TABS.size },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(PcIcons.StudioWet, contentDescription = vm.pluginPanel?.title, tint = if (on) Color.White else StudioTabIcon, modifier = Modifier.requiredSize(40.dp))
+            }
+        }
     }
 }
 
@@ -750,6 +762,19 @@ private fun StudioPagesCard(vm: CanvasViewModel) {
                         Icon(tab.icon, contentDescription = null, tint = if (on) Color.White else StudioTabIcon, modifier = Modifier.requiredSize(tab.iconSize))
                     }
                     Text(tab.name, color = if (on) Color.White else StudioPageInk, fontSize = 15.5.sp, maxLines = 1)
+                }
+            }
+            // a plugin's brush studio, the brush an engine's: its page last, named as its plugin is
+            if (vm.studioPlugin && vm.pluginPanel != null) {
+                val on = vm.studioTab >= STUDIO_TABS.size
+                Row(
+                    Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(22.dp)).background(if (on) Pc.Accent else Color.Transparent).tap { vm.studioTab = STUDIO_TABS.size },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.width(52.dp), contentAlignment = Alignment.Center) {
+                        Icon(PcIcons.StudioWet, contentDescription = null, tint = if (on) Color.White else StudioTabIcon, modifier = Modifier.requiredSize(40.dp))
+                    }
+                    Text(vm.pluginPanel?.title?.removeSuffix(" brush studio") ?: "", color = if (on) Color.White else StudioPageInk, fontSize = 15.5.sp, maxLines = 1)
                 }
             }
         }
@@ -805,6 +830,13 @@ private fun StudioPad(vm: CanvasViewModel, modifier: Modifier) {
 /** The open page's settings, in sections, spaced as measured. */
 @Composable
 private fun StudioSettings(vm: CanvasViewModel, modifier: Modifier) {
+    // a plugin's brush studio held as the studio's last page: its rows, in the studio's own style
+    if (vm.studioPlugin && vm.studioTab >= STUDIO_TABS.size) {
+        Column(modifier.kineticVerticalScroll(remember(vm.studioTab) { androidx.compose.foundation.ScrollState(0) }).padding(start = 20.dp, end = 20.dp, bottom = 77.dp)) {
+            PluginStudioRows(vm)
+        }
+        return
+    }
     val tab = STUDIO_TABS.getOrNull(vm.studioTab) ?: return
     // each section opens at its top
     Column(modifier.kineticVerticalScroll(remember(vm.studioTab) { androidx.compose.foundation.ScrollState(0) }).padding(start = 20.dp, end = 20.dp, bottom = 77.dp)) {
@@ -841,9 +873,101 @@ private fun StudioSettings(vm: CanvasViewModel, modifier: Modifier) {
     }
 }
 
+/** A plugin's brush studio's rows, as a page of the brush studio: each as the studio's own are. */
 @Composable
-private fun StudioControlView(vm: CanvasViewModel, c: StudioControl) {
-    when (c) {
+private fun PluginStudioRows(vm: CanvasViewModel) {
+    val panel = vm.pluginPanel ?: return
+    Text(
+        panel.title.removeSuffix(" brush studio"),
+        color = StudioHeader,
+        fontSize = 21.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        modifier = Modifier.padding(start = 8.dp, top = 25.dp),
+    )
+    Spacer(Modifier.height(10.dp))
+    panel.rows.forEachIndexed { i, row ->
+        when (row) {
+            // a section's name, or a note of what the settings do, as the plugin wrote it
+            is PanelRow.Text -> if (row.text.startsWith("SAI ")) {
+                Text(
+                    row.text,
+                    color = StudioHeader,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(start = 8.dp, top = 21.dp, bottom = 3.dp),
+                )
+            } else {
+                Text(row.text, color = StudioDim, fontSize = 15.sp, modifier = Modifier.padding(start = 8.dp, top = 7.dp, bottom = 7.dp))
+            }
+            is PanelRow.Slider -> {
+                val span = (row.most - row.least).coerceAtLeast(0.001f)
+                val whole = row.step >= 1f && row.step % 1f == 0f
+                StudioSlider(
+                    row.label,
+                    ((row.value - row.least) / span).coerceIn(0f, 1f),
+                    Shown.PERCENT,
+                    display = {
+                        val at = row.least + it * span
+                        (if (whole) at.roundToInt().toString() else String.format(java.util.Locale.ROOT, "%.2f", at)) + row.unit
+                    },
+                ) { f ->
+                    vm.touchPluginPanel(i, row.least + f * span)
+                }
+            }
+            is PanelRow.Switch -> Row(Modifier.fillMaxWidth().height(47.dp).padding(start = 8.dp)) {
+                Text(row.label, color = StudioDim, fontSize = 17.sp, maxLines = 1, softWrap = false, modifier = Modifier.align(Alignment.CenterVertically))
+                Box(Modifier.align(Alignment.CenterVertically).padding(end = 6.dp).tap { vm.touchPluginPanel(i, if (row.on) 0f else 1f) }) {
+                    Switch(row.on, enabled = true, fixedTrack = StudioSwitchFixed, fixedKnob = StudioSwitchFixedKnob)
+                }
+            }
+            is PanelRow.Choice -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(StudioList)) {
+                row.options.forEachIndexed { oi, label ->
+                    if (oi > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(StudioListLine))
+                    val chosen = row.chosen.toInt() == oi
+                    Row(
+                        Modifier.fillMaxWidth().height(44.dp).background(if (chosen) Pc.Accent else Color.Transparent).tap { vm.touchPluginPanel(i, oi.toFloat()) }
+                            .padding(start = 16.dp, end = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(label, color = if (chosen) Color.White else StudioDim, fontSize = 17.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                        if (chosen) Icon(PcIcons.MenuTick, contentDescription = null, tint = Color.White, modifier = Modifier.requiredSize(34.dp))
+                    }
+                }
+            }
+            // a pressure curve, drawn and edited as the studio's own are
+            is PanelRow.Curve -> {
+                Text(row.label, color = StudioDim, fontSize = 17.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 8.dp, top = 8.dp))
+                val points = remember(row) { row.points.chunked(2).filter { it.size == 2 }.map { Offset(it[0], it[1]) } }
+                PressureCurve(
+                    points,
+                    edge = StudioCurveEdge,
+                    fill = StudioCurveFill,
+                    corner = 8.dp,
+                    line = StudioCurveLine,
+                    lineWidth = 1.dp,
+                    handle = 5.5.dp to 3.5.dp,
+                    onChange = { ps -> vm.panelCurveTouched(i, ps.flatMap { listOf(it.x, it.y) }) },
+                )
+                Spacer(Modifier.height(6.dp))
+            }
+            // the row that puts the brush back as the studio found it
+            is PanelRow.Button -> Row(
+                Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(22.dp)).background(StudioList).tap { vm.touchPluginPanel(i, 1f) },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Text(row.label, color = Pc.Accent, fontSize = 16.sp, maxLines = 1)
+            }
+            else -> {}
+        }
+    }
+}
+
+@Composable
+private fun StudioControlView(vm: CanvasViewModel, c: StudioControl) {    when (c) {
         is StudioControl.Slider -> {
             val enabled = c.enabledBy?.let { (key, choice) -> vm.studio(key).roundToInt() == choice } ?: true
             val extras = remember(c.key) { keypadExtras(vm, c.key) }
@@ -1247,6 +1371,7 @@ internal fun StudioSlider(
     most: Float = 16f,
     enabled: Boolean = true,
     extras: KeypadExtras? = null,
+    display: ((Float) -> String)? = null,
     onChange: (Float) -> Unit,
 ) {
     val change by rememberUpdatedState(onChange)
@@ -1268,7 +1393,7 @@ internal fun StudioSlider(
                     .padding(horizontal = 13.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(shownValue(value, shown, most), color = if (typing) Color.White else if (enabled) StudioLabel else StudioValueOff, fontSize = 16.sp, maxLines = 1, softWrap = false)
+                Text(display?.invoke(value) ?: shownValue(value, shown, most), color = if (typing) Color.White else if (enabled) StudioLabel else StudioValueOff, fontSize = 16.sp, maxLines = 1, softWrap = false)
                 if (typing) SliderKeypad(label, pill, typed, { change(it) }, extras) { typing = false }
             }
         }

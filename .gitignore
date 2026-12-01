@@ -1,4 +1,6 @@
 /target/
+# a plugin's own build folder (it is a workspace of its own)
+plugins/*/target/
 /dist/
 **/*.rs.bk
 

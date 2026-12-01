@@ -1,6 +1,7 @@
 //! The interface over the canvas: the bars (see [`crate::chrome`]), the popovers hanging from
 //! the top bar, and the keyboard's shortcuts.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -17,6 +18,7 @@ use crate::chrome::{BarButton, Lit, SideBar};
 use crate::colour_drop::{ColourDrop, Touch};
 use crate::colours::{Colours, hsv_to_rgb, of_hex, srgb, take_rgb, to_hex};
 use crate::copy_paste::Choice;
+use crate::curve::CurveEditor;
 use crate::files::Format;
 use crate::input::Input;
 use crate::layers::Layers;
@@ -170,6 +172,8 @@ pub struct Interface {
     actions_panel: Actions,
     /// A plugin's panel's slider being moved: its row, and where it is.
     plugin_panel_held: Option<(usize, f32)>,
+    /// The curve editors of a plugin's panel's curve rows, by their row.
+    plugin_panel_curves: HashMap<u32, CurveEditor>,
     /// A plugin's texture control's Textures sheet, while open (interface 15).
     textures: Option<crate::textures::Textures>,
     /// The list of filter layers the Layers panel's + opened, while open (interface 17).
@@ -323,6 +327,7 @@ impl Interface {
             layer_choice: None,
             actions_panel: Actions::default(),
             plugin_panel_held: None,
+            plugin_panel_curves: HashMap::new(),
             textures: None,
             filter_list: None,
             space_to_panel: false,
@@ -471,6 +476,7 @@ impl Interface {
         // a plugin's panel goes with the artwork it was open over
         self.prefs.plugins.close_panel();
         self.plugin_panel_held = None;
+        self.plugin_panel_curves.clear();
         self.reference.keep(session);
         for window in &mut self.more_references {
             window.keep(session);
@@ -2211,6 +2217,7 @@ impl Interface {
     fn plugin_panel(&mut self, ctx: &egui::Context, session: &Arc<CanvasSession>, backdrops: &mut Vec<f32>) {
         let Some(panel) = self.prefs.plugins.panel() else {
             self.plugin_panel_held = None;
+            self.plugin_panel_curves.clear();
             return;
         };
         // its brushes' sample strokes, as the library draws them
@@ -2238,6 +2245,7 @@ impl Interface {
                 &plugins,
                 &panel,
                 &mut self.plugin_panel_held,
+                &mut self.plugin_panel_curves,
                 backdrops,
                 &strokes,
             )
@@ -2247,6 +2255,13 @@ impl Interface {
                 let (plugins, session, ctx) = (Arc::clone(&self.prefs.plugins), Arc::clone(session), ctx.clone());
                 std::thread::spawn(move || {
                     plugins.panel_touched(row, value, session);
+                    ctx.request_repaint();
+                });
+            }
+            Some(crate::actions::PanelTouch::Curve { row, points }) => {
+                let (plugins, session, ctx) = (Arc::clone(&self.prefs.plugins), Arc::clone(session), ctx.clone());
+                std::thread::spawn(move || {
+                    plugins.panel_curve_touched(row, points, session);
                     ctx.request_repaint();
                 });
             }
