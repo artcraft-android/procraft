@@ -383,7 +383,7 @@ impl Picture {
 }
 
 pub(crate) fn source(key: u64, inverted: bool) -> Option<Source> {
-    Some(picture(key)?.sources[usize::from(inverted)].clone())
+    picture(key)?.sources.get(usize::from(inverted)).cloned()
 }
 
 pub(crate) fn material(texture: &Texture) -> Option<Source> {
