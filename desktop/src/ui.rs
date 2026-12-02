@@ -1945,7 +1945,7 @@ impl Interface {
             QuickAction::Transform => self.toggle_transform(session),
             QuickAction::Colors => self.toggle(session, Popover::Colour),
             QuickAction::Layers => self.toggle(session, Popover::Layers),
-            QuickAction::Brushes => self.toggle(session, Popover::Brushes),
+            QuickAction::Brushes | QuickAction::BrushLibrary => self.toggle(session, Popover::Brushes),
             QuickAction::Interface => self.toggle_bars(session),
             QuickAction::FitCanvas => session.settle_to_fit(),
             QuickAction::ActualSize => session.settle_to_actual_size(),

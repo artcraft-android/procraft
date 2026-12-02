@@ -213,7 +213,7 @@ extension CanvasModel {
         case .clone: startAdjustment(.clone)
         case .colors: toggle(.color)
         case .layers: toggle(.layers)
-        case .brushes: toggle(.brushes)
+        case .brushes, .brushLibrary: toggle(.brushes)
         case .interface: toggleBars()
         case .fitCanvas: settleToFit()
         case .actualSize: settleToActualSize()

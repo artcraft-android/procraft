@@ -5008,7 +5008,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             QuickAction.CLONE -> startAdjustment(Adjustment.CLONE)
             QuickAction.COLORS -> toggle(Panel.COLOR)
             QuickAction.LAYERS -> toggle(Panel.LAYERS)
-            QuickAction.BRUSHES -> toggle(Panel.BRUSHES)
+            QuickAction.BRUSHES, QuickAction.BRUSH_LIBRARY -> toggle(Panel.BRUSHES)
             QuickAction.INTERFACE -> toggleBars()
             QuickAction.FIT_CANVAS -> settleToFit()
             QuickAction.ACTUAL_SIZE -> {

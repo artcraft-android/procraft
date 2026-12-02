@@ -38,6 +38,7 @@ pub enum QuickAction {
     NextFrame,
     OnionSkin,
     Adjustments,
+    BrushLibrary,
     Colors,
     Layers,
     PageAssist,
@@ -80,7 +81,7 @@ pub enum QuickAction {
 
 /// Each action: the name it is kept under (so a button keeps its action when the label changes),
 /// its label, and whether it is one of the adjustments.
-const ACTIONS: [(QuickAction, &str, &str, bool); 71] = [
+const ACTIONS: [(QuickAction, &str, &str, bool); 72] = [
     (QuickAction::None, "NONE", "No Action", false),
     (QuickAction::Guide2d, "GUIDE_2D", "2D Guide visibility", false),
     (QuickAction::ActualSize, "ACTUAL_SIZE", "Actual size", false),
@@ -114,6 +115,7 @@ const ACTIONS: [(QuickAction, &str, &str, bool); 71] = [
     (QuickAction::NextFrame, "NEXT_FRAME", "Next frame", false),
     (QuickAction::OnionSkin, "ONION_SKIN", "Onion skin", false),
     (QuickAction::Adjustments, "ADJUSTMENTS", "Open Adjustments", false),
+    (QuickAction::BrushLibrary, "BRUSH_LIBRARY", "Open Brush library", false),
     (QuickAction::Colors, "COLORS", "Open Color panel", false),
     (QuickAction::Layers, "LAYERS", "Open Layers panel", false),
     (QuickAction::PageAssist, "PAGE_ASSIST", "Page Assist", false),
@@ -460,6 +462,8 @@ mod tests {
         assert_eq!(labels, sorted);
         assert_eq!(labels.first().map(String::as_str), Some("2D Guide visibility"));
         assert!(rows.contains(&None));
+        assert!(rows.contains(&Some(QuickAction::BrushLibrary)));
+        assert_eq!(quick_action_label(QuickAction::BrushLibrary), "Open Brush library");
         assert!(!rows.contains(&Some(QuickAction::Bloom)));
         assert_eq!(quick_adjustments_listed().first(), Some(&QuickAction::Bloom));
         assert_eq!(quick_adjustments_listed().len(), 13);
@@ -468,11 +472,12 @@ mod tests {
     #[test]
     fn the_buttons_are_kept_by_name() {
         assert_eq!(quick_menu_slots(None), DEFAULTS.to_vec());
-        let kept = "UNDO,GUIDE_2D,NONE,GAUSSIAN_BLUR,GONE,REDO";
+        let kept = "UNDO,GUIDE_2D,BRUSH_LIBRARY,GAUSSIAN_BLUR,GONE,REDO";
         let slots = quick_menu_slots(Some(kept.into()));
         assert_eq!(slots[1], QuickAction::Guide2d);
+        assert_eq!(slots[2], QuickAction::BrushLibrary);
         assert_eq!(slots[4], QuickAction::None);
-        assert_eq!(quick_menu_saved(slots), "UNDO,GUIDE_2D,NONE,GAUSSIAN_BLUR,NONE,REDO");
+        assert_eq!(quick_menu_saved(slots), "UNDO,GUIDE_2D,BRUSH_LIBRARY,GAUSSIAN_BLUR,NONE,REDO");
         // not six: as a menu starts
         assert_eq!(quick_menu_slots(Some("UNDO,REDO".into())), DEFAULTS.to_vec());
     }
@@ -516,6 +521,7 @@ mod tests {
         let choices = pen_button_choices();
         assert_eq!(choices.first(), Some(&None));
         assert!(choices.contains(&Some(QuickAction::Undo)) && choices.contains(&Some(QuickAction::Redo)));
+        assert!(choices.contains(&Some(QuickAction::BrushLibrary)));
         assert!(choices.contains(&Some(QuickAction::Bloom)));
         assert!(!choices.contains(&Some(QuickAction::Brushes)));
         assert_eq!(choices.len(), ACTIONS.len());
