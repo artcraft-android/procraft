@@ -170,6 +170,7 @@ mod sound_file;
 mod stack_tests;
 mod stand_ins;
 mod stock_brushes;
+mod stock_images;
 mod stock_library;
 mod storage;
 mod stroke_sound;
