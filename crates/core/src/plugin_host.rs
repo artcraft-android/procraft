@@ -296,9 +296,8 @@ impl HostShared {
     /// what was posted to it, is done.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn idle(&self) -> bool {
-        self.started.load(Ordering::Acquire)
-            && !self.busy.load(Ordering::Acquire)
-            && locked(&self.queue).waiting.is_empty()
+        let queue = locked(&self.queue);
+        self.started.load(Ordering::Acquire) && queue.waiting.is_empty() && !self.busy.load(Ordering::Acquire)
     }
 
     pub(crate) fn registry(&self) -> MutexGuard<'_, Registry> {

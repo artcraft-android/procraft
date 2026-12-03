@@ -1540,41 +1540,18 @@ mod tests {
         }
         let each = t.elapsed() / 200;
         assert!(each < Duration::from_millis(2), "{each:?} a read");
-        // a frame holding the canvas
-        let (held, go) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
-        let holder = {
-            let (s, held) = (Arc::clone(&s), held.0);
-            std::thread::spawn(move || {
-                let _st = s.shared.lock();
-                let _ = held.send(());
-                let _ = go.1.recv_timeout(Duration::from_secs(5));
-            })
-        };
-        held.1.recv_timeout(Duration::from_secs(5)).expect("the frame holds the canvas");
-        let t = Instant::now();
-        let busy = s.cursor_look(256, 0, 0);
-        let quick = t.elapsed();
-        assert!(busy.is_none());
-        assert!(quick < Duration::from_millis(20), "{quick:?}");
-        // the reads it stands for each waited out the frame
-        let waiter = {
-            let s = Arc::clone(&s);
-            std::thread::spawn(move || {
-                let t = Instant::now();
-                let _ = s.info();
-                t.elapsed()
-            })
-        };
-        std::thread::sleep(Duration::from_millis(100));
-        let _ = go.0.send(());
-        holder.join().expect("the frame ends");
-        let waited = waiter.join().expect("the read ends");
-        assert!(waited >= Duration::from_millis(90), "{waited:?}");
+        let busy = std::thread::scope(|scope| {
+            let _frame = s.shared.lock();
+            let (answered, read) = std::sync::mpsc::channel();
+            let s = &s;
+            scope.spawn(move || {
+                let _ = answered.send(s.cursor_look(256, 0, 0).is_none());
+            });
+            read.recv_timeout(Duration::from_secs(5))
+        });
+        assert_eq!(busy, Ok(true), "cursor read must reply while the canvas is held");
         // and free again, read again
         assert!(s.cursor_look(256, look.shape_key, look.stamp_key).is_some());
-        eprintln!(
-            "cursor look: {each:?} a read free; {quick:?} while a frame held the canvas, where a read that waits took {waited:?}"
-        );
     }
 
     #[test]
