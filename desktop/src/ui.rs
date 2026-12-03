@@ -2723,6 +2723,10 @@ impl Interface {
             return;
         }
         self.plugin_file = Some(bytes);
+        if self.store.open {
+            self.plugin_alert.confirm(&offer.name, &offer.message, "Import", None, false);
+            return;
+        }
         self.plugin_alert.ask(Asking {
             title: offer.name,
             message: offer.message,

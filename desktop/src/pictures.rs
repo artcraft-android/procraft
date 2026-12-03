@@ -22,17 +22,28 @@ pub struct Pictures {
 impl Pictures {
     /// The cover for a listing, including generated artwork for plugins without a static image.
     pub fn cover(&mut self, ctx: &egui::Context, store: &Arc<Store>, item: &StoreItem) -> Option<egui::TextureHandle> {
-        self.artwork(ctx, store, item, false)
+        self.artwork(ctx, store, item, false, None)
     }
 
     pub fn icon(&mut self, ctx: &egui::Context, store: &Arc<Store>, item: &StoreItem) -> Option<egui::TextureHandle> {
         if item.has_icon() {
-            let loaded = self.artwork(ctx, store, item, true);
+            let loaded = self.artwork(ctx, store, item, true, None);
             if loaded.is_some() || !self.kept.contains_key(&item.icon_key()) {
                 return loaded;
             }
         }
         self.cover(ctx, store, item)
+    }
+
+    pub fn plugin_icon(
+        &mut self,
+        ctx: &egui::Context,
+        store: &Arc<Store>,
+        item: &StoreItem,
+        points: f32,
+    ) -> Option<egui::TextureHandle> {
+        let edge = (points * ctx.pixels_per_point()).round().clamp(16.0, 256.0) as u32;
+        self.artwork(ctx, store, item, true, Some(edge))
     }
 
     fn artwork(
@@ -41,11 +52,15 @@ impl Pictures {
         store: &Arc<Store>,
         item: &StoreItem,
         icon: bool,
+        edge: Option<u32>,
     ) -> Option<egui::TextureHandle> {
         if !icon && item.preview.is_empty() && item.kind != procraft_core::ItemKind::Plugin {
             return None;
         }
-        let key = if icon { item.icon_key() } else { item.cover_key() };
+        let mut key = if icon { item.icon_key() } else { item.cover_key() };
+        if let Some(edge) = edge {
+            key = format!("{key}@{edge}");
+        }
         if let Some(kept) = self.kept.get(&key).cloned() {
             self.used(&key);
             return kept;
@@ -62,7 +77,15 @@ impl Pictures {
         let item = item.clone();
         std::thread::spawn(move || {
             let picture = if icon { store.fetch_store_icon(item) } else { store.fetch_store_cover(item) };
-            let _ = sender.send(picture.as_ref().map(colour_image));
+            let image = picture.and_then(|picture| {
+                let Some(edge) = edge.filter(|edge| *edge < picture.width.max(picture.height)) else {
+                    return Some(colour_image(&picture));
+                };
+                let source = image::RgbaImage::from_raw(picture.width, picture.height, picture.rgba)?;
+                let icon = image::imageops::resize(&source, edge, edge, image::imageops::FilterType::Triangle);
+                Some(egui::ColorImage::from_rgba_unmultiplied([edge as usize, edge as usize], icon.as_raw()))
+            });
+            let _ = sender.send(image);
         });
         self.waiting.push((key, done));
         ctx.request_repaint();

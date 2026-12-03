@@ -271,7 +271,7 @@ pub fn shot_setup(sheet: &mut StoreSheet) {
     match what.as_str() {
         "settings" => sheet.view = View::Settings,
         "downloads" => sheet.view = View::Downloads,
-        "plugins" => {
+        "plugins" | "plugins-remove" | "plugins-restricted" => {
             if sheet.view != View::Plugins {
                 sheet.go(View::Plugins);
                 sheet.plugin_focus = std::env::var("PROCRAFT_STORE_ITEM").ok();
@@ -405,6 +405,9 @@ impl StoreSheet {
         }
         self.menu = None;
         self.typing = None;
+        if self.view == View::Plugins && self.plugin_cards.back_from_plugin_detail() {
+            return;
+        }
         if self.view == View::Plugins {
             self.plugin_cards = Actions::default();
         }
@@ -457,7 +460,11 @@ impl StoreSheet {
         }
         // an alert over the sheet takes Escape itself, so the sheet leaves it alone
         let modal = self.alert.is_open() || self.plugin_cards.modal() || plugin_dialog;
-        if !modal && ui::escape_untaken(ctx) && ui::escape(ctx) {
+        if !modal
+            && ui::escape_untaken(ctx)
+            && ui::escape(ctx)
+            && !(self.view == View::Plugins && self.plugin_cards.leave_plugin_field(ctx))
+        {
             match self.typing.take() {
                 Some(_) => {}
                 None => {
@@ -500,7 +507,9 @@ impl StoreSheet {
             );
             area.painter().with_clip_rect(sheet).rect_filled(sheet, CORNER, argb(BG));
             let ink = move |colour: Themed| argb(colour).gamma_multiply(shown);
-            let back = Rect::from_min_size(Pos2::new(sheet.left() + INSET, sheet.top() + 11.0), Vec2::new(44.0, 34.0));
+            let plugins_page = self.view == View::Plugins;
+            let inset = if plugins_page { 20.0 } else { INSET };
+            let back = Rect::from_min_size(Pos2::new(sheet.left() + inset, sheet.top() + 11.0), Vec2::new(44.0, 34.0));
             look.icon(area, &icons::CHEVRON_LEFT, back.center(), 22.0, ink(TITLE));
             // the bar says which page it is: an item, a source, a section, or Settings
             let centre = match (&item, &source, self.view.clone()) {
@@ -515,8 +524,8 @@ impl StoreSheet {
             if let Some(name) = centre {
                 text(
                     area.painter(),
-                    Pos2::new(sheet.center().x, back.center().y),
-                    Align2::CENTER_CENTER,
+                    Pos2::new(if plugins_page { back.right() + 4.0 } else { sheet.center().x }, back.center().y),
+                    if plugins_page { Align2::LEFT_CENTER } else { Align2::CENTER_CENTER },
                     &name,
                     17.0,
                     Weight::SemiBold,
@@ -525,7 +534,7 @@ impl StoreSheet {
             }
             // the trailing end: the page's own action hard on the inset, then the downloads one
             // step in from it, as the board orders the two
-            let mut right = sheet.right() - INSET;
+            let mut right = sheet.right() - inset;
             if matches!(self.view, View::Browse) && !self.adding {
                 let gear = Rect::from_center_size(Pos2::new(right - 11.0, back.center().y), Vec2::splat(32.0));
                 look.icon(area, &icons::GEAR, gear.center(), 22.0, ink(TITLE));
@@ -560,14 +569,25 @@ impl StoreSheet {
                     right -= 38.0;
                     Some("Installed")
                 }
-                View::Plugins => Some("Import"),
+                View::Plugins => Some("Import Plugin..."),
                 _ => None,
             };
             if let Some(label) = action.filter(|_| !self.adding) {
                 let at = Pos2::new(right, back.center().y);
-                let button = text(area.painter(), at, Align2::RIGHT_CENTER, label, 15.0, Weight::Medium, ink(ACCENT));
-                if area.interact(button.expand(7.0), area.scope_id().with("store plugins"), Sense::click()).clicked() {
-                    if self.view == View::Plugins {
+                let clicked = if plugins_page {
+                    let width = text_width(area.painter(), label, 14.0, Weight::Medium) + 26.0;
+                    let button = Rect::from_center_size(at - Vec2::new(width / 2.0, 0.0), Vec2::new(width, 30.0));
+                    crate::look::compact_button(area, button, label, "import plugin", TITLE, !modal)
+                } else {
+                    let button =
+                        text(area.painter(), at, Align2::RIGHT_CENTER, label, 15.0, Weight::Medium, ink(ACCENT))
+                            .expand(7.0);
+                    let response = area.interact(button, area.scope_id().with("store plugins"), Sense::click());
+                    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+                    response.clicked()
+                };
+                if clicked {
+                    if plugins_page {
                         act = Some(Act::ImportPlugin);
                     } else {
                         self.go(View::Plugins);
@@ -584,16 +604,36 @@ impl StoreSheet {
                 _ if self.view == View::Settings => self.settings_page(area, look, &store, body, ink),
                 _ if self.view == View::Downloads => self.downloads_page(area, look, &store, body, ink),
                 _ if self.view == View::Plugins => {
-                    let width = body.width().min(610.0);
-                    let list = Rect::from_center_size(body.center(), Vec2::new(width, body.height() - 12.0));
-                    let focus = self.plugin_focus.take();
-                    act = act.or(self.plugin_cards.plugin_cards(area, list, prefs, focus.as_deref()));
+                    let layout = Rect::from_min_max(Pos2::new(sheet.left(), body.top()), sheet.max);
+                    if let Some(id) = self.plugin_focus.take() {
+                        #[cfg(debug_assertions)]
+                        self.plugin_cards.shot_plugin_alert(&prefs.plugins, &id);
+                        self.plugin_cards.inspect_plugin(id);
+                    }
+                    act = act.or(area
+                        .add_enabled_ui(!modal, |ui| {
+                            self.plugin_cards.installed_plugins(
+                                ui,
+                                look,
+                                layout,
+                                prefs,
+                                Some((&store, &mut self.pictures)),
+                            )
+                        })
+                        .inner);
                 }
                 _ if matches!(self.view, View::SeeAll(_)) => self.see_all_page(area, look, &store, body, ink),
                 _ => self.page(area, look, &store, body, ink),
             }
-            if !modal && area.interact(back, area.scope_id().with("store back"), Sense::click()).clicked() {
-                self.back();
+            if !modal {
+                let response = area.interact(back, area.scope_id().with("store back"), Sense::click());
+                if plugins_page {
+                    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Back"));
+                    crate::look::control_focus_ring(area, back, &response);
+                }
+                if response.clicked() {
+                    self.back();
+                }
             }
             if self.adding {
                 self.add_sheet(area, &store, sheet, ink);

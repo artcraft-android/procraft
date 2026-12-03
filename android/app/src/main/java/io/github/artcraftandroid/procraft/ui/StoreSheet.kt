@@ -363,14 +363,19 @@ private fun ArtPicture(bitmap: Bitmap, corner: Dp, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun ItemArtwork(item: StoreItem, front: StoreFront, corner: Dp, glyph: Dp, modifier: Modifier, square: Boolean = false) {
+internal fun artworkBitmap(item: StoreItem, front: StoreFront, square: Boolean): Bitmap? {
     val hasIcon = square && (item.icon.isNotEmpty() || item.kind == ItemKind.PLUGIN)
     val icon = if (hasIcon) {
         val key = remember(item) { storeIconKey(item) }
         LaunchedEffect(key, front.imageVersion()) { front.wantCover(key, item, square = true) }
         front.picture(key)
     } else null
-    val picture = icon ?: coverFor(item, front)
+    return icon ?: coverFor(item, front)
+}
+
+@Composable
+private fun ItemArtwork(item: StoreItem, front: StoreFront, corner: Dp, glyph: Dp, modifier: Modifier, square: Boolean = false) {
+    val picture = artworkBitmap(item, front, square)
     if (picture != null) {
         ArtPicture(picture, corner, modifier, if (square) ContentScale.Fit else ContentScale.Crop)
     } else {
@@ -703,16 +708,21 @@ private fun StorePage(front: StoreFront, vm: CanvasViewModel) {
         is SheetPage.Source -> if (source != null) page else SheetPage.Browse
         else -> page
     }
+    val installedPlugins = (showing as? SheetPage.Plugins)?.let { plugins ->
+        remember(plugins) { InstalledPluginsState(plugins.reveal) }
+    }
 
     // back takes what is over the page first, then goes up one page, and from the list it leaves
     fun stepOut() {
         when {
+            installedPlugins != null && vm.pluginOffer != null -> vm.declinePlugin()
             front.pluginReview != null -> front.cancelPluginReview()
             said != null -> said = null
             removing != null -> removing = null
             adding -> adding = false
             filtering -> filtering = false
             sorting -> sorting = false
+            installedPlugins?.back(vm) == true -> Unit
             else -> stepBack()
         }
     }
@@ -742,10 +752,7 @@ private fun StorePage(front: StoreFront, vm: CanvasViewModel) {
                 is SheetPage.Settings -> StoreBar(::stepBack, "Settings", onDownloads = { go(SheetPage.Downloads) })
                 // nothing downloads from the page about downloads
                 is SheetPage.Downloads -> StoreBar(::stepBack, "Downloads")
-                is SheetPage.Plugins -> StoreBar(
-                    ::stepBack, "Installed Plugins",
-                    action = "Import" to { importer.launch(arrayOf("*/*")) },
-                )
+                is SheetPage.Plugins -> Unit
                 is SheetPage.SeeAll -> StoreBar(
                     ::stepBack, sectionTitle(showing.kind),
                     onSort = { sorting = true }, onDownloads = { go(SheetPage.Downloads) },
@@ -793,11 +800,11 @@ private fun StorePage(front: StoreFront, vm: CanvasViewModel) {
                 is SheetPage.Downloads -> PageScroll {
                     DownloadsPage(front) { go(SheetPage.Item(it.listing)) }
                 }
-                is SheetPage.Plugins -> InstalledPluginCards(
-                    vm, showing.reveal, Modifier.weight(1f).fillMaxWidth().padding(horizontal = INSET, vertical = 10.dp),
-                ) { id ->
-                    front.pluginRemoved(id, vm.plugins) {
-                        said = "Store" to "The install record couldn't be updated."
+                is SheetPage.Plugins -> installedPlugins?.let { state ->
+                    InstalledPluginsPage(vm, front, state, onBack = ::stepOut, onImport = { importer.launch(arrayOf("*/*")) }) { id ->
+                        front.pluginRemoved(id, vm.plugins) {
+                            said = "Store" to "The install record couldn't be updated."
+                        }
                     }
                 }
                 is SheetPage.SeeAll -> SeeAllPage(front, showing.kind, sort, ascending, Modifier.weight(1f)) { go(SheetPage.Item(it.listing)) }
