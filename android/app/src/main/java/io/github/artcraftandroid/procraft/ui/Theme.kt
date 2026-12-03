@@ -261,8 +261,8 @@ object Pc {
 
     /** The top bar's spacing: its margins, the gaps between its tool and action buttons, and how wide those are. */
     data class BarFit(val margin: Dp, val toolGap: Dp, val actionGap: Dp, val button: Dp) {
-        /** The width it takes for the bar's two ends not to meet: Gallery and four actions, five tools. */
-        val needs: Dp get() = margin * 2 + GalleryWidth + (button + actionGap) * 4 + button * 5 + toolGap * 4
+        /** The width it takes for the bar's two ends not to meet: Gallery and five actions, five tools. */
+        val needs: Dp get() = margin * 2 + GalleryWidth + (button + actionGap) * 5 + button * 5 + toolGap * 4
     }
 
     /** Tighter and tighter, for windows too narrow for the measured steps. */
@@ -277,6 +277,7 @@ object Pc {
         // drawn smaller with them, so the tools never cover Selection and Transform
         BarFit(4.dp, 0.dp, 0.dp, 28.dp),
         BarFit(2.dp, 0.dp, 0.dp, 26.dp),
+        BarFit(2.dp, 0.dp, 0.dp, 23.dp),
     )
 
     /** How much smaller than drawn a top bar button [width] wide draws its glyph: none down to 32. */

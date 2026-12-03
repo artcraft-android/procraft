@@ -26,6 +26,7 @@ mod app_log;
 mod app_values;
 #[cfg(test)]
 mod artwork_size_tests;
+mod assets;
 mod auto_bars;
 mod bars;
 mod big_pictures;
@@ -246,6 +247,7 @@ pub use animation::{
     export_fps_at, export_fps_fraction, export_fps_label, frame_rate,
 };
 pub use app_log::{build_commit, process_line};
+pub use assets::{AssetFolderInfo, AssetInfo, AssetLibraryInfo, AssetScope, PsdImportMode};
 pub use auto_bars::{BarsStep, auto_bars_step, bars_cover_canvas};
 pub use bars::{BarHang, BarLayout, BarPlace, BarSides, EdgeCollapse, HangSide, LayoutBar, WindowEdge, bar_layout_key};
 pub use big_pictures::{big_pictures_left, wait_for_big_pictures};
@@ -800,6 +802,10 @@ pub(crate) struct State {
     /// The library in use as the user has it, and as it ships; the libraries.
     library: Vec<brush_library::LibrarySet>,
     pub(crate) libraries: brush_libraries::Libraries,
+    /// The asset library, shared by every artwork.
+    pub(crate) assets: assets::Assets,
+    /// After placing an asset: the layer to return to, and the placed top, once its transform ends.
+    pub(crate) place_return: Option<(procraft_engine::document::LayerId, procraft_engine::document::LayerId)>,
     shipped: Arc<Vec<BrushSet>>,
     /// When the library is empty (never, but never panic).
     fallback: Brush,
@@ -2814,6 +2820,8 @@ impl CanvasSession {
             crop_redo: None,
             library: shelf,
             libraries: brush_libraries::Libraries::default(),
+            assets: assets::Assets::default(),
+            place_return: None,
             shipped,
             fallback: Brush::round_pen(),
             paint_brush,

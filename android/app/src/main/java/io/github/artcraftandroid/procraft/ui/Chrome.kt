@@ -188,13 +188,14 @@ private fun ActionButtons(vm: CanvasViewModel, fit: Pc.BarFit, upright: Boolean)
         onHold = { vm.reloadSelection() },
     ) { vm.toggleSelecting() }
     ActionButton(PcIcons.Transform, "Transform", fit.button, selected = vm.transforming, glyph = 44.dp, upright = upright) { vm.toggleTransform() }
+    ActionButton(PcIcons.MenuLibraries, "Assets", fit.button, selected = vm.panel == Panel.ASSETS, upright = upright) { vm.toggle(Panel.ASSETS) }
 }
 
 /** The tools, Layers and the colour: the top bar's right half, standing in a column while [upright]. */
 @Composable
 private fun ToolButtons(vm: CanvasViewModel, fit: Pc.BarFit, upright: Boolean) {
     // the layers and colour panels take the highlight from the current tool while open
-    val panelOpen = vm.panel == Panel.LAYERS || vm.panel == Panel.COLOR || vm.transforming || vm.selecting || vm.adjustment != null
+    val panelOpen = vm.panel == Panel.LAYERS || vm.panel == Panel.COLOR || vm.panel == Panel.ASSETS || vm.transforming || vm.selecting || vm.adjustment != null
     // painting an adjustment on (or cloning), the brush shows it
     ToolButton(
         if (vm.adjustPencil) PcIcons.BrushPaintedOn else PcIcons.Brush,
@@ -223,7 +224,7 @@ val TopBarHalfEnd = 10.dp
 fun topBarHalfLength(left: Boolean, barWidth: Dp): Dp {
     val fit = Pc.barFit(barWidth)
     return if (left) {
-        TopBarHalfEnd * 2 + Pc.GalleryWidth + (fit.button + fit.actionGap) * 4
+        TopBarHalfEnd * 2 + Pc.GalleryWidth + (fit.button + fit.actionGap) * 5
     } else {
         TopBarHalfEnd * 2 + fit.button * 5 + fit.toolGap * 4
     }

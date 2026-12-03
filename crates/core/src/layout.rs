@@ -80,11 +80,13 @@ pub enum LayoutPiece {
     Transform,
     /// Liquify's panel floating.
     Liquify,
+    /// The asset library floating.
+    Assets,
 }
 
 /// The pieces the layout keeps the places of, in the order they are kept (and drawn, until one is
 /// pressed: it goes over the others).
-const KEPT: [LayoutPiece; 9] = [
+const KEPT: [LayoutPiece; 10] = [
     LayoutPiece::Layers,
     LayoutPiece::Brushes,
     LayoutPiece::Colours,
@@ -94,6 +96,7 @@ const KEPT: [LayoutPiece; 9] = [
     LayoutPiece::Selection,
     LayoutPiece::Transform,
     LayoutPiece::Liquify,
+    LayoutPiece::Assets,
 ];
 /// How many there are.
 const PIECES: usize = KEPT.len();
@@ -125,6 +128,7 @@ impl LayoutPiece {
             LayoutPiece::Selection => "selection",
             LayoutPiece::Transform => "transform",
             LayoutPiece::Liquify => "liquify",
+            LayoutPiece::Assets => "assets",
         }
     }
 
@@ -136,7 +140,7 @@ impl LayoutPiece {
     fn panel(self) -> Option<FloatingPanel> {
         match self {
             LayoutPiece::Layers => Some(FloatingPanel::Layers),
-            LayoutPiece::Brushes => Some(FloatingPanel::Brushes),
+            LayoutPiece::Brushes | LayoutPiece::Assets => Some(FloatingPanel::Brushes),
             _ => None,
         }
     }
@@ -144,11 +148,12 @@ impl LayoutPiece {
     /// Its number on the `floating_panels` hook: the Layers panel 0 and the brush library 1, and from
     /// interface 20 the Actions panel 2, the Adjustments menu 3, an adjustment's controls 4, the
     /// Selection toolbar 5, the Transform toolbar 6 and Liquify's panel 7. The colour panel floats
-    /// by the app's own grabber, and the Reference window is the artwork's.
+    /// by the app's own grabber, and the Reference window is the artwork's. The asset library
+    /// floats with the same switch as the brush library.
     fn hook_number(self) -> Option<i32> {
         match self {
             LayoutPiece::Layers => Some(0),
-            LayoutPiece::Brushes => Some(1),
+            LayoutPiece::Brushes | LayoutPiece::Assets => Some(1),
             LayoutPiece::Actions => Some(2),
             LayoutPiece::Adjustments => Some(3),
             LayoutPiece::Adjusting => Some(4),
@@ -162,12 +167,19 @@ impl LayoutPiece {
     /// Whether it may be a tab of a window holding others: the panels, not the colour panel (whose
     /// window is its own), a toolbar or an adjustment's controls.
     fn tabbed(self) -> bool {
-        matches!(self, LayoutPiece::Layers | LayoutPiece::Brushes | LayoutPiece::Actions | LayoutPiece::Adjustments)
+        matches!(
+            self,
+            LayoutPiece::Layers
+                | LayoutPiece::Brushes
+                | LayoutPiece::Assets
+                | LayoutPiece::Actions
+                | LayoutPiece::Adjustments
+        )
     }
 
     fn home(self) -> Home {
         match self {
-            LayoutPiece::Actions | LayoutPiece::Adjustments => Home::Left,
+            LayoutPiece::Actions | LayoutPiece::Adjustments | LayoutPiece::Assets => Home::Left,
             LayoutPiece::Adjusting | LayoutPiece::Selection | LayoutPiece::Transform | LayoutPiece::Liquify => {
                 Home::Bottom
             }
@@ -2451,9 +2463,8 @@ mod tests {
         one.set_room(ROOM, 1600.0, 1000.0, BAR, 1.0);
         let floating: Vec<LayoutPiece> = KEPT.into_iter().filter(|&p| one.may_float(p)).collect();
         assert_eq!(floating, [LayoutPiece::Actions], "the colour panel only while a plugin lays the panels out");
-        // and each piece's number on the hook: the two from before, then the rest from 2
-        let numbers: Vec<Option<i32>> = KEPT.into_iter().map(LayoutPiece::hook_number).collect();
-        assert_eq!(numbers, [Some(0), Some(1), None, Some(2), Some(3), Some(4), Some(5), Some(6), Some(7)]);
+        let numbers = KEPT.map(LayoutPiece::hook_number);
+        assert_eq!(numbers, [Some(0), Some(1), None, Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(1)]);
     }
 
     /// `piece` torn off with the middle of its top at (`middle`, `top`) and let go: a tab of the

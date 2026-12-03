@@ -229,7 +229,12 @@ fun ImportProgress(shown: io.github.artcraftandroid.procraft.canvas.CanvasViewMo
     // the title kept as the card goes, as the rest of what it shows is
     val title = remember { arrayOf("Importing") }
     if (shown != null) title[0] = shown.title
-    ProgressCard(shown?.let { CardShown(it.progress, it.done, it.name) }, title[0], PcIcons.TabImport, onCancel)
+    ProgressCard(
+        shown?.let { CardShown(it.progress, it.done, it.name) },
+        title[0],
+        PcIcons.TabImport,
+        onCancel.takeIf { shown?.cancellable != false },
+    )
 }
 
 /**

@@ -29,9 +29,9 @@ class FloatingSlotsTest {
 
     @Test
     fun eachWindowKeepsOneSlotWhicheverOthersShow() {
-        val all = listOf(layers, brushes, actions, adjustments)
+        val all = listOf(layers, brushes, actions, adjustments, LayoutPiece.ASSETS)
         // every set of windows showing, in either stacking order
-        val sets = (0 until 16).map { bits -> all.filterIndexed { i, _ -> bits and (1 shl i) != 0 } }
+        val sets = (0 until (1 shl all.size)).map { bits -> all.filterIndexed { i, _ -> bits and (1 shl i) != 0 } }
         for (piece in all) {
             val slots = sets.flatMap { listOf(it, it.reversed()) }.map { slot(piece, it) }.toSet()
             assertEquals("$piece", 1, slots.size)
