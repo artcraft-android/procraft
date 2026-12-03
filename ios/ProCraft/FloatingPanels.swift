@@ -432,6 +432,7 @@ func pieceTitle(_ piece: LayoutPiece) -> String {
     case .transform: "Transform"
     case .liquify: "Liquify"
     case .reference: "Reference"
+    case .assets: "Assets"
     }
 }
 

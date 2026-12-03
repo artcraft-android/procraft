@@ -1077,8 +1077,18 @@ impl CanvasSession {
     /// fresh id and its files copied into the pool. The number brought in, or none if it isn't a
     /// readable asset file.
     pub fn import_asset_file(&self, bytes: Vec<u8>, library: u32, folder: u32) -> Option<u32> {
+        self.import_asset_zip(ZipReader::new(&bytes)?, library, folder)
+    }
+
+    /// Imports a shared asset file from disk, reading one entry at a time.
+    pub fn import_asset_path(&self, path: String, library: u32, folder: u32) -> Option<u32> {
+        self.import_asset_zip(ZipReader::open(Path::new(&path))?, library, folder)
+    }
+}
+
+impl CanvasSession {
+    fn import_asset_zip(&self, zip: ZipReader<'_>, library: u32, folder: u32) -> Option<u32> {
         let dir = self.assets_dir()?;
-        let zip = ZipReader::new(&bytes)?;
         // only plain files whose names stay inside the pool
         if zip.facts().any(|f| !f.plain || f.encrypted || !safe_entry(f.name)) {
             return None;
@@ -1258,7 +1268,7 @@ fn take_item(zip: &ZipReader<'_>, dir: &Path, card: &AssetCard) -> Option<AssetC
         kept.then_some(())
     };
     // a half-copied or unreadable document is no asset: leave no trace of it
-    if copy().is_none() || crate::project::read_artwork(&to).is_none() {
+    if copy().is_none() || !crate::project::can_read_artwork(&to) {
         let _ = std::fs::remove_dir_all(&to);
         return None;
     }
@@ -1415,7 +1425,7 @@ mod tests {
         let d1 = temp_dir("share-lib");
         let t1 = CanvasSession::new(64, 64);
         assert!(t1.open_assets(d1.to_string_lossy().into_owned()));
-        assert_eq!(t1.import_asset_file(std::fs::read(&libfile).unwrap(), 0, 0), Some(3));
+        assert_eq!(t1.import_asset_path(libfile.to_string_lossy().into_owned(), 0, 0), Some(3));
         let libs = t1.asset_libraries();
         assert_eq!(libs.len(), 2);
         let stock = libs.iter().find(|l| l.name == "Paper Stock").unwrap();

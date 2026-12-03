@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.ContentScale
@@ -58,11 +59,12 @@ import androidx.core.content.FileProvider
 import io.github.artcraftandroid.procraft.canvas.CanvasViewModel
 import io.github.artcraftandroid.procraft.core.AssetLibraryInfo
 import io.github.artcraftandroid.procraft.core.AssetScope
+import io.github.artcraftandroid.procraft.core.LayoutPiece
 import io.github.artcraftandroid.procraft.core.PsdImportMode
 import java.io.File
 import kotlinx.coroutines.launch
 
-private val AssetsWidth = 440.dp
+internal val AssetsWidth = 440.dp
 private val FoldersWidth = 168.dp
 private val AssetGap = 8.dp
 private val CellFill = Color(0x14FFFFFF)
@@ -83,9 +85,11 @@ private val MenuTop = 57.dp
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun AssetsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier) {
+fun AssetsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier, width: Dp = AssetsWidth) {
+    val window = LocalFloat.current
+    val floating = window != null
     if (vm.showingAssetLibraries) {
-        AssetLibrariesPanel(vm, arrowX, modifier)
+        AssetLibrariesPanel(vm, arrowX, modifier, width, floating)
         return
     }
     val libraries = vm.assetLibraries
@@ -129,13 +133,13 @@ fun AssetsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier) 
     val left = with(density) { 6.dp.roundToPx() }
     val below = with(density) { MenuTop.roundToPx() }
 
-    Popover(AssetsWidth, arrowX, modifier) {
+    val foldersWidth = minOf(FoldersWidth, (window?.width ?: width) * (FoldersWidth / AssetsWidth))
+    Popover(width, arrowX, modifier) {
         val renaming = vm.renamingAssetLibrary == current
-        PanelHeader(
+        AssetPanelHeader(
+            vm,
+            floating,
             if (renaming) "" else vm.assetLibraryName,
-            start = 20.dp,
-            end = 12.dp,
-            height = 52.dp,
             chevronOn = titleMenu,
             onTitle = { titleMenu = !titleMenu },
             menu = {
@@ -208,17 +212,16 @@ fun AssetsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier) 
                 }
             }
         }
-        if (folders.all { it.assets.isEmpty() }) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                Column(Modifier.padding(top = 60.dp, start = 32.dp, end = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("This library has no assets yet", color = Pc.PanelTitle, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                    Text("Capture or import with + to add some.", color = Pc.PanelGlyph, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
-                }
-            }
+        if (folders.isEmpty()) {
+            EmptyAssets("This library has no assets yet", Modifier.fillMaxWidth().weight(1f, fill = floating))
         } else {
-            Row(Modifier.fillMaxWidth().weight(1f)) {
+            val setColumn = Pc.SetColumn
+            Row(
+                Modifier.fillMaxWidth().weight(1f, fill = floating).background(Pc.BrushColumn)
+                    .drawBehind { drawRect(setColumn, size = Size(foldersWidth.toPx(), size.height)) },
+            ) {
                 LazyColumn(
-                    Modifier.width(FoldersWidth).fillMaxHeight().background(Pc.SetColumn),
+                    Modifier.width(foldersWidth),
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -275,6 +278,9 @@ fun AssetsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier) 
                         }
                     }
                 }
+                if (assets.isEmpty()) {
+                    EmptyAssets("This folder has no assets yet", Modifier.weight(1f))
+                }
                 // another folder's assets replace these at once
                 androidx.compose.runtime.key(shown) {
                     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
@@ -283,10 +289,10 @@ fun AssetsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier) 
                         val id = vm.renamingAsset ?: return@LaunchedEffect
                         assets.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { gridState.scrollToItem(it) }
                     }
-                    LazyVerticalGrid(
+                    if (assets.isNotEmpty()) LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
                         state = gridState,
-                        modifier = Modifier.weight(1f).fillMaxHeight().background(Pc.BrushColumn),
+                        modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(12.dp),
                         horizontalArrangement = Arrangement.spacedBy(AssetGap),
                         verticalArrangement = Arrangement.spacedBy(AssetGap),
@@ -437,22 +443,55 @@ private fun AssetTitleMenu(vm: CanvasViewModel, open: Boolean, onDismiss: () -> 
     }
 }
 
+@Composable
+private fun AssetPanelHeader(
+    vm: CanvasViewModel,
+    floating: Boolean,
+    title: String,
+    chevron: Boolean = true,
+    chevronOn: Boolean = false,
+    onTitle: (() -> Unit)? = null,
+    menu: @Composable () -> Unit = {},
+    action: @Composable () -> Unit,
+) {
+    Box {
+        PanelHeader(title, 20.dp, 12.dp, 52.dp, chevron, chevronOn, onTitle, menu, action)
+        if (!floating && vm.mayFloat(LayoutPiece.ASSETS)) {
+            val dp = LocalDensity.current.density / LocalPartScale.current
+            PieceGrabber(vm, LayoutPiece.ASSETS, Modifier.align(Alignment.TopCenter), dp)
+        }
+    }
+}
+
+@Composable
+private fun EmptyAssets(title: String, modifier: Modifier) {
+    Column(modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(title, color = Pc.PanelTitle, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Text(
+            "Capture or import with + to add some.",
+            color = Pc.PanelGlyph,
+            fontSize = 14.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+}
+
 /**
  * The asset popover showing every library's card (tapped, that library is brought into use; held,
  * its menu), with "+" for a new one.
  */
 @Composable
-private fun AssetLibrariesPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier) {
+private fun AssetLibrariesPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier, width: Dp, floating: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var adding by remember { mutableStateOf(false) }
     var cardMenu by remember { mutableStateOf<Int?>(null) }
-    Popover(AssetsWidth, arrowX, modifier) {
-        PanelHeader(
+    Popover(width, arrowX, modifier) {
+        AssetPanelHeader(
+            vm,
+            floating,
             "Asset libraries",
-            start = 20.dp,
-            end = 12.dp,
-            height = 52.dp,
             chevron = false,
         ) {
             Box(Modifier.padding(top = 12.dp).size(41.dp, 40.dp).clickable { adding = true }, contentAlignment = Alignment.Center) {
@@ -467,7 +506,7 @@ private fun AssetLibrariesPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modif
         }
         LazyVerticalGrid(
             GridCells.Fixed(2),
-            Modifier.weight(1f, fill = false),
+            Modifier.weight(1f, fill = floating),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(CardGap),
             verticalArrangement = Arrangement.spacedBy(CardGap),

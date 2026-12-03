@@ -308,8 +308,7 @@ internal fun FloatingMenuButton(modifier: Modifier, menu: WindowMenu) {
 }
 
 /**
- * The grabber over a piece that isn't the Layers panel or the library (the Actions panel and the Adjustments menu where
- * they hang, a toolbar or an adjustment's controls at the bottom), while a plugin lets it float: dragged out past
+ * The grabber over a piece while a plugin lets it float: dragged out past
  * [PanelUndockDrag], its window follows the finger, its strip's middle under it; let go, it floats there. [dp] is the
  * interface's dp in the pixels it is drawn in.
  */
@@ -531,8 +530,10 @@ fun FloatingPanels(vm: CanvasViewModel, maxWidth: Dp, maxHeight: Dp) {
     }
 }
 
-/** The pieces drawn in windows by [FloatingPanels]: the Layers panel, the library, the Actions panel and the Adjustments menu. */
-private val FloatingWindowPieces = listOf(LayoutPiece.LAYERS, LayoutPiece.BRUSHES, LayoutPiece.ACTIONS, LayoutPiece.ADJUSTMENTS)
+/** The panels drawn in windows by [FloatingPanels]. */
+private val FloatingWindowPieces = listOf(
+    LayoutPiece.LAYERS, LayoutPiece.BRUSHES, LayoutPiece.ACTIONS, LayoutPiece.ADJUSTMENTS, LayoutPiece.ASSETS,
+)
 
 /**
  * Each piece drawn in a window, always in the same slot (the same place among the others, whichever of them show), and
@@ -553,9 +554,10 @@ internal fun pieceTitle(piece: LayoutPiece): String = when (piece) {
     LayoutPiece.TRANSFORM -> "Transform"
     LayoutPiece.LIQUIFY -> "Liquify"
     LayoutPiece.REFERENCE -> "Reference"
+    LayoutPiece.ASSETS -> "Assets"
 }
 
-/** The Actions panel or the Adjustments menu floating where the layout has it, at the floating windows' size. */
+/** A popover floating where the layout has it, at the floating windows' size. */
 @Composable
 private fun FloatingPopoverWindow(vm: CanvasViewModel, piece: LayoutPiece, window: PieceShown) {
     val dp = LocalDensity.current.density
@@ -588,6 +590,7 @@ private fun FloatingPopoverWindow(vm: CanvasViewModel, piece: LayoutPiece, windo
             androidx.compose.runtime.CompositionLocalProvider(LocalFloat provides FloatWindow(window.width.dp, window.height.dp, frame, sizable)) {
                 when (piece) {
                     LayoutPiece.ACTIONS -> ActionsPanel(vm, 0.dp, fills)
+                    LayoutPiece.ASSETS -> AssetsPanel(vm, 0.dp, fills)
                     else -> AdjustmentsPanel(vm, 0.dp, fills)
                 }
             }

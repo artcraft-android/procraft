@@ -3526,9 +3526,7 @@ fn write_psd_artwork<S: procraft_engine::psd::Source + ?Sized>(
 /// Reads an artwork folder's document and its layers' pixels, without making a session (an asset
 /// being placed). None if it can't be read.
 pub(crate) fn read_artwork(dir: &Path) -> Option<crate::assets::Content> {
-    let text = fs::read_to_string(dir.join("artwork.json")).ok()?;
-    let file: ArtworkFile = serde_json::from_str(&text).ok()?;
-    let doc = file.document.repaired();
+    let doc = read_artwork_document(dir)?;
     let (w, h) = (doc.width(), doc.height());
     let mut pixels = Vec::new();
     for l in doc.layers() {
@@ -3539,6 +3537,21 @@ pub(crate) fn read_artwork(dir: &Path) -> Option<crate::assets::Content> {
         pixels.push((l.id, rgba));
     }
     Some((doc, pixels))
+}
+
+fn read_artwork_document(dir: &Path) -> Option<Document> {
+    let text = fs::read_to_string(dir.join("artwork.json")).ok()?;
+    let file: ArtworkFile = serde_json::from_str(&text).ok()?;
+    Some(file.document.repaired())
+}
+
+/// Check the pictures as they would be read for placing, dropping each before reading the next.
+pub(crate) fn can_read_artwork(dir: &Path) -> bool {
+    read_artwork_document(dir).is_some_and(|doc| {
+        doc.layers()
+            .iter()
+            .all(|l| l.kind == LayerKind::Group || read_layer_picture(dir, l.id, doc.width(), doc.height()).is_some())
+    })
 }
 
 /// A layer's kept picture: the lossless PNG, or a JPEG for photographic layers that keep one.

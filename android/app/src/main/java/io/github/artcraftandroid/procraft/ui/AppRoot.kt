@@ -386,7 +386,7 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
             // each panel hangs from its button: colour, layers, then the tool that opened the library;
             // it grows out of its arrow as it opens and fades as it closes
             PanelPresence(vm.panel, Panel.NONE, fading = vm.panelFading, onFaded = { vm.panelFading = false }) { shown, alpha, scale, origin ->
-                val (width, button) = when (shown) {
+                val (preferredWidth, button) = when (shown) {
                     Panel.LAYERS -> (if (vm.backgroundPicking) 376.dp else 384.dp) to 1
                     Panel.COLOR -> 376.dp to 0
                     Panel.BRUSHES -> 440.dp to when (vm.tool) {
@@ -396,7 +396,7 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
                     }
                     Panel.ACTIONS -> 390.dp to 0
                     Panel.ADJUSTMENTS -> 330.dp to 1
-                    Panel.ASSETS -> 440.dp to 4
+                    Panel.ASSETS -> AssetsWidth to 4
                     Panel.NONE -> 0.dp to 0
                 }
                 val fromLeft = shown == Panel.ACTIONS || shown == Panel.ADJUSTMENTS || shown == Panel.ASSETS
@@ -409,6 +409,7 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
                 val cutRight = cutouts.right.dp + Pc.PopoverGap
                 // placed at the size it shows (the panels' size), and laid out at its own
                 val k = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.PANELS)
+                val width = if (shown == Panel.ASSETS) minOf(preferredWidth, maxWidth / k) else preferredWidth
                 val place = if (vm.rightHanded) {
                     popoverPlace(width * k, buttonX, maxWidth, minLeft = cutLeft, minRight = maxOf(clear, cutRight))
                 } else {
@@ -454,6 +455,7 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
                 val undocking = when (shown) {
                     Panel.LAYERS -> vm.panelUndocking == io.github.artcraftandroid.procraft.core.FloatingPanel.LAYERS
                     Panel.BRUSHES -> vm.panelUndocking == io.github.artcraftandroid.procraft.core.FloatingPanel.BRUSHES
+                    Panel.ASSETS -> vm.pieceUndocking == io.github.artcraftandroid.procraft.core.LayoutPiece.ASSETS
                     Panel.ACTIONS -> vm.pieceUndocking == io.github.artcraftandroid.procraft.core.LayoutPiece.ACTIONS
                     Panel.ADJUSTMENTS -> vm.pieceUndocking == io.github.artcraftandroid.procraft.core.LayoutPiece.ADJUSTMENTS
                     else -> false
@@ -505,7 +507,7 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
                         // ending 25 above the screen's edge, their rows scrolling (as measured)
                         Panel.ACTIONS -> ActionsPanel(vm, arrowX, at.heightIn(max = room - Pc.BarHeight - 25.dp))
                         Panel.ADJUSTMENTS -> AdjustmentsPanel(vm, arrowX, at.heightIn(max = room - Pc.BarHeight - 25.dp))
-                        Panel.ASSETS -> AssetsPanel(vm, arrowX, at.height(room - Pc.BarHeight - 25.dp))
+                        Panel.ASSETS -> AssetsPanel(vm, arrowX, at.heightIn(max = (room - Pc.BarHeight - 25.dp).coerceAtLeast(0.dp)), width)
                         Panel.NONE -> Unit
                     }
                 }

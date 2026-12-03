@@ -4364,6 +4364,7 @@ fn piece_title(piece: procraft_core::LayoutPiece) -> &'static str {
         LayoutPiece::Transform => "Transform",
         LayoutPiece::Liquify => "Liquify",
         LayoutPiece::Reference => "Reference",
+        LayoutPiece::Assets => "Assets",
     }
 }
 

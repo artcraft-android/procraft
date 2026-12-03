@@ -1820,9 +1820,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         pieceUndocking = null
         if (panelLayout.letGo()) keepLayout()
         layoutChanged()
-        if (piece == io.github.artcraftandroid.procraft.core.LayoutPiece.ACTIONS || piece == io.github.artcraftandroid.procraft.core.LayoutPiece.ADJUSTMENTS) {
-            closePanels()
-        }
+        if (floatingPieceOf(panel) == piece) closePanels()
     }
 
     /** [piece]'s window closed: a panel goes back to its button, a toolbar or an adjustment's controls to where they always are. */
@@ -1940,6 +1938,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     private fun floatingPieceOf(p: Panel): io.github.artcraftandroid.procraft.core.LayoutPiece? = when (p) {
         Panel.LAYERS -> io.github.artcraftandroid.procraft.core.LayoutPiece.LAYERS
         Panel.BRUSHES -> io.github.artcraftandroid.procraft.core.LayoutPiece.BRUSHES
+        Panel.ASSETS -> io.github.artcraftandroid.procraft.core.LayoutPiece.ASSETS
         Panel.ACTIONS -> io.github.artcraftandroid.procraft.core.LayoutPiece.ACTIONS
         Panel.ADJUSTMENTS -> io.github.artcraftandroid.procraft.core.LayoutPiece.ADJUSTMENTS
         else -> null
@@ -3309,7 +3308,13 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      * once [done]; [title] what it is doing ("Importing brushes" while a plugin's brush engine reads
      * the file, the name then with the file's size).
      */
-    data class ImportShown(val name: String, val progress: Float, val done: Boolean = false, val title: String = "Importing")
+    data class ImportShown(
+        val name: String,
+        val progress: Float,
+        val done: Boolean = false,
+        val title: String = "Importing",
+        val cancellable: Boolean = true,
+    )
 
     /** The import card, while a file is brought in (null without one). */
     var importShown by mutableStateOf<ImportShown?>(null)
@@ -3317,6 +3322,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     @Volatile
     private var importCancelled = false
+    private var importCancellable = true
 
     /** An import is under way (its card may have gone with Cancel while what it made is thrown away). */
     private var importBusy = false
@@ -3339,6 +3345,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The import card's Cancel: the card goes at once, and what the import makes is thrown away. */
     fun cancelImport() {
+        if (!importCancellable) return
         importCancelled = true
         importShown = null
     }
@@ -3367,7 +3374,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                 val size = importReading?.engineSize() ?: 0uL
                 if (!importCancelled) {
                     importShown = if (size == 0uL) {
-                        ImportShown(name, maxOf(importStep, creep))
+                        ImportShown(name, maxOf(importStep, creep), cancellable = importCancellable)
                     } else {
                         // a plugin's brush engine reading the file: how much of it it has read
                         val progress = importReading?.engineProgress() ?: 0f
@@ -3396,6 +3403,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             following.cancel()
             importShown = null
             importBusy = false
+            importCancellable = true
         }
     }
 
@@ -7298,21 +7306,41 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     fun importAssetFile(uri: android.net.Uri) {
         val lib = assetLibraryPlace
         val folder = shownAssetFolder
-        val librariesBefore = assetLibraries.size
-        val foldersBefore = assetLibraries.getOrNull(lib)?.folders?.size ?: 0
         viewModelScope.launch {
-            val bytes = withContext(Dispatchers.IO) { runCatching { readAssetBytes(uri) }.getOrNull() }
-            if (bytes == null) {
-                message = "This file could not be read."
-                return@launch
-            }
-            assetWork("The file could not be brought in.", { it.importAssetFile(bytes, lib.toUInt(), folder.toUInt()) }) {
-                // a library file made its own; a set a new folder; else the assets joined the shown one
-                if (assetLibraries.size > librariesBefore) {
-                    openAssetLibrary(assetLibraries.size - 1)
-                } else {
-                    val folders = assetLibraries.getOrNull(lib)?.folders.orEmpty()
-                    shownAssetFolder = if (folders.size > foldersBefore) folders.size - 1 else folder
+            val name = withContext(Dispatchers.IO) { fileName(uri) } ?: "Assets"
+            val s = session ?: return@launch
+            if (importBusy || exportShown != null) return@launch
+            withImportCard(name) {
+                var copy: File? = null
+                try {
+                    val file = withContext(Dispatchers.IO) { cacheCopy(uri).also { copy = it } }
+                    if (importCancelled) return@withImportCard
+                    if (file == null) {
+                        message = if (copyNoRoom) "There isn't room for this file on the device." else "This file could not be read."
+                        return@withImportCard
+                    }
+                    assetWrites.withLock {
+                        if (importCancelled || session !== s) return@withLock
+                        val librariesBefore = assetLibraries.size
+                        val foldersBefore = assetLibraries.getOrNull(lib)?.folders?.size ?: 0
+                        // Cancel the copy, or let the library finish installing once it starts writing.
+                        importCancellable = false
+                        importShown = importShown?.copy(cancellable = false)
+                        val count = withContext(Dispatchers.IO) {
+                            runCatching { s.importAssetPath(file.path, lib.toUInt(), folder.toUInt()) }.getOrNull()
+                        }
+                        readAssets()
+                        if (count == null) {
+                            message = "The file could not be brought in."
+                        } else if (assetLibraries.size > librariesBefore) {
+                            openAssetLibrary(assetLibraries.size - 1)
+                        } else {
+                            val folders = assetLibraries.getOrNull(lib)?.folders.orEmpty()
+                            shownAssetFolder = if (folders.size > foldersBefore) folders.size - 1 else folder
+                        }
+                    }
+                } finally {
+                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { copy?.delete() }
                 }
             }
         }
