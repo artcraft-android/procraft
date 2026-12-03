@@ -1072,16 +1072,17 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Removes an imported plugin, its folder and its values (the page asks first); it goes at once. */
-    fun removePlugin(plugin: io.github.artcraftandroid.procraft.core.PluginInfo) {
+    fun removePlugin(plugin: io.github.artcraftandroid.procraft.core.PluginInfo): Boolean {
         val forget = plugins.remove(plugin.id)
         if (forget == null) {
             message = "This plugin couldn't be removed."
-            return
+            return false
         }
         val edit = interfacePrefs.edit()
         forget.forEach(edit::remove)
         edit.apply()
         pluginsChanged()
+        return true
     }
 
     /**

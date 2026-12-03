@@ -10,6 +10,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
@@ -108,7 +110,7 @@ private class Heading(val label: String) : ActionRow
 private class Slide(val label: String, val value: String, val fraction: Float, val tall: Dp = 63.dp, val onDone: () -> Unit = {}, val onChange: (Float) -> Unit) : ActionRow
 
 /** The pages the panel shows: its tabs, or a page of settings reached from one of them. */
-private enum class ActionsPage { TABS, PRESSURE, CURSOR, PLUGINS, PEN_BUTTONS }
+private enum class ActionsPage { TABS, PRESSURE, CURSOR, PEN_BUTTONS }
 
 private val CurveFill get() = if (Pc.light) Color(0xFFE7E7E9) else Color(0xFF262626)
 
@@ -318,7 +320,6 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
                 Act("Pen buttons") { page = ActionsPage.PEN_BUTTONS },
                 Act("Pressure and Smoothing") { page = ActionsPage.PRESSURE },
                 Act("Gesture controls") { vm.gestureControlsOpen = true },
-                Act("Plugins") { page = ActionsPage.PLUGINS },
                 Act("Store") {
                     // the sheet comes over the work, as it does on the desk: the panel goes first
                     vm.closePanels()
@@ -371,10 +372,6 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
                 }
                 if (shown == ActionsPage.CURSOR) {
                     CursorPage(vm) { page = ActionsPage.TABS }
-                    return@Column
-                }
-                if (shown == ActionsPage.PLUGINS) {
-                    PluginsPage(vm) { page = ActionsPage.TABS }
                     return@Column
                 }
                 if (shown == ActionsPage.PEN_BUTTONS) {
@@ -656,26 +653,13 @@ private fun PenButtonsPage(vm: CanvasViewModel, onBack: () -> Unit) {
 }
 
 /**
- * The plugins, a page of the panel: a card each, drawn from what the list says of them, in the
+ * The Store's installed plugins: a card each, drawn from what the list says of them, in the
  * order they were put in. A card held by its name lifts and follows the finger or pen, faint where
  * it was; let go over another card, it takes that one's place. Remove asks first.
  */
 @Composable
-private fun PluginsPage(vm: CanvasViewModel, onBack: () -> Unit) {
-    BackHandler(onBack = onBack)
+internal fun InstalledPluginCards(vm: CanvasViewModel, reveal: String?, modifier: Modifier, onRemoved: (String) -> Unit) {
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.readPlugins() }
-    val importer = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(vm::offerPlugin)
-    }
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 12.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp, 34.dp).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
-            Icon(PcIcons.ChevronLeft, contentDescription = "Back", tint = Pc.PanelTitle, modifier = Modifier.size(22.dp))
-        }
-        Text("Plugins", color = Pc.PanelTitle, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
-        Box(Modifier.height(34.dp).clickable { importer.launch(arrayOf("*/*")) }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-            Text("Import", color = Pc.Accent, fontSize = 17.sp, maxLines = 1)
-        }
-    }
     val shown = vm.pluginList
     // the plugin whose Remove was tapped, while it is asked about
     var removing by remember { mutableStateOf<PluginInfo?>(null) }
@@ -696,7 +680,7 @@ private fun PluginsPage(vm: CanvasViewModel, onBack: () -> Unit) {
     }
     // (for a hold that began before the list last changed)
     val dropNow by rememberUpdatedState(::drop)
-    Box(Modifier.onGloballyPositioned { listBounds = it.boundsInWindow() }) {
+    Box(modifier.onGloballyPositioned { listBounds = it.boundsInWindow() }) {
         Column(
             Modifier.kineticVerticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 13.dp),
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(20.dp),
@@ -705,6 +689,9 @@ private fun PluginsPage(vm: CanvasViewModel, onBack: () -> Unit) {
             if (shown.isEmpty()) Text("Nothing imported yet. Import a .procraft-plugin file to add one.", color = Pc.ActionsRow, fontSize = 15.sp, modifier = Modifier.padding(16.dp))
             for (plugin in shown) androidx.compose.runtime.key(plugin.id) {
                 val id = plugin.id
+                val focus = remember { BringIntoViewRequester() }
+                val placed = cardBounds.containsKey(id)
+                if (reveal == id && placed) androidx.compose.runtime.LaunchedEffect(id) { focus.bringIntoView() }
                 // gone from the list, it is nowhere: where it last was may be under another card
                 androidx.compose.runtime.DisposableEffect(id) {
                     onDispose {
@@ -716,7 +703,7 @@ private fun PluginsPage(vm: CanvasViewModel, onBack: () -> Unit) {
                     plugin,
                     vm,
                     Modifier.onGloballyPositioned { cardBounds[id] = it.boundsInWindow() }.alpha(if (dragged == id) 0.3f else 1f),
-                    head = Modifier.onSizeChanged { headHeights[id] = it.height }.pointerInput(id) {
+                    head = Modifier.bringIntoViewRequester(focus).onSizeChanged { headHeights[id] = it.height }.pointerInput(id) {
                         // held still, the card lifts; the rest of the press is its drag's, taken before
                         // the list under it sees it (moved first, the list scrolls instead)
                         awaitEachGesture {
@@ -774,7 +761,7 @@ private fun PluginsPage(vm: CanvasViewModel, onBack: () -> Unit) {
         onCancel = { removing = null },
         onAction = {
             removing = null
-            vm.removePlugin(it)
+            if (vm.removePlugin(it)) onRemoved(it.id)
         },
     )
 }
@@ -844,7 +831,10 @@ private fun PluginCard(plugin: PluginInfo, vm: CanvasViewModel, modifier: Modifi
                 }
                 for (action in feature.actions) {
                     Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
-                    PluginActionRow(action.label) { vm.runPluginAction(action.key) }
+                    PluginActionRow(action.label) {
+                        StoreSheet.hide()
+                        vm.runPluginAction(action.key)
+                    }
                 }
             }
         } else if (plugin.on && plugin.problem == null) {
@@ -854,7 +844,10 @@ private fun PluginCard(plugin: PluginInfo, vm: CanvasViewModel, modifier: Modifi
             }
             for (action in plugin.actions) {
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
-                PluginActionRow(action.label) { vm.runPluginAction(action.key) }
+                PluginActionRow(action.label) {
+                    StoreSheet.hide()
+                    vm.runPluginAction(action.key)
+                }
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))

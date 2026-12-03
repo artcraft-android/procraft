@@ -199,7 +199,7 @@ fun StoreOverlay(vm: CanvasViewModel) {
                 Modifier.fillMaxWidth(SHEET_W).fillMaxHeight(SHEET_H)
                     .clip(RoundedCornerShape(SHEET_CORNER)).background(BG),
             ) {
-                StorePage(StoreSheet.front(dir))
+                StorePage(StoreSheet.front(dir), vm)
             }
         }
     }
@@ -337,6 +337,7 @@ private sealed interface SheetPage {
     data class Source(val id: String) : SheetPage
     data object Settings : SheetPage
     data object Downloads : SheetPage
+    data class Plugins(val reveal: String? = null) : SheetPage
     data class SeeAll(val kind: ItemKind) : SheetPage
 }
 
@@ -447,6 +448,14 @@ internal class StoreFront(private val dir: File) {
             queued = pending
         }
         failure = read.exceptionOrNull()?.let { "The store couldn't be read." }
+    }
+
+    fun pluginRemoved(id: String, plugins: Plugins, onFailure: () -> Unit) {
+        val opened = store ?: return
+        installs.launch {
+            if (!withContext(Dispatchers.IO) { opened.forgetRemovedPlugin(id, plugins) }) onFailure()
+            read()
+        }
     }
 
     /** Adds the catalogue at [address] (a web address or a file on the device): null, or why not. */
@@ -642,8 +651,11 @@ internal fun StorePreview.toStoreBitmap(): Bitmap =
     }
 
 @Composable
-private fun StorePage(front: StoreFront) {
+private fun StorePage(front: StoreFront, vm: CanvasViewModel) {
     val scope = rememberCoroutineScope()
+    val importer = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let(vm::offerPlugin) }
     var page by remember { mutableStateOf<SheetPage>(SheetPage.Browse) }
     // the pages it came through, so back goes up one at a time as the desktop's does
     var history by remember { mutableStateOf(emptyList<SheetPage>()) }
@@ -723,15 +735,21 @@ private fun StorePage(front: StoreFront) {
                     onBack = ::stepBack,
                     onSettings = { go(SheetPage.Settings) },
                     onDownloads = { go(SheetPage.Downloads) },
+                    action = "Installed Plugins" to { go(SheetPage.Plugins()) },
                 )
                 is SheetPage.Item -> StoreBar(::stepBack, item?.name, onDownloads = { go(SheetPage.Downloads) })
                 is SheetPage.Source -> StoreBar(::stepBack, source?.name, onDownloads = { go(SheetPage.Downloads) })
                 is SheetPage.Settings -> StoreBar(::stepBack, "Settings", onDownloads = { go(SheetPage.Downloads) })
                 // nothing downloads from the page about downloads
                 is SheetPage.Downloads -> StoreBar(::stepBack, "Downloads")
+                is SheetPage.Plugins -> StoreBar(
+                    ::stepBack, "Installed Plugins",
+                    action = "Import" to { importer.launch(arrayOf("*/*")) },
+                )
                 is SheetPage.SeeAll -> StoreBar(
                     ::stepBack, sectionTitle(showing.kind),
                     onSort = { sorting = true }, onDownloads = { go(SheetPage.Downloads) },
+                    action = if (showing.kind == ItemKind.PLUGIN) "Installed" to { go(SheetPage.Plugins()) } else null,
                 )
             }
             when (showing) {
@@ -749,6 +767,7 @@ private fun StorePage(front: StoreFront) {
                         front, open,
                         onTell = { said = "Not installed" to it },
                         onItem = { other -> go(SheetPage.Item(other.listing)) },
+                        onManagePlugin = { go(SheetPage.Plugins(open.id)) },
                     )
                 }
                 is SheetPage.Settings -> PageScroll {
@@ -773,6 +792,13 @@ private fun StorePage(front: StoreFront) {
                 }
                 is SheetPage.Downloads -> PageScroll {
                     DownloadsPage(front) { go(SheetPage.Item(it.listing)) }
+                }
+                is SheetPage.Plugins -> InstalledPluginCards(
+                    vm, showing.reveal, Modifier.weight(1f).fillMaxWidth().padding(horizontal = INSET, vertical = 10.dp),
+                ) { id ->
+                    front.pluginRemoved(id, vm.plugins) {
+                        said = "Store" to "The install record couldn't be updated."
+                    }
                 }
                 is SheetPage.SeeAll -> SeeAllPage(front, showing.kind, sort, ascending, Modifier.weight(1f)) { go(SheetPage.Item(it.listing)) }
             }
@@ -1257,6 +1283,7 @@ private fun StoreBar(
     onSettings: (() -> Unit)? = null,
     onSort: (() -> Unit)? = null,
     onDownloads: (() -> Unit)? = null,
+    action: Pair<String, () -> Unit>? = null,
 ) {
     Row(Modifier.fillMaxWidth().padding(horizontal = INSET).height(BAR_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
         Icon(
@@ -1279,6 +1306,12 @@ private fun StoreBar(
         } else {
             Spacer(Modifier.weight(1f))
         }
+        action?.let { (label, run) ->
+            Text(
+                label, color = ACCENT, fontSize = 15.sp, maxLines = 1,
+                modifier = Modifier.clickable(role = Role.Button, onClick = run).padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+        }
         if (onSort != null) {
             SortGlyph(Modifier.clickable { onSort() })
             Spacer(Modifier.width(23.dp))
@@ -1291,7 +1324,7 @@ private fun StoreBar(
             GearGlyph(Modifier.clickable { onSettings() }.offset(x = 5.dp))
         } else if (onDownloads != null) {
             DownloadsGlyph(Modifier.clickable { onDownloads() })
-        } else {
+        } else if (action == null) {
             // the downloads page has no arrow to itself, and the name keeps its middle
             Spacer(Modifier.width(22.dp))
         }
@@ -1457,6 +1490,7 @@ private fun ItemPage(
     item: StoreItem,
     onTell: (String) -> Unit,
     onItem: (StoreItem) -> Unit,
+    onManagePlugin: () -> Unit,
 ) {
     val busy = front.installing.containsKey(item.listing)
     val waiting = front.queued.any { it.listing == item.listing }
@@ -1466,6 +1500,7 @@ private fun ItemPage(
     val update = standing == Standing.UPDATE
     // the button's word, in the desktop's order: on its way, then a problem, then an update
     val available = item.kind.supportsInstall()
+    val manage = item.kind == ItemKind.PLUGIN && isIn && !update
     val label = when {
         !available -> "Preview only"
         busy && item.kind == ItemKind.PLUGIN -> "Working"
@@ -1473,12 +1508,13 @@ private fun ItemPage(
         waiting -> "Queued"
         problem != null -> "Not installed"
         update -> "Update"
+        manage -> "Manage"
         isIn -> "Installed"
         else -> "Install"
     }
     // the accent while there is something to do, and the neutral fill when there is not
     val filled = available && problem == null && (!isIn || update || busy)
-    val acts = available && !busy && !waiting && (problem != null || !isIn || update)
+    val acts = available && !busy && !waiting && (problem != null || manage || !isIn || update)
     fun act() {
         if (!acts) return
         if (problem != null) {
@@ -1487,7 +1523,7 @@ private fun ItemPage(
             onTell(problem)
             return
         }
-        front.install(item)
+        if (manage) onManagePlugin() else front.install(item)
     }
 
     Spacer(Modifier.height(24.dp))
@@ -2205,7 +2241,7 @@ private fun sizeText(bytes: ULong): String =
 /** What the kind's page says about taking it, in the desktop's own words. */
 private fun caveat(kind: ItemKind): String = when (kind) {
     ItemKind.BRUSH_SET -> "Adds to the brush library."
-    ItemKind.PLUGIN -> "Runs code on your hooks. You can turn it off in Plugins, and nothing it draws or stores survives."
+    ItemKind.PLUGIN -> "Review what a plugin can access before installing it. You can turn it off in Installed Plugins."
     ItemKind.ASSET_PACK, ItemKind.BRUSH, ItemKind.BRUSH_LIBRARY -> "Browse the contents in the gallery."
 }
 

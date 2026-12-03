@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use egui::{Align2, Color32, Id, Order, Pos2, Rect, Sense, Stroke, Vec2};
 
+use crate::actions::{Act, Actions};
 use crate::alert::{Alert, Answer};
 use crate::look::{Look, Themed, Weight, argb, text, text_width, wrapped};
 use crate::{icons, ui};
@@ -98,6 +99,7 @@ enum View {
     /// One kind's whole list, as a section's See all opens it.
     SeeAll(procraft_core::ItemKind),
     Downloads,
+    Plugins,
 }
 
 /// Which choice menu is open.
@@ -219,6 +221,8 @@ pub struct StoreSheet {
     /// The item waiting on a file to be chosen, while the store cannot fetch one.
     installing: Option<procraft_core::StoreItem>,
     plugin_review: Option<(procraft_core::StoreItem, Arc<procraft_core::StorePluginReview>)>,
+    plugin_cards: Actions,
+    plugin_focus: Option<String>,
     /// The read in flight, if one is.
     job: Option<Job>,
     /// Whether the debug install hook already ran.
@@ -267,6 +271,12 @@ pub fn shot_setup(sheet: &mut StoreSheet) {
     match what.as_str() {
         "settings" => sheet.view = View::Settings,
         "downloads" => sheet.view = View::Downloads,
+        "plugins" => {
+            if sheet.view != View::Plugins {
+                sheet.go(View::Plugins);
+                sheet.plugin_focus = std::env::var("PROCRAFT_STORE_ITEM").ok();
+            }
+        }
         "add" => {
             sheet.view = View::Settings;
             sheet.adding = true;
@@ -319,6 +329,8 @@ impl Default for StoreSheet {
             removing: None,
             installing: None,
             plugin_review: None,
+            plugin_cards: Actions::default(),
+            plugin_focus: None,
             job: None,
             shot_installed: false,
             problem: None,
@@ -370,6 +382,16 @@ impl StoreSheet {
         self.adding = false;
         self.view = View::Browse;
         self.history.clear();
+        self.plugin_cards = Actions::default();
+        self.plugin_focus = None;
+    }
+
+    pub fn take_plugin_action(&mut self) -> Option<String> {
+        self.plugin_cards.take_plugin_action()
+    }
+
+    pub fn take_textures_asked(&mut self) -> Option<String> {
+        self.plugin_cards.take_textures_asked()
     }
 
     /// A step back, to the page this one was opened from; with nothing behind it, the store closes.
@@ -383,6 +405,9 @@ impl StoreSheet {
         }
         self.menu = None;
         self.typing = None;
+        if self.view == View::Plugins {
+            self.plugin_cards = Actions::default();
+        }
         match self.history.pop() {
             Some(previous) => {
                 self.view = previous;
@@ -412,17 +437,18 @@ impl StoreSheet {
         ctx: &egui::Context,
         look: &mut Look,
         session: &Arc<procraft_core::CanvasSession>,
-        plugins: &Arc<procraft_core::Plugins>,
-    ) {
+        prefs: &mut crate::prefs::Prefs,
+        plugin_dialog: bool,
+    ) -> Option<Act> {
         let Some(store) = self.store.clone() else {
             self.close();
-            return;
+            return None;
         };
         if std::mem::take(&mut self.check_brushes) {
             store.follow_brush_installs(session);
         }
         // what a worker read comes back here, one answer a frame
-        self.poll(ctx, session, plugins, &store);
+        self.poll(ctx, session, &prefs.plugins, &store);
         self.pictures.poll(ctx);
         let screen = ctx.content_rect();
         let shown = self.opened.map_or(1.0, |at| (at.elapsed().as_secs_f32() / IN_S).clamp(0.0, 1.0));
@@ -430,12 +456,13 @@ impl StoreSheet {
             ctx.request_repaint();
         }
         // an alert over the sheet takes Escape itself, so the sheet leaves it alone
-        if !self.alert.is_open() && ui::escape(ctx) {
+        let modal = self.alert.is_open() || self.plugin_cards.modal() || plugin_dialog;
+        if !modal && ui::escape_untaken(ctx) && ui::escape(ctx) {
             match self.typing.take() {
                 Some(_) => {}
                 None => {
                     self.back();
-                    return;
+                    return None;
                 }
             }
         }
@@ -445,12 +472,12 @@ impl StoreSheet {
         egui::Area::new(Id::unique("store scrim")).fixed_pos(screen.min).order(Order::Foreground).show(ctx, |area| {
             let beside = area.allocate_rect(screen, Sense::click());
             area.painter().rect_filled(screen, 0.0, Color32::from_black_alpha((DIM * shown * 255.0) as u8));
-            if beside.clicked() && !self.alert.is_open() {
+            if beside.clicked() && !modal {
                 self.close();
             }
         });
         if !self.open {
-            return;
+            return None;
         }
         // the page that is showing, found before the sheet is drawn
         let item = match &self.view {
@@ -463,7 +490,9 @@ impl StoreSheet {
         };
         // a press anywhere but the menu closes it
         let had_menu = self.menu.is_some();
-        egui::Area::new(Id::unique("store sheet")).fixed_pos(sheet.min).order(Order::Debug).show(ctx, |area| {
+        let mut act = None;
+        let order = if self.view == View::Plugins { Order::Foreground } else { Order::Debug };
+        egui::Area::new(Id::unique("store sheet")).fixed_pos(sheet.min).order(order).show(ctx, |area| {
             area.allocate_rect(sheet, Sense::click_and_drag());
             area.painter().add(
                 egui::epaint::Shadow { offset: [0, 0], blur: 48, spread: 0, color: Color32::from_black_alpha(130) }
@@ -480,6 +509,7 @@ impl StoreSheet {
                 (_, _, View::Settings) => Some("Settings".to_owned()),
                 (_, _, View::SeeAll(kind)) => Some(section_title(kind).to_owned()),
                 (_, _, View::Downloads) => Some("Downloads".to_owned()),
+                (_, _, View::Plugins) => Some("Installed Plugins".to_owned()),
                 _ => None,
             };
             if let Some(name) = centre {
@@ -504,7 +534,7 @@ impl StoreSheet {
                 }
                 right -= 40.0;
             }
-            if self.view != View::Downloads && !self.adding {
+            if !matches!(self.view, View::Downloads | View::Plugins) && !self.adding {
                 let downloads = Rect::from_center_size(Pos2::new(right - 11.0, back.center().y), Vec2::splat(32.0));
                 download_glyph(area.painter(), downloads.center(), 22.0, ink(TITLE));
                 if area.interact(downloads, area.scope_id().with("store downloads"), Sense::click()).clicked() {
@@ -524,6 +554,26 @@ impl StoreSheet {
                 }
                 _ => {}
             }
+            let action = match self.view {
+                View::Browse => Some("Installed Plugins"),
+                View::SeeAll(procraft_core::ItemKind::Plugin) => {
+                    right -= 38.0;
+                    Some("Installed")
+                }
+                View::Plugins => Some("Import"),
+                _ => None,
+            };
+            if let Some(label) = action.filter(|_| !self.adding) {
+                let at = Pos2::new(right, back.center().y);
+                let button = text(area.painter(), at, Align2::RIGHT_CENTER, label, 15.0, Weight::Medium, ink(ACCENT));
+                if area.interact(button.expand(7.0), area.scope_id().with("store plugins"), Sense::click()).clicked() {
+                    if self.view == View::Plugins {
+                        act = Some(Act::ImportPlugin);
+                    } else {
+                        self.go(View::Plugins);
+                    }
+                }
+            }
             let body = Rect::from_min_max(
                 Pos2::new(sheet.left() + INSET, sheet.top() + BAR),
                 Pos2::new(sheet.right() - INSET, sheet.bottom() - 20.0),
@@ -533,10 +583,16 @@ impl StoreSheet {
                 (_, Some(source)) => self.source_page(area, &store, body, ink, source.clone()),
                 _ if self.view == View::Settings => self.settings_page(area, look, &store, body, ink),
                 _ if self.view == View::Downloads => self.downloads_page(area, look, &store, body, ink),
+                _ if self.view == View::Plugins => {
+                    let width = body.width().min(610.0);
+                    let list = Rect::from_center_size(body.center(), Vec2::new(width, body.height() - 12.0));
+                    let focus = self.plugin_focus.take();
+                    act = act.or(self.plugin_cards.plugin_cards(area, list, prefs, focus.as_deref()));
+                }
                 _ if matches!(self.view, View::SeeAll(_)) => self.see_all_page(area, look, &store, body, ink),
                 _ => self.page(area, look, &store, body, ink),
             }
-            if area.interact(back, area.scope_id().with("store back"), Sense::click()).clicked() {
+            if !modal && area.interact(back, area.scope_id().with("store back"), Sense::click()).clicked() {
                 self.back();
             }
             if self.adding {
@@ -559,7 +615,7 @@ impl StoreSheet {
                     } else if let Some((item, review)) = self.plugin_review.take() {
                         self.approve_plugin(&store, item, review);
                     } else if let Some(item) = self.installing.take() {
-                        self.install_from_file(session, plugins, &store, item);
+                        self.install_from_file(session, &prefs.plugins, &store, item);
                     }
                 }
                 Some(_) => {
@@ -570,6 +626,20 @@ impl StoreSheet {
                 None => {}
             }
         }
+        if self.view == View::Plugins {
+            let changed = self.plugin_cards.plugin_menu(ctx, look, prefs, &mut Vec::new());
+            let restricted = self.plugin_cards.restricted_question(ctx, look, prefs);
+            let removed = self.plugin_cards.remove_question(ctx, look, prefs);
+            if let Some(id) = &removed
+                && !store.forget_removed_plugin(id.clone(), prefs.plugins.clone())
+            {
+                self.alert.tell("Store", "The install record couldn't be updated.", None);
+            }
+            if changed || restricted || removed.is_some() {
+                act = act.or(Some(Act::Prefs));
+            }
+        }
+        act
     }
 
     /// Takes an item's file from this machine, checks it against what the catalogue says, and
@@ -1489,6 +1559,7 @@ impl StoreSheet {
             .filter(|((source, id), _)| *id == item.id && *source == item.source)
             .map(|(_, why)| why.clone());
         let available = item.kind.supports_install();
+        let manage = item.kind == procraft_core::ItemKind::Plugin && is_in && !update;
         let label = if !available {
             "Preview only"
         } else if fetching && item.kind == procraft_core::ItemKind::Plugin {
@@ -1499,6 +1570,8 @@ impl StoreSheet {
             "Not installed"
         } else if update {
             "Update"
+        } else if manage {
+            "Manage"
         } else if is_in {
             "Installed"
         } else {
@@ -1542,7 +1615,7 @@ impl StoreSheet {
         // taking something from a catalogue: its file is fetched, and when no fetch of it works
         // the alert offers to take the file from this machine instead
         if available
-            && (problem.is_some() || (!is_in || update))
+            && (problem.is_some() || manage || !is_in || update)
             && !fetching
             && ui.interact(button, ui.scope_id().with("store install"), Sense::click()).clicked()
         {
@@ -1551,6 +1624,10 @@ impl StoreSheet {
                 Some(why) => {
                     self.problem = None;
                     self.alert.tell("Not installed", &why, None);
+                }
+                None if manage => {
+                    self.go(View::Plugins);
+                    self.plugin_focus = Some(item.id.clone());
                 }
                 None => self.start_install(store, item.clone()),
             }
@@ -2760,7 +2837,7 @@ enum Set {
 fn caveat(kind: procraft_core::ItemKind) -> &'static str {
     match kind {
         procraft_core::ItemKind::Plugin => {
-            "Runs code on your hooks. You can turn it off in Plugins, and nothing it draws or stores survives."
+            "Review what a plugin can access before installing it. You can turn it off in Installed Plugins."
         }
         procraft_core::ItemKind::BrushSet => "Adds to the brush library.",
         procraft_core::ItemKind::AssetPack | procraft_core::ItemKind::Brush | procraft_core::ItemKind::BrushLibrary => {
@@ -3211,7 +3288,10 @@ mod tests {
         let path = dir.to_string_lossy().into_owned();
         let store = procraft_core::Store::open(path.clone());
         let session = Arc::new(procraft_core::CanvasSession::new(64, 48));
-        let plugins = procraft_core::Plugins::with_store(dir.join("plugins").to_string_lossy().into_owned());
+        let mut prefs = crate::prefs::Prefs {
+            plugins: procraft_core::Plugins::with_store(dir.join("plugins").to_string_lossy().into_owned()),
+            ..Default::default()
+        };
         let mut sheet = StoreSheet { store: Some(store), open: true, ..StoreSheet::default() };
         let mut look = Look::default();
         // the window it is drawn in, and where the page puts the list's top edge in it: under the
@@ -3242,14 +3322,16 @@ mod tests {
             sheet: &mut StoreSheet,
             look: &mut Look,
             session: &Arc<procraft_core::CanvasSession>,
-            plugins: &Arc<procraft_core::Plugins>,
+            prefs: &mut crate::prefs::Prefs,
             screen: Rect,
             above: Rect,
             scroll: f32,
         ) -> Vec<(Rect, Rect)> {
             sheet.scroll = scroll;
             let input = egui::RawInput { screen_rect: Some(screen), ..egui::RawInput::default() };
-            let mut output = ctx.run_pass(input, |ctx| sheet.show(ctx, look, session, plugins));
+            let mut output = ctx.run_pass(input, |ctx| {
+                sheet.show(ctx, look, session, prefs, false);
+            });
             output.textures_delta.clear();
             output
                 .shapes
@@ -3265,11 +3347,11 @@ mod tests {
                 .collect()
         }
         // at rest nothing of the list reaches above it
-        let still = glyphs_above(&ctx, &mut sheet, &mut look, &session, &plugins, screen, above, 0.0);
+        let still = glyphs_above(&ctx, &mut sheet, &mut look, &session, &mut prefs, screen, above, 0.0);
         assert!(still.is_empty(), "at rest the list's glyphs stay under its top edge: {still:?}");
         // scrolled, the band's glyph crosses that edge (the scroll stops where the list ends): it
         // must still be clipped by the list, as its words are
-        let scrolled = glyphs_above(&ctx, &mut sheet, &mut look, &session, &plugins, screen, above, 420.0);
+        let scrolled = glyphs_above(&ctx, &mut sheet, &mut look, &session, &mut prefs, screen, above, 420.0);
         assert!(!scrolled.is_empty(), "the scroll brings a glyph over the list's top edge");
         assert!(sheet.scroll > 24.0, "the list has room to scroll: {}", sheet.scroll);
         for (bounds, clip) in &scrolled {

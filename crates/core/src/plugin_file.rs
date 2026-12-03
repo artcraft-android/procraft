@@ -61,7 +61,7 @@ pub(crate) const PICTURE_CODE: &str = "picture.wgsl";
 /// so many brushes.
 pub(crate) const BRUSH_SET: &str = "brushes.brushset";
 const MOST_SET_BRUSHES: usize = 64;
-const DECODED_BRUSH_SET: &str = ".decoded-brushes-v1";
+pub(crate) const DECODED_BRUSH_SET: &str = ".decoded-brushes-v1";
 /// Where each of the filters a plugin lists keeps its code, as `<key>.wgsl`.
 const FILTERS_FOLDER: &str = "filters";
 /// The most filters a plugin lists, and plugins it takes the place of.
@@ -1900,46 +1900,90 @@ pub(crate) fn read_package(bytes: &[u8]) -> Result<Package, Refusal> {
 
 /// Unpack and inspect the original archive in the Store decoder process.
 pub(crate) fn decode_store_plugin(input: std::fs::File, out: &mut impl std::io::Write) -> Result<(), String> {
-    use crate::store_decode::write_blob;
+    use crate::store_decode::{write_blob, write_u32};
     let mut bytes = Vec::new();
     input.take(MOST_FILE as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     if !bytes.starts_with(b"PK\x03\x04") {
         return Err(Refusal::NotAPlugin.text().to_owned());
     }
     let package = read_package(&bytes).map_err(|reason| reason.text().to_owned())?;
-    write_blob(out, &package.text).map_err(|e| e.to_string())?;
-    for (_, data) in package.files {
-        write_blob(out, &data).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    let v2 = package.manifest.api > 0;
+    let write = (|| -> std::io::Result<()> {
+        write_u32(out, u32::from(v2))?;
+        write_blob(out, &package.text)?;
+        if v2 {
+            write_u32(out, package.files.len() as u32)?;
+        }
+        for (path, data) in package.files {
+            if v2 {
+                write_blob(out, path.as_bytes())?;
+            }
+            write_blob(out, &data)?;
+        }
+        Ok(())
+    })();
+    write.map_err(|e| e.to_string())
 }
 
-/// Only the bounded manifest and its declared files come back. Recheck names, size and hashes
-/// before using any result. Code received from the worker still goes through the plugin sandbox.
 pub(crate) fn read_decoded_plugin(mut input: impl Read) -> Result<Package, String> {
-    use crate::store_decode::{end, read_blob};
+    use crate::store_decode::{end, read_blob, read_u32};
     let damaged = || Refusal::Damaged.text().to_owned();
+    let format = read_u32(&mut input).map_err(|_| damaged())?;
     let text = read_blob(&mut input, MOST_MANIFEST).map_err(|_| damaged())?;
-    let manifest = read_manifest(&text).map_err(|reason| reason.text().to_owned())?;
-    let mut files = Vec::with_capacity(manifest.files.len());
-    for listed in &manifest.files {
-        let data = read_blob(&mut input, listed.size.min(MOST_ENTRY)).map_err(|_| damaged())?;
-        if data.len() != listed.size || sha256(&data) != listed.sha256 {
-            return Err(Refusal::Mismatch.text().to_owned());
-        }
-        files.push((listed.path.clone(), data));
+    let mut package = match format {
+        0 => read_decoded_v1(&mut input, text),
+        1 => read_decoded_v2(&mut input, text),
+        _ => Err(Refusal::Damaged),
     }
+    .map_err(|reason| reason.text().to_owned())?;
     end(&mut input).map_err(|_| damaged())?;
-    let decoded_brushes = if manifest.holds.contains(&PluginPart::Brushes) {
-        let (_, data) = files.iter().find(|(path, _)| path == BRUSH_SET).ok_or_else(damaged)?;
+    if package.manifest.holds.contains(&PluginPart::Brushes) {
+        let (_, data) = package.files.iter().find(|(path, _)| path == BRUSH_SET).ok_or_else(damaged)?;
         let mut decoded = crate::store_decode::decode_bytes(crate::StoreDecodeKind::BrushSet, data)?;
         let mut staged = tempfile::tempfile().map_err(|error| error.to_string())?;
         std::io::copy(&mut decoded, &mut staged).map_err(|error| error.to_string())?;
-        Some(staged)
-    } else {
-        None
-    };
-    Ok(Package { manifest, text, files, decoded_brushes })
+        package.decoded_brushes = Some(staged);
+    }
+    Ok(package)
+}
+
+fn read_decoded_v1(mut input: impl Read, text: Vec<u8>) -> Result<Package, Refusal> {
+    use crate::store_decode::read_blob;
+    let manifest = read_manifest(&text)?;
+    let mut files = Vec::with_capacity(manifest.files.len());
+    for listed in &manifest.files {
+        let data = read_blob(&mut input, listed.size.min(MOST_ENTRY)).map_err(|_| Refusal::Damaged)?;
+        if data.len() != listed.size || sha256(&data) != listed.sha256 {
+            return Err(Refusal::Mismatch);
+        }
+        files.push((listed.path.clone(), data));
+    }
+    Ok(Package { manifest, text, files, decoded_brushes: None })
+}
+
+fn read_decoded_v2(mut input: impl Read, text: Vec<u8>) -> Result<Package, Refusal> {
+    use crate::store_decode::{read_blob, read_u32};
+    let count = read_u32(&mut input).map_err(|_| Refusal::Damaged)? as usize;
+    if count >= MOST_ENTRIES {
+        return Err(Refusal::TooBig);
+    }
+    let mut seen = [MANIFEST, crate::plugin_v2::MANIFEST, crate::plugin_v2::FILES]
+        .map(str::to_ascii_lowercase)
+        .into_iter()
+        .collect::<HashSet<_>>();
+    let mut remaining = MOST_UNPACKED - text.len();
+    let mut files = Vec::with_capacity(count);
+    for _ in 0..count {
+        let path = read_blob(&mut input, MOST_PATH).map_err(|_| Refusal::Damaged)?;
+        let path = String::from_utf8(path).map_err(|_| Refusal::Unsafe)?;
+        if !safe_path(&path) || !seen.insert(path.to_ascii_lowercase()) {
+            return Err(Refusal::Unsafe);
+        }
+        let data = read_blob(&mut input, remaining.min(MOST_ENTRY)).map_err(|_| Refusal::Damaged)?;
+        remaining -= data.len();
+        files.push((path, data));
+    }
+    crate::plugin_v2::package_from_files(text, files)
 }
 
 /// What a plugin file at `path` holds, read if it is a plain file of a size worth reading: a pipe
@@ -2172,7 +2216,7 @@ pub(crate) fn files_under(folder: &Path, prefix: &str, depth: usize, found: &mut
         } else {
             return None;
         }
-        if found.len() > MOST_ENTRIES + 1 {
+        if found.len() > MOST_ENTRIES + 2 {
             return None;
         }
     }

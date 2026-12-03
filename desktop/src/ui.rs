@@ -639,7 +639,30 @@ impl Interface {
         // the store's sheet goes last of all, over the canvas as it is being drawn and over every
         // bar, panel and popover: its scrim takes the presses that land on any of them
         if self.store.open {
-            self.store.show(ctx, &mut self.look, session, &self.prefs.plugins);
+            let plugin_dialog = self.plugin_alert.is_open() || self.textures.is_some();
+            match self.store.show(ctx, &mut self.look, session, &mut self.prefs, plugin_dialog) {
+                Some(Act::ImportPlugin) => {
+                    if let Some(path) = crate::files::pick_plugin() {
+                        self.offer_plugin_file(&path);
+                    }
+                }
+                Some(Act::PluginAction) => {
+                    if let Some(key) = self.store.take_plugin_action() {
+                        self.store.close();
+                        self.run_plugin_action(ctx, session, key);
+                    }
+                }
+                Some(Act::Prefs) => {
+                    self.prefs.apply(session);
+                    session.set_touch_settings(self.prefs.touch_settings(&self.gestures));
+                    self.prefs.keep();
+                }
+                _ => {}
+            }
+            if let Some(key) = self.store.take_textures_asked() {
+                self.textures = crate::textures::Textures::open(ctx, &self.prefs.plugins, &key);
+            }
+            self.plugin_textures(ctx, session);
             if self.store.take_brushes_changed() {
                 self.library.library_changed();
             }
@@ -1179,15 +1202,8 @@ impl Interface {
         if let Some(key) = self.actions_panel.take_textures_asked() {
             self.textures = crate::textures::Textures::open(&ctx, &self.prefs.plugins, &key);
         }
-        if let Some(sheet) = self.textures.as_mut() {
-            let (closed, changed) = sheet.show(&ctx, &self.prefs.plugins);
-            if closed {
-                self.textures = None;
-            }
-            if changed {
-                self.prefs.apply(session);
-                self.prefs.keep();
-            }
+        if !self.store.open {
+            self.plugin_textures(&ctx, session);
         }
         // the filter layers' list, over everything: one picked is added, and its settings open
         if let Some(sheet) = self.filter_list.as_mut() {
@@ -2719,6 +2735,18 @@ impl Interface {
         });
     }
 
+    fn plugin_textures(&mut self, ctx: &egui::Context, session: &CanvasSession) {
+        let Some(sheet) = self.textures.as_mut() else { return };
+        let (closed, changed) = sheet.show(ctx, &self.prefs.plugins);
+        if closed {
+            self.textures = None;
+        }
+        if changed {
+            self.prefs.apply(session);
+            self.prefs.keep();
+        }
+    }
+
     /// A plugin file's screen, while it shows: answered, the file is imported, or it was only
     /// being told something.
     pub fn plugin_alert(&mut self, ctx: &egui::Context) {
@@ -4158,7 +4186,7 @@ pub fn escape(ctx: &egui::Context) -> bool {
 }
 
 /// Escape was pressed this frame, and nothing open took it.
-fn escape_untaken(ctx: &egui::Context) -> bool {
+pub(crate) fn escape_untaken(ctx: &egui::Context) -> bool {
     ctx.input(|i| i.key_pressed(Key::Escape))
         && ctx.data(|d| d.get_temp::<u64>(escape_id())) != Some(ctx.cumulative_pass_nr())
 }

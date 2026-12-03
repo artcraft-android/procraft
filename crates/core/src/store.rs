@@ -430,6 +430,24 @@ impl Store {
         true
     }
 
+    /// Clears catalogue status after the plugin manager removes a plugin.
+    pub fn forget_removed_plugin(&self, id: String, plugins: Arc<crate::Plugins>) -> bool {
+        let _writing = self.writing_sources();
+        if plugins.plugins().iter().any(|plugin| plugin.id == id) {
+            return true;
+        }
+        let mut list = self.records();
+        let kept: Vec<_> = list.iter().filter(|one| one.kind != ItemKind::Plugin || one.id != id).cloned().collect();
+        if kept.len() == list.len() {
+            return true;
+        }
+        if !self.write_installed_list(&kept) {
+            return false;
+        }
+        *list = kept;
+        true
+    }
+
     /// Every item in every source that is on: one item where two sources list the same bytes, two
     /// where they list different bytes under one id.
     pub fn items(&self) -> Vec<StoreItem> {
@@ -809,7 +827,10 @@ fn shipped_items() -> &'static [StoreItem] {
                     publisher: manifest.publisher,
                     description: manifest.description,
                     licence: String::new(),
-                    requires: format!("Interface {}", manifest.interface),
+                    requires: manifest.min_app.map_or_else(
+                        || format!("Interface {}", manifest.interface),
+                        |version| format!("ProCraft {version} or later"),
+                    ),
                     category: shipped_category(folder).to_owned(),
                     tags: Vec::new(),
                     preview: String::new(),
@@ -988,6 +1009,13 @@ impl Store {
             })
             .collect();
         lines.push(format!("Package contains {}", contents.join(", ")));
+        if manifest.api > 0 {
+            let mut access = crate::plugins::can_do(manifest);
+            if let Some(restricted) = plugins.restricted_offer(manifest) {
+                access.push_str(restricted);
+            }
+            lines.push(access);
+        }
         let added: Vec<_> = manifest
             .permissions
             .iter()
@@ -2298,6 +2326,67 @@ mod tests {
             store.installed_listing(source, id.to_owned()).unwrap().source_pin,
             digest_of(text(&source_file).as_bytes())
         );
+    }
+
+    #[test]
+    fn store_reviews_and_installs_a_v2_plugin() {
+        use crate::plugin_v2::{MANIFEST, tests::manifest_json};
+        use procraft_engine::zip::ZipWriter;
+        use serde_json::json;
+
+        let root = tempfile::tempdir().unwrap();
+        let path = |name: &str| root.path().join(name).to_string_lossy().into_owned();
+        let store = Store::open(path("store"));
+        let plugins = crate::Plugins::with_store(path("plugins"));
+        let manifest = manifest_json();
+        let id = manifest["id"].as_str().unwrap();
+        let mut zip = ZipWriter::new();
+        zip.add(MANIFEST, manifest.to_string().as_bytes());
+        let code = crate::plugin_host::tests::module(
+            r#"(func (export "procraft_start") (result i32) i32.const 0)
+               (func (export "procraft_message") (param i32 i32) (result i32) i32.const 0)"#,
+        );
+        zip.add(crate::plugin_run::MODULE, &code);
+        zip.add("assets/grid.txt", b"grid");
+        let zip = zip.finish();
+        std::fs::write(path("plugin"), &zip).unwrap();
+        std::fs::write(
+            path("catalogue.json"),
+            json!({
+                "schema": 1,
+                "store": { "name": "Test Catalogue", "updated": "2026-11-25" },
+                "items": [{
+                    "id": id, "kind": "plugin", "name": manifest["name"],
+                    "publisher": manifest["author"], "version": manifest["version"],
+                    "description": manifest["description"], "file": "https://example.org/download",
+                    "bytes": zip.len(), "sha256": digest_of(&zip),
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(store.add_source(path("catalogue.json")), None);
+        let source = added(&store).unwrap().id;
+        let item = store.listing(&source, id).unwrap();
+        let inspected = store.review_plugin_file(item, plugins.clone(), path("plugin"));
+        assert!(inspected.failure.is_none(), "{:?}", inspected.failure);
+        let review = inspected.review.unwrap();
+        assert!(review.message().contains("Only turn it on if you trust who made it."));
+        assert!(plugins.plugins().is_empty());
+        assert_eq!(store.approve_plugin_listing(review), None);
+        let installed = plugins.plugins();
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].api, 1);
+        assert!(!installed[0].on);
+        assert_eq!(
+            crate::plugin_v2::read_asset(Path::new(&path("plugins")), id, "1.2.0", "grid.txt").as_deref(),
+            Some(b"grid".as_slice())
+        );
+        assert!(store.forget_removed_plugin(id.to_owned(), plugins.clone()));
+        assert!(store.installed_listing(source.clone(), id.to_owned()).is_some());
+        assert!(plugins.remove(id.to_owned()).is_some());
+        assert!(store.forget_removed_plugin(id.to_owned(), plugins));
+        assert!(store.installed_listing(source, id.to_owned()).is_none());
     }
 
     #[test]

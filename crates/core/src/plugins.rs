@@ -901,7 +901,7 @@ fn move_chosen(store: &std::path::Path, to: &PluginInfo, replaced: &Replaced, fr
 }
 
 /// What the offer says `manifest` can do.
-fn can_do(manifest: &Manifest) -> String {
+pub(crate) fn can_do(manifest: &Manifest) -> String {
     // version 2: full trust
     if manifest.api > 0 {
         return v2::FULL_ACCESS_SENTENCE.to_owned();

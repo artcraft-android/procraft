@@ -2,17 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- the store reads its catalogues and their files from where they are listed -->
-    <uses-permission android:name="android.permission.INTERNET" />
-
     <!-- Save to Gallery on Android 8 and 9, which write into the shared Pictures and Movies
          folders only with this; later versions need nothing to add to the media store -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
 
-    <!-- Plugins' HTTP requests (docs/plugins/v2.md): only a plugin someone turned on, with
-         Restricted mode off, makes one; the app itself goes online for nothing -->
+    <!-- Store catalogues, downloads and HTTP requests from enabled plugins. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application

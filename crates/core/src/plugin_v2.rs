@@ -15,8 +15,8 @@ use procraft_engine::zip::ZipReader;
 use serde::{Deserialize, Serialize};
 
 use crate::plugin_file::{
-    self, Listed, MOST_ENTRY, MOST_MANIFEST, Manifest, OWN_PREFIX, Package, Refusal, Shape, read_capped, safe_path,
-    sha_digits, sha256, shows_plainly, valid_id, valid_version, version_parts,
+    self, DECODED_BRUSH_SET, Listed, MOST_ENTRIES, MOST_ENTRY, MOST_MANIFEST, Manifest, OWN_PREFIX, Package, Refusal,
+    Shape, read_capped, safe_path, sha_digits, sha256, shows_plainly, valid_id, valid_version, version_parts,
 };
 use crate::plugin_run::MODULE;
 use crate::plugins::PluginPart;
@@ -234,22 +234,31 @@ pub(crate) fn read_manifest(text: &[u8], files: Vec<Listed>) -> Result<Manifest,
 /// A version 2 plugin file, its entries already checked for what they claim (sizes, paths, how far
 /// they shrink): its manifest read and its module checked, nothing run.
 pub(crate) fn read_package(zip: &ZipReader<'_>) -> Result<Package, Refusal> {
+    if zip.size(MANIFEST).ok_or(Refusal::Damaged)? > MOST_MANIFEST {
+        return Err(Refusal::TooBig);
+    }
     let text = zip.read(MANIFEST).ok_or(Refusal::Damaged)?;
-    let names: Vec<String> = zip.names().filter(|n| *n != MANIFEST).map(str::to_owned).collect();
+    let files = zip
+        .names()
+        .filter(|&name| name != MANIFEST)
+        .map(|name| Ok((name.to_owned(), zip.read(name).ok_or(Refusal::Damaged)?)))
+        .collect::<Result<_, Refusal>>()?;
+    package_from_files(text, files)
+}
+
+pub(crate) fn package_from_files(text: Vec<u8>, files: Vec<(String, Vec<u8>)>) -> Result<Package, Refusal> {
     // the list is the app's to write; and code it must have
-    if names.iter().any(|n| n == FILES || n == plugin_file::MANIFEST) || !names.iter().any(|n| n == MODULE) {
+    if files.iter().any(|(name, _)| name == FILES || name == plugin_file::MANIFEST) {
         return Err(Refusal::Described);
     }
-    let mut files = Vec::with_capacity(names.len());
-    let mut listed = Vec::with_capacity(names.len());
-    for name in names {
-        let data = zip.read(&name).ok_or(Refusal::Damaged)?;
-        if name == MODULE && (data.len() > MOST_MODULE || !crate::plugin_host::can_load(&data)) {
-            return Err(Refusal::Code);
-        }
-        listed.push(Listed { path: name.clone(), sha256: sha256(&data), size: data.len() });
-        files.push((name, data));
+    let (_, module) = files.iter().find(|(name, _)| name == MODULE).ok_or(Refusal::Described)?;
+    if module.len() > MOST_MODULE || !crate::plugin_host::can_load(module) {
+        return Err(Refusal::Code);
     }
+    let listed = files
+        .iter()
+        .map(|(path, data)| Listed { path: path.clone(), sha256: sha256(data), size: data.len() })
+        .collect();
     let manifest = read_manifest(&text, listed)?;
     Ok(Package { manifest, text, files, decoded_brushes: None })
 }
@@ -274,12 +283,14 @@ pub(crate) fn read_folder(folder: &Path, id: &str, version: &str, found: &[Strin
     let text = read_capped(&folder.join(MANIFEST), MOST_MANIFEST)?;
     let list = read_capped(&folder.join(FILES), MOST_MANIFEST)?;
     let listed: Vec<ListedFile> = serde_json::from_slice(&list).ok()?;
+    let decoded_brushes = found.iter().any(|f| f == DECODED_BRUSH_SET);
     // exactly what is listed, besides the manifest and the list
     let mut paths = HashSet::new();
     let fits = listed.iter().all(|f| safe_path(&f.path) && sha_digits(&f.sha256) && paths.insert(f.path.clone()));
     if !fits
-        || found.len() != listed.len() + 2
-        || !found.iter().all(|f| f == MANIFEST || f == FILES || paths.contains(f))
+        || listed.len() >= MOST_ENTRIES
+        || found.len() != listed.len() + 2 + usize::from(decoded_brushes)
+        || !found.iter().all(|f| f == MANIFEST || f == FILES || f == DECODED_BRUSH_SET || paths.contains(f))
     {
         return None;
     }
@@ -295,6 +306,9 @@ pub(crate) fn read_folder(folder: &Path, id: &str, version: &str, found: &[Strin
         files.push(Listed { path: f.path, sha256: f.sha256, size: f.size });
     }
     let manifest = read_manifest(&text, files).ok()?;
+    if decoded_brushes && !manifest.holds.contains(&PluginPart::Brushes) {
+        return None;
+    }
     (manifest.id == id && manifest.version == version).then_some(manifest)
 }
 
