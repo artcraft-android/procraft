@@ -3766,15 +3766,17 @@ impl CanvasSession {
     /// the window, keeping its turn, settling into place as [`CanvasSession::settle_to_fit`] does.
     pub fn settle_to_actual_size(&self) {
         let mut st = self.shared.lock();
-        let Some(from) = st.view else { return };
-        let middle = Vec2::new(st.window_size.0 as f32 / 2.0, st.window_size.1 as f32 / 2.0);
-        let Some(to) =
-            from.screen_to_canvas(middle).and_then(|c| View::centred(c, 1.0, from.rotation(), st.window_size))
-        else {
-            return;
-        };
-        st.view_motion = Some(ViewMotion { from, to, start: std::time::Instant::now(), curve: ViewCurve::Settle });
-        self.shared.frame(&mut st);
+        self.settle_to_zoom(&mut st, 1.0);
+    }
+
+    /// Zooms to the canvas's print size (a physical inch or centimetre on the canvas to the same
+    /// on a display of `screen_ppi` window pixels an inch, using the canvas's DPI) about the
+    /// middle of the window, keeping its turn, settling into place as
+    /// [`CanvasSession::settle_to_fit`] does. Does nothing if `screen_ppi` is not positive.
+    pub fn settle_to_print_size(&self, screen_ppi: f32) {
+        let mut st = self.shared.lock();
+        let Some(zoom) = procraft_engine::view::print_size_zoom(st.doc.dpi, screen_ppi) else { return };
+        self.settle_to_zoom(&mut st, zoom);
     }
 
     /// Turns the canvas back upright about the middle of the window, keeping its zoom and what is
@@ -4354,6 +4356,20 @@ impl CanvasSession {
 }
 
 impl CanvasSession {
+    /// Zooms to `zoom` (window pixels per canvas pixel) about the middle of the window, keeping
+    /// its turn, settling into place as [`CanvasSession::settle_to_fit`] does.
+    fn settle_to_zoom(&self, st: &mut State, zoom: f32) {
+        let Some(from) = st.view else { return };
+        let middle = Vec2::new(st.window_size.0 as f32 / 2.0, st.window_size.1 as f32 / 2.0);
+        let Some(to) =
+            from.screen_to_canvas(middle).and_then(|c| View::centred(c, zoom, from.rotation(), st.window_size))
+        else {
+            return;
+        };
+        st.view_motion = Some(ViewMotion { from, to, start: std::time::Instant::now(), curve: ViewCurve::Settle });
+        self.shared.frame(st);
+    }
+
     /// Lets the frames, drawn on a thread of their own, lay what they lay a share at a time (a
     /// heavy brush's stroke's end) before what comes next runs the canvas's work, which would lay
     /// it all at once on this thread: that held the app for seconds, and a phone's Vulkan driver

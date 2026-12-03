@@ -217,6 +217,7 @@ extension CanvasModel {
         case .interface: toggleBars()
         case .fitCanvas: settleToFit()
         case .actualSize: settleToActualSize()
+        case .printSize: settleToPrintSize()
         case .quickshape: quickShapeLast()
         case .quickshapeOn:
             let gestures = Gestures.shared

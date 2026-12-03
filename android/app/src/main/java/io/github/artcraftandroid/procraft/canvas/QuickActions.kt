@@ -36,6 +36,27 @@ val QuickAction.Companion.LISTED: List<QuickAction?> get() = listed
 val QuickAction.Companion.ADJUSTMENTS_LISTED: List<QuickAction> get() = adjustmentsListed
 
 /**
+ * Physical pixels per inch of a display from [metrics] ([android.util.DisplayMetrics.xdpi] and
+ * [android.util.DisplayMetrics.ydpi], falling back to [android.util.DisplayMetrics.densityDpi]
+ * and 160 dpi when the OS reports none).
+ */
+internal fun physicalPpi(metrics: android.util.DisplayMetrics): Float =
+    physicalPpi(metrics.xdpi, metrics.ydpi, metrics.densityDpi)
+
+/** Physical pixels per inch from horizontal/vertical densities, falling back to [densityDpi]. */
+internal fun physicalPpi(xdpi: Float, ydpi: Float, densityDpi: Int): Float {
+    val xOk = xdpi.isFinite() && xdpi > 0f
+    val yOk = ydpi.isFinite() && ydpi > 0f
+    return when {
+        xOk && yOk -> (xdpi + ydpi) * 0.5f
+        xOk -> xdpi
+        yOk -> ydpi
+        densityDpi > 0 -> densityDpi.toFloat()
+        else -> 160f
+    }
+}
+
+/**
  * Where the QuickMenu's ring is drawn: its middle (window pixels) and the pixels a point takes,
  * kept while its buttons take aim. What the touch that opened the menu aims at is read against it.
  */

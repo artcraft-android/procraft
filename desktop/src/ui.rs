@@ -67,6 +67,8 @@ pub enum Action {
     Export(Format, u8),
     /// The file a plugin makes of the artwork's layers (by its place among those offered).
     PluginExport(u8),
+    /// Zoom the canvas so a physical inch on the document matches a physical inch on the display.
+    PrintSize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1969,6 +1971,7 @@ impl Interface {
             QuickAction::Interface => self.toggle_bars(session),
             QuickAction::FitCanvas => session.settle_to_fit(),
             QuickAction::ActualSize => session.settle_to_actual_size(),
+            QuickAction::PrintSize => self.actions.push(Action::PrintSize),
             QuickAction::Quickshape => {
                 if let Some(info) = session.quickshape_last() {
                     self.snapped(info);

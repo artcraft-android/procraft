@@ -21,6 +21,7 @@ mod copy_paste;
 mod crop;
 mod curve;
 mod custom_canvas;
+mod display_ppi;
 mod edit_layout;
 mod export_card;
 mod files;
@@ -1952,6 +1953,13 @@ impl App {
             Action::PluginExport(i) => {
                 if let Some(export) = session.plugin_exports().into_iter().nth(usize::from(i)) {
                     files::export_plugin(session, &export.key, &mut self.ui.export_card);
+                }
+                None
+            }
+            Action::PrintSize => {
+                if let Some(screen) = &self.screen {
+                    session.settle_to_print_size(display_ppi::screen_ppi(&screen.window));
+                    screen.window.request_redraw();
                 }
                 None
             }

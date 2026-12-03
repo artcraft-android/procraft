@@ -2494,6 +2494,67 @@ final class CanvasModel {
         followView()
     }
 
+    /// One physical inch (or centimetre) on the canvas to the same on the screen; what is over it
+    /// follows the view as it settles.
+    func settleToPrintSize() {
+        session.settleToPrintSize(screenPpi: Self.currentScreenPpi())
+        followView()
+    }
+
+    /// Window backing pixels per physical inch on the screen currently showing the canvas,
+    /// accounting for iPadOS / iOS Display Zoom ("More Space") scaling where `scale` differs from
+    /// `nativeScale`.
+    private static func currentScreenPpi() -> Float {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        let screen = scene?.screen ?? UIScreen.main
+        // External monitors on iPadOS do not expose physical dimensions through UIKit.
+        guard screen === UIScreen.main else {
+            return Float(96.0 * max(screen.scale, 1.0))
+        }
+        let nativePpi = builtInNativePpi(screen: screen)
+        let ratio = screen.nativeScale > 0 ? screen.scale / screen.nativeScale : 1.0
+        return Float(nativePpi * ratio)
+    }
+
+    /// Physical pixels per inch of the device's built-in display.
+    private static func builtInNativePpi(screen: UIScreen) -> CGFloat {
+        var system = utsname()
+        uname(&system)
+        let machine = withUnsafeBytes(of: &system.machine) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        let shortSide = min(screen.nativeBounds.width, screen.nativeBounds.height)
+        let longSide = max(screen.nativeBounds.width, screen.nativeBounds.height)
+        // iPad mini models (Retina 7.9" and 8.3"): 326 PPI; all other Retina iPads: 264 PPI.
+        let iPadMinis: Set<String> = [
+            "iPad4,4", "iPad4,5", "iPad4,6", "iPad4,7", "iPad4,8", "iPad4,9",
+            "iPad5,1", "iPad5,2", "iPad11,1", "iPad11,2",
+            "iPad14,1", "iPad14,2", "iPad16,1", "iPad16,2",
+        ]
+        if iPadMinis.contains(machine) || (shortSide == 1488 && longSide == 2266) {
+            return 326.0
+        }
+        if machine.hasPrefix("iPad") {
+            return 264.0
+        }
+        if machine == "iPhone13,1" || machine == "iPhone14,4" {
+            return 476.0
+        }
+        let plusPhones: Set<String> = [
+            "iPhone7,1", "iPhone8,2", "iPhone9,2", "iPhone9,4", "iPhone10,2", "iPhone10,5",
+        ]
+        if plusPhones.contains(machine) {
+            return 401.0
+        }
+        if machine.hasPrefix("iPhone") {
+            return screen.nativeScale > 2.5 ? 460.0 : 326.0
+        }
+        // Simulator or future hardware fallback from UIKit point density baseline.
+        let base: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 132.0 : 163.0
+        return base * max(screen.nativeScale, 1.0)
+    }
+
     func followView() {
         settling?.invalidate()
         let session = session

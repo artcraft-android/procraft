@@ -2815,6 +2815,34 @@ fn gestures_move_the_view_and_bad_values_are_ignored() {
 }
 
 #[test]
+fn print_size_zooms_to_screen_ppi_over_canvas_dpi_keeping_centre_and_turn() {
+    let Some(s) = session(300, 300) else { return };
+    assert!(s.set_dpi(300.0));
+    // pan and turn first: Print size keeps what is in the middle and its turn
+    s.view_gesture(150.0, 150.0, 12.0, -8.0, 2.0, 0.35);
+    let middle = procraft_engine::geom::Vec2::new(150.0, 150.0);
+    let before = s.shared.lock().view.unwrap();
+    let centre = before.screen_to_canvas(middle).unwrap();
+    // 300 DPI canvas on a 150 PPI screen -> 0.5x zoom (1 in = 300 canvas px = 150 screen px)
+    s.settle_to_print_size(150.0);
+    let to = s.shared.lock().view_motion.expect("settling to print size").to;
+    assert!((to.zoom() - 0.5).abs() < 1e-4, "{}", to.zoom());
+    assert!((to.rotation() - before.rotation()).abs() < 1e-4);
+    assert!(to.to_screen().apply(centre).distance(middle) < 1e-3);
+    // changing the canvas's DPI changes the print size zoom accordingly
+    assert!(s.set_dpi(150.0));
+    s.settle_to_print_size(264.0);
+    let to = s.shared.lock().view_motion.expect("settling to print size").to;
+    assert!((to.zoom() - 264.0 / 150.0).abs() < 1e-4, "{}", to.zoom());
+    // bad screen PPI leaves the view as it is
+    s.shared.lock().view_motion = None;
+    for bad in [0.0, -100.0, f32::NAN, f32::INFINITY] {
+        s.settle_to_print_size(bad);
+        assert!(s.shared.lock().view_motion.is_none(), "{bad}");
+    }
+}
+
+#[test]
 fn layers_change_undoably() {
     let Some(s) = session(100, 100) else { return };
     let first = s.layers()[0].id;

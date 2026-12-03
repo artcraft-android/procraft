@@ -110,6 +110,7 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
         windowHeight = height
         vm.windowSize = Offset(width.toFloat(), height.toFloat())
         vm.screenDensity = resources.displayMetrics.density
+        vm.screenPpi = physicalPpi(resources.displayMetrics)
         windowRotation = rotation
     }
 

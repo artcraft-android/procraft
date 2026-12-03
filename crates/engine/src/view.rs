@@ -6,6 +6,17 @@ use crate::geom::{Affine, Vec2};
 pub const MIN_ZOOM: f32 = 0.02;
 pub const MAX_ZOOM: f32 = 64.0;
 
+/// The viewport zoom (screen pixels per canvas pixel) at which a physical inch (or centimetre) of
+/// a canvas at `canvas_dpi` measures the same on a display of `screen_ppi` window pixels an inch.
+/// None if either density is not finite or not positive.
+pub fn print_size_zoom(canvas_dpi: f32, screen_ppi: f32) -> Option<f32> {
+    if !(canvas_dpi.is_finite() && canvas_dpi > 0.0 && screen_ppi.is_finite() && screen_ppi > 0.0) {
+        return None;
+    }
+    let zoom = screen_ppi / canvas_dpi;
+    zoom.is_finite().then(|| zoom.clamp(MIN_ZOOM, MAX_ZOOM))
+}
+
 /// A canvas let go within this of a right angle (radians, 5°) turns the rest of the way onto it.
 pub const TURN_SNAP: f32 = 5.0 * std::f32::consts::PI / 180.0;
 
@@ -292,5 +303,36 @@ mod tests {
         let mut zoomed = v;
         zoomed.gesture(Vec2::ZERO, Vec2::ZERO, 3.0, 0.0);
         assert!((v.move_seconds(&zoomed).unwrap() - (0.134 + 0.366 * 0.5 / 3.0)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn print_size_zoom_maps_a_physical_inch_or_cm_on_canvas_to_the_same_on_screen() {
+        // 300 DPI canvas on a 150 PPI screen: 1 in (300 canvas px) draws as 150 screen px = 1 in
+        let zoom = print_size_zoom(300.0, 150.0).unwrap();
+        assert!((zoom - 0.5).abs() < 1e-6);
+        assert!((300.0 * zoom / 150.0 - 1.0).abs() < 1e-6);
+        // 1 cm on the canvas (300 / 2.54 px) draws as 1 cm on screen (150 / 2.54 px)
+        let cm_canvas_px = 300.0 / 2.54;
+        let cm_screen_cm = (cm_canvas_px * zoom) / 150.0 * 2.54;
+        assert!((cm_screen_cm - 1.0).abs() < 1e-5);
+        // 300 DPI on a 264 PPI iPad -> 0.88; 132 DPI on a 264 PPI iPad -> 2.0
+        assert!((print_size_zoom(300.0, 264.0).unwrap() - 0.88).abs() < 1e-5);
+        assert!((print_size_zoom(132.0, 264.0).unwrap() - 2.0).abs() < 1e-5);
+        // extreme ratios clamp to the view's zoom limits
+        assert_eq!(print_size_zoom(9999.0, 96.0), Some(MIN_ZOOM));
+        assert_eq!(print_size_zoom(1.0, 300.0), Some(MAX_ZOOM));
+        // invalid densities give none
+        for (dpi, ppi) in [
+            (0.0, 96.0),
+            (-300.0, 96.0),
+            (300.0, 0.0),
+            (300.0, -96.0),
+            (f32::NAN, 96.0),
+            (300.0, f32::NAN),
+            (f32::INFINITY, 96.0),
+            (300.0, f32::INFINITY),
+        ] {
+            assert_eq!(print_size_zoom(dpi, ppi), None, "({dpi}, {ppi})");
+        }
     }
 }
