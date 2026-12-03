@@ -532,6 +532,22 @@ mod tests {
     /// warns of memory; and by the time each returns, an action noted before it is in the log.
     #[test]
     fn the_trail_is_written_as_the_log_is_shared_as_the_app_crashes_and_as_memory_runs_short() {
+        // Other tests can fill or flush the process's trail between a probe and its assertion.
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "trail::tests::log_trail_probe", "--test-threads=1"])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        assert!(
+            run.status.success() && stdout.contains("1 passed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+
+    #[test]
+    #[ignore = "run in a fresh process by the log-sharing test"]
+    fn log_trail_probe() {
         let dir = std::env::temp_dir().join(format!("procraft-trail-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         note_named(Act::Gesture, Name::of("probe shared"), [0; 3]);
@@ -586,10 +602,11 @@ mod tests {
             let _ = trail.note(t, act, name, [i64::from(i), 0, 0]);
         }
         let each = t.elapsed() / N;
-        // the app's own, behind its lock
+        // Measure the lock without filling the app's trail with benchmark entries.
+        let ring = Mutex::new(Trail::new());
         let t = Instant::now();
         for i in 0..N {
-            super::trail().note(
+            ring.lock().unwrap().note(
                 Instant::now(),
                 Act::Tool,
                 Name::of(if i % 2 == 0 { "paint" } else { "erase" }),
