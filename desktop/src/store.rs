@@ -651,7 +651,7 @@ impl StoreSheet {
         store: &Arc<procraft_core::Store>,
         item: procraft_core::StoreItem,
     ) {
-        let Some(path) = rfd::FileDialog::new().set_title("The file the catalogue lists").pick_file() else {
+        let Some(path) = crate::files::dialog().set_title("The file the catalogue lists").pick_file() else {
             return;
         };
         self.apply_file(session, plugins, store, item, path, None);

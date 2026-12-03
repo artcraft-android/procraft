@@ -1243,9 +1243,7 @@ fn seed() -> u64 {
 mod tests {
     use super::*;
 
-    /// Every file dialog and message box the app opens is made by `dialog()` or `message()`, so
-    /// each belongs to the app's window: opened from anywhere else (an export's Save dialog in
-    /// full screen above all), one could open behind the window, unseen, the app waiting on it.
+    /// File dialogs use the window as their parent. Messages are drawn in the app.
     #[test]
     fn every_dialog_is_made_where_it_is_given_the_window() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -1274,18 +1272,12 @@ mod tests {
             }
         }
         made.sort();
-        // the two in this file: `dialog()`'s and `message()`'s
-        assert_eq!(made.len(), 2, "{made:?}");
+        assert_eq!(made.len(), 1, "{made:?}");
         assert!(made.iter().all(|m| m.starts_with("files.rs:")), "{made:?}");
         let here = include_str!("files.rs").replace("\r\n", "\n");
-        for (made_by, name) in [
-            ("pub fn dialog() -> FileDialog {", "FileDialog::new()"),
-            ("fn message() -> MessageDialog {", "MessageDialog::new()"),
-        ] {
-            let body = here.split(made_by).nth(1).expect(made_by);
-            let body = &body[..body.find("\n}").expect("its end")];
-            assert!(body.contains(name) && body.contains(".set_parent(window)"), "{made_by}");
-        }
+        let body = here.split("pub fn dialog() -> FileDialog {").nth(1).expect("dialog");
+        let body = &body[..body.find("\n}").expect("its end")];
+        assert!(body.contains("FileDialog::new()") && body.contains(".set_parent(window)"));
     }
 
     /// A file made copied where the person picks is there whole, or not at all: a copy that can't

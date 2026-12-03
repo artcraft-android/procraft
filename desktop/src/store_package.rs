@@ -653,7 +653,7 @@ impl StorePackage {
         }
         let images = match source {
             0 => {
-                let picker = rfd::FileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg", "webp"]);
+                let picker = crate::files::dialog().add_filter("Pictures", &["png", "jpg", "jpeg", "webp"]);
                 let paths = if target == GALLERY_SOURCE {
                     picker.pick_files()
                 } else {
@@ -688,7 +688,7 @@ impl StorePackage {
 
     /// Takes the pack's own file: its picture is composed from the pictures the archive holds.
     fn pick_pack(&mut self, ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new().add_filter("ProCraft brush and asset files", &SHARE_FILES).pick_file()
+        let Some(path) = crate::files::dialog().add_filter("ProCraft brush and asset files", &SHARE_FILES).pick_file()
         else {
             return;
         };
@@ -1389,7 +1389,7 @@ impl StorePackage {
     /// Writes it out: its file, the store's pictures, and a details file saying what a listing
     /// needs.
     fn export(&mut self, session: &Arc<CanvasSession>) {
-        let Some(folder) = rfd::FileDialog::new().set_title("Where the set goes").pick_folder() else { return };
+        let Some(folder) = crate::files::dialog().set_title("Where the set goes").pick_folder() else { return };
         match self.write_package(&folder, session) {
             Ok(dir) => {
                 self.open = false;
