@@ -23,6 +23,8 @@ use crate::menu::{Glass, Menu};
 use crate::panel::{self, PANEL_TITLE};
 use crate::prefs::{CursorShows, CursorStyle, Prefs, RAPID_UNDO_MAX_S, RAPID_UNDO_MIN_S};
 
+mod installed_plugins;
+
 const ACTIONS_WIDTH: f32 = 390.0;
 const TAB_IDLE: Themed = Themed(0xFFA3A3A3, 0xFF404040);
 const ACTIONS_GROUP: Themed = Themed(0x420C0C0C, 0xFFE8E8E8);
@@ -44,13 +46,6 @@ const CHOICE_HEIGHT: f32 = 42.0;
 const SLIDE_HEIGHT: f32 = 63.0;
 const GROUP_GAP: f32 = 20.0;
 const HEADING_HEIGHT: f32 = 45.0;
-/// A card on the Plugins page: above its description, its problem's line, under it,
-/// how far in, and its tag; and the page with nothing on it.
-const PLUGIN_HEAD: f32 = 40.0;
-const PLUGIN_PROBLEM: f32 = 22.0;
-const PLUGIN_FOOT: f32 = 12.0;
-const PLUGINS_EMPTY: f32 = 60.0;
-const PLUGIN_INSET: f32 = 16.0;
 /// The panel ends this far above the window's bottom edge, and its rows scroll past this tall.
 const BOTTOM_MARGIN: f32 = 25.0;
 const MOST_ROWS: f32 = 760.0;
@@ -94,9 +89,11 @@ pub enum Act {
     AdvancedSettings,
     /// The keyboard shortcuts' list.
     Shortcuts,
+    /// The store's own sheet, over the work.
+    Store,
     /// A plugin file to pick and ask about.
     ImportPlugin,
-    /// A plugin's action tapped on its card: [`ActionsPanel::take_plugin_action`] says which.
+    /// A plugin's action tapped on its card: [`Actions::take_plugin_action`] says which.
     PluginAction,
     /// A file a plugin makes of the artwork's layers, by its place in [`Showing::plugin_exports`].
     PluginExport(u8),
@@ -139,7 +136,6 @@ pub enum Page {
     Tabs,
     Pressure,
     Cursor,
-    Plugins,
     /// What the pen's side buttons do.
     PenButtons,
 }
@@ -457,7 +453,7 @@ fn groups(tab: usize, showing: &Showing, prefs: &Prefs) -> Vec<Vec<Row>> {
                     Button("Pen buttons", None, Some(Act::Page(Page::PenButtons))),
                     Button("Pressure and Smoothing", None, Some(Act::Page(Page::Pressure))),
                     Button("Gesture controls", None, Some(Act::GestureControls)),
-                    Button("Plugins", None, Some(Act::Page(Page::Plugins))),
+                    Button("Store", None, Some(Act::Store)),
                 ],
                 vec![
                     Slide(
@@ -573,6 +569,12 @@ pub struct Actions {
     /// Restricted mode being turned off: the warning it asks first.
     restricting: Alert,
     remove_what: Option<String>,
+    plugin_selected: Option<String>,
+    plugin_query: String,
+    plugin_search: Option<Id>,
+    plugin_compact: bool,
+    plugin_detail: bool,
+    reveal_plugin: bool,
     /// A press on a plugin card's head, followed until let go.
     card_press: Option<CardPress>,
     /// Where each card was last drawn, by its place on the page, for a lifted card to land.
@@ -732,16 +734,6 @@ impl Actions {
                         };
                         header + rows.min(MOST_ROWS)
                     }
-                    Page::Plugins => {
-                        let painter = ctx.layer_painter(egui::LayerId::background());
-                        let list = prefs.plugins.plugins();
-                        let cards: f32 = list.iter().map(|p| plugin_height(&painter, p, ACTIONS_WIDTH - 24.0)).sum();
-                        let gaps = GROUP_GAP * list.len().saturating_sub(1) as f32;
-                        let rows = if list.is_empty() { PLUGINS_EMPTY } else { cards + gaps };
-                        // Restricted mode's card above them
-                        let restricted = restricted_height(&painter, prefs.plugins.restricted(), ACTIONS_WIDTH - 24.0);
-                        header + 8.0 + (restricted + GROUP_GAP + rows + 13.0).min(MOST_ROWS)
-                    }
                 }
         };
         // a page pushed in slides in from the right as the one it covers slides off to the left;
@@ -856,18 +848,6 @@ impl Actions {
         if self.scaling_menu(ctx, look, prefs, backdrops) {
             act = Some(Act::Prefs);
         }
-        if self.page != Page::Plugins {
-            self.plugin_menu.close();
-        }
-        if self.plugin_menu(ctx, look, prefs, backdrops) {
-            act = Some(Act::Prefs);
-        }
-        if self.remove_question(ctx, look, prefs) {
-            act = Some(Act::Prefs);
-        }
-        if self.restricted_question(ctx, look, prefs) {
-            act = Some(Act::Prefs);
-        }
         if self.page != Page::Pressure {
             self.curve.close();
         }
@@ -899,7 +879,6 @@ impl Actions {
             Page::Tabs => self.tabs(ui, look, body, groups, rows_alpha),
             Page::Cursor => self.cursor_page(ui, look, body, prefs),
             Page::Pressure => self.pressure_page(ui, look, body, prefs),
-            Page::Plugins => self.plugins_page(ui, look, body, prefs),
             Page::PenButtons => self.pen_buttons_page(ui, look, body, prefs),
         }
     }
@@ -1031,7 +1010,8 @@ impl Actions {
         };
         let labels = ["Relative to canvas", "Relative to screen"];
         let chosen = usize::from(prefs.brush_on_screen);
-        let Some(picked) = choice_menu(&mut self.scaling, ctx, look, backdrops, "brush scaling", row, &labels, chosen)
+        let Some(picked) =
+            choice_menu(&mut self.scaling, ctx, look, backdrops, "brush scaling", row, &labels, chosen, false)
         else {
             return false;
         };
@@ -1042,7 +1022,7 @@ impl Actions {
 
     /// A plugin's choice menu, while open: its setting's names, the chosen one marked. True when
     /// one was picked.
-    fn plugin_menu(
+    pub(crate) fn plugin_menu(
         &mut self,
         ctx: &egui::Context,
         look: &mut Look,
@@ -1061,7 +1041,7 @@ impl Actions {
         let labels: Vec<&str> = names.iter().map(String::as_str).collect();
         let chosen = plugin_slider_chosen(slider.clone(), slider.value) as usize;
         let Some(picked) =
-            choice_menu(&mut self.plugin_menu, ctx, look, backdrops, "plugin choice", row, &labels, chosen)
+            choice_menu(&mut self.plugin_menu, ctx, look, backdrops, "plugin choice", row, &labels, chosen, true)
         else {
             return false;
         };
@@ -1071,30 +1051,37 @@ impl Actions {
 
     /// The question Remove on a plugin's card asks, while it is up: answered Remove, the plugin
     /// goes. True when it went.
-    fn remove_question(&mut self, ctx: &egui::Context, look: &mut Look, prefs: &mut Prefs) -> bool {
+    pub(crate) fn remove_question(
+        &mut self,
+        ctx: &egui::Context,
+        look: &mut Look,
+        prefs: &mut Prefs,
+    ) -> Option<String> {
         match self.removing.show(ctx, look) {
             Some(Answer::Action) => {
-                let Some(id) = self.remove_what.take() else { return false };
-                if prefs.plugins.remove(id).is_some() {
-                    return true;
+                let id = self.remove_what.take()?;
+                if prefs.plugins.remove(id.clone()).is_some() {
+                    return Some(id);
                 }
                 crate::files::say("This couldn't be removed.");
-                false
+                None
             }
             Some(_) => {
                 self.remove_what = None;
-                false
+                None
             }
-            None => false,
+            None => None,
         }
     }
 
     /// The warning turning Restricted mode off asks, while it is up: answered Turn Off, plugins from
     /// outside the app may run. True when it was turned off.
-    fn restricted_question(&mut self, ctx: &egui::Context, look: &mut Look, prefs: &mut Prefs) -> bool {
+    pub(crate) fn restricted_question(&mut self, ctx: &egui::Context, look: &mut Look, prefs: &mut Prefs) -> bool {
         match self.restricting.show(ctx, look) {
             Some(Answer::Action) => {
-                prefs.plugins.set_restricted(false);
+                if !prefs.plugins.set_restricted(false) {
+                    crate::files::say("Restricted Mode changed for this session. The setting couldn't be saved.");
+                }
                 true
             }
             _ => false,
@@ -1104,8 +1091,29 @@ impl Actions {
     /// Asks before `plugin` goes, its name in the question.
     fn ask_remove(&mut self, plugin: &PluginInfo) {
         self.remove_what = Some(plugin.id.clone());
-        let message = format!("\u{201c}{}\u{201d} goes, and its settings with it.", plugin.name);
-        self.removing.open("Remove this plugin?", &message, "Remove", Some(&icons::TRASH));
+        let message = format!("\"{}\" and its settings will be removed.", plugin.name);
+        self.removing.confirm("Remove Plugin?", &message, "Remove", Some(&icons::TRASH), true);
+    }
+
+    fn ask_unrestrict(&mut self, plugins: &Plugins) {
+        let warning =
+            format!("Previously enabled plugins from other publishers will resume. {}", plugins.full_access_warning());
+        self.restricting.confirm("Turn Off Restricted Mode?", &warning, "Turn Off", Some(&icons::LOCK), false);
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn shot_plugin_alert(&mut self, plugins: &Plugins, id: &str) {
+        match std::env::var("PROCRAFT_STORE_SHOT").as_deref() {
+            Ok("plugins-remove") => {
+                if let Some(plugin) =
+                    plugins.plugins().into_iter().find(|p| p.id == id && p.source == PluginSource::File)
+                {
+                    self.ask_remove(&plugin);
+                }
+            }
+            Ok("plugins-restricted") if plugins.restricted() => self.ask_unrestrict(plugins),
+            _ => {}
+        }
     }
 
     /// Follows the press on a plugin card's head: moved first, it is left to the list; held still,
@@ -1155,137 +1163,6 @@ impl Actions {
             self.curve.close();
         }
         tapped
-    }
-
-    /// The plugins, a card each, drawn from what the list says of them. A slider's value goes in as
-    /// it lets go, unless it is live: what it sets may move the slider.
-    fn plugins_page(&mut self, ui: &mut Ui, look: &mut Look, body: Rect, prefs: &mut Prefs) -> Option<Tapped> {
-        if self.page_header(ui, look, body, "Plugins") {
-            return None;
-        }
-        let button = Rect::from_min_size(pos2(body.right() - 12.0 - 72.0, body.top() + 12.0 + 5.0), vec2(72.0, 34.0));
-        let at = pos2(button.right() - 4.0, button.center().y);
-        text(ui.painter(), at, Align2::RIGHT_CENTER, "Import", 17.0, Weight::Regular, argb(pc::ACCENT));
-        let import = ui.interact(button, ui.scope_id().with("import plugin"), Sense::click()).clicked();
-        let list = Rect::from_min_max(
-            pos2(body.left() + 12.0, body.top() + 12.0 + 44.0 + 8.0),
-            pos2(body.right() - 12.0, body.bottom()),
-        );
-        let shown = prefs.plugins.plugins();
-        let mut changed = false;
-        let mut remove = None;
-        // a card held still lifts, and is dragged rather than the list
-        let lifted = self.card_press.clone().filter(|p| p.lifted);
-        let mut card_rects = Vec::new();
-        let mut head_heights = Vec::new();
-        ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
-            ScrollArea::vertical()
-                .id_salt("plugin cards")
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                .scroll_source(if lifted.is_some() {
-                    egui::scroll_area::ScrollSource::NONE
-                } else {
-                    egui::scroll_area::ScrollSource::default()
-                })
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                    // Restricted mode, at the top: on, it turns off only once its warning is answered
-                    if restricted_card(ui, &prefs.plugins) {
-                        if prefs.plugins.restricted() {
-                            let warning = prefs.plugins.full_access_warning();
-                            self.restricting.open("Turn off Restricted mode?", &warning, "Turn Off", None);
-                        } else {
-                            prefs.plugins.set_restricted(true);
-                            changed = true;
-                        }
-                    }
-                    ui.add_space(GROUP_GAP);
-                    if shown.is_empty() {
-                        let width = ui.available_width();
-                        let (area, _) = ui.allocate_exact_size(vec2(width, PLUGINS_EMPTY), Sense::hover());
-                        let words = "Nothing imported yet. Import a .procraft-plugin file to add one.";
-                        let inside = width - 2.0 * PLUGIN_INSET;
-                        let said = wrapped(ui.painter(), words, 15.0, Weight::Regular, argb(ACTIONS_ROW), inside);
-                        ui.painter().galley(area.min + vec2(PLUGIN_INSET, 8.0), said, argb(ACTIONS_ROW));
-                    }
-                    for (g, plugin) in shown.iter().enumerate() {
-                        if g > 0 {
-                            ui.add_space(GROUP_GAP);
-                        }
-                        // a lifted card is faint where it was
-                        let faint = lifted.as_ref().is_some_and(|p| p.card == g);
-                        let (card_changed, head, area) = ui
-                            .scope(|ui| {
-                                if faint {
-                                    ui.multiply_opacity(0.3);
-                                }
-                                plugin_card(
-                                    ui,
-                                    plugin,
-                                    g,
-                                    &prefs.plugins,
-                                    &mut self.plugin_moved,
-                                    &mut self.plugin_action,
-                                    &mut self.plugin_choice,
-                                    &mut self.textures_asked,
-                                    &mut remove,
-                                )
-                            })
-                            .inner;
-                        changed |= card_changed;
-                        card_rects.push((g, area));
-                        head_heights.push(head.rect.height());
-                        if self.card_press.is_none()
-                            && head.is_pointer_button_down_on()
-                            && let Some(p) = head.interact_pointer_pos()
-                        {
-                            self.card_press = Some(CardPress {
-                                card: g,
-                                id: plugin.id.clone(),
-                                origin: p,
-                                since: Instant::now(),
-                                grab: p - area.min,
-                                last: p,
-                                lifted: false,
-                                spent: false,
-                            });
-                        }
-                    }
-                    ui.add_space(13.0);
-                });
-            // the lifted card follows the pointer, over the list: its name and what it does
-            if let Some(p) = &lifted
-                && let (Some(plugin), Some(&(_, area)), Some(&height)) =
-                    (shown.get(p.card), card_rects.get(p.card), head_heights.get(p.card))
-            {
-                let at = Rect::from_min_size(p.last - p.grab, vec2(area.width(), height));
-                let painter = ui.painter_at(list);
-                painter.rect_filled(at, 22, argb(pc::ACCENT).gamma_multiply(0.9));
-                let left = at.left() + PLUGIN_INSET;
-                let name_at = pos2(left, at.top() + 12.0);
-                text(&painter, name_at, Align2::LEFT_TOP, &plugin.name, 17.0, Weight::SemiBold, Color32::WHITE);
-                let inside = at.width() - 2.0 * PLUGIN_INSET;
-                let said = wrapped(&painter, &plugin.description, 14.0, Weight::Regular, Color32::WHITE, inside);
-                painter.galley(pos2(left, at.top() + PLUGIN_HEAD), said, Color32::WHITE);
-            }
-        });
-        self.card_rects = card_rects;
-        self.follow_card_press(ui.ctx(), prefs);
-        if let Some(plugin) = remove {
-            self.ask_remove(&plugin);
-        }
-        if !ui.input(|i| i.pointer.any_down())
-            && let Some((key, value)) = self.plugin_moved.take()
-        {
-            changed |= prefs.plugins.set_slider(key, value).is_some();
-        }
-        if import {
-            return Some(Tapped::Act(Act::ImportPlugin));
-        }
-        if self.plugin_action.is_some() {
-            return Some(Tapped::Act(Act::PluginAction));
-        }
-        changed.then_some(Tapped::Act(Act::Prefs))
     }
 
     /// Pen buttons: what the pen's first and second side buttons do, a QuickMenu action each or, as
@@ -1484,255 +1361,35 @@ fn controls_show(plugin: &PluginInfo) -> bool {
 /// A feature's head on a card (interface 16): its padding above and below, its name's height, and
 /// the room its words leave for its switch.
 const FEATURE_PAD: f32 = 10.0;
-const FEATURE_NAME: f32 = 21.0;
-const FEATURE_ROOM: f32 = 16.0 + 8.0 + 63.0 + 12.0;
+const FEATURE_NAME: f32 = 18.0;
+const FEATURE_ROOM: f32 = 16.0 + 10.0 + 63.0 + 12.0;
 
 /// How tall `feature`'s head is on a card `width` wide.
 fn feature_head_height(painter: &Painter, feature: &procraft_core::PluginFeature, width: f32) -> f32 {
     let said = if feature.description.is_empty() {
         0.0
     } else {
-        4.0 + wrapped(painter, &feature.description, 14.0, Weight::Regular, Color32::WHITE, width - FEATURE_ROOM)
+        4.0 + wrapped(painter, &feature.description, 13.0, Weight::Regular, Color32::WHITE, width - FEATURE_ROOM)
             .size()
             .y
     };
     2.0 * FEATURE_PAD + FEATURE_NAME + said
 }
 
-/// How tall `control` is as a card's row, its line above it with it.
 fn control_height(control: &PluginControl) -> f32 {
-    match control {
-        PluginControl::Switch { .. }
-        | PluginControl::File { .. }
-        | PluginControl::Texture { .. }
-        | PluginControl::Folder { .. } => 1.0 + ROW_HEIGHT,
-        PluginControl::Slider { control } if !plugin_slider_choices(control.clone()).is_empty() => 1.0 + ROW_HEIGHT,
-        PluginControl::Slider { .. } => 1.0 + SLIDE_HEIGHT,
-    }
-}
-
-/// A row under a card's controls.
-#[derive(Clone, Copy)]
-enum CardRow {
-    /// Its action at this place in its list.
-    Action(usize),
-    TurnOn,
-    TurnOff,
-    Remove,
-}
-
-/// What can be done with `plugin`: what it does when tapped, once it's on; it is on or off; and
-/// what was imported can go.
-fn card_rows(plugin: &PluginInfo) -> Vec<CardRow> {
-    // (a plugin of features has its actions under them)
-    let flat = controls_show(plugin) && plugin.features.is_empty();
-    let actions = (0..plugin.actions.len()).filter(|_| flat).map(CardRow::Action);
-    let mut rows: Vec<CardRow> = actions.collect();
-    rows.push(if plugin.on { CardRow::TurnOff } else { CardRow::TurnOn });
-    if plugin.source == PluginSource::File {
-        rows.push(CardRow::Remove);
-    }
-    rows
-}
-
-/// How tall `plugin`'s card is, `width` wide.
-fn plugin_height(painter: &Painter, plugin: &PluginInfo, width: f32) -> f32 {
-    let inside = width - 2.0 * PLUGIN_INSET;
-    let said = wrapped(painter, &plugin.description, 14.0, Weight::Regular, Color32::WHITE, inside);
-    let problem = if plugin.problem.is_some() { PLUGIN_PROBLEM } else { 0.0 };
-    let controls: f32 = if !controls_show(plugin) {
-        0.0
-    } else if plugin.features.is_empty() {
-        plugin.controls.iter().map(control_height).sum()
-    } else {
-        let under = |f: &procraft_core::PluginFeature| {
-            let rows: f32 = f.controls.iter().map(control_height).sum();
-            if f.control.on { rows + f.actions.len() as f32 * (1.0 + ROW_HEIGHT) } else { 0.0 }
-        };
-        // its own controls at the top (a folder of the whole plugin's), then each feature
-        let top: f32 = plugin.top.iter().map(control_height).sum();
-        top + plugin.features.iter().map(|f| 1.0 + feature_head_height(painter, f, width) + under(f)).sum::<f32>()
+    let height = match control {
+        PluginControl::Slider { control } if plugin_slider_choices(control.clone()).is_empty() => SLIDE_HEIGHT,
+        _ => ROW_HEIGHT,
     };
-    let rows = card_rows(plugin).len() as f32 * (1.0 + ROW_HEIGHT);
-    PLUGIN_HEAD + said.size().y + problem + PLUGIN_FOOT + controls + rows
+    1.0 + height
 }
 
-/// `plugin` as a card: its name and tag, what it does, what is the matter with it, its controls
-/// whatever they are, its actions, and the rows that apply or remove it. A switch flips at once, a
-/// live slider goes in as it moves, another leaves where it has gone in `moved`; a slider named at
-/// every step is a row whose click leaves it in `choice` for its menu (as does its row while that
-/// is open); an action tapped leaves its key in `action`, and Remove the plugin in `remove`, to be
-/// asked about. Returns whether a value changed, its head (its name and words, held to lift the
-/// card) and where it is.
-#[allow(clippy::too_many_arguments)]
-/// What Restricted mode's card says under its name, on (`on`) or off.
-fn restricted_words(on: bool) -> &'static str {
-    if on {
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else."
-    } else {
-        "Plugins from anywhere else can run. They can do anything ProCraft can do."
-    }
-}
-
-/// How tall Restricted mode's card is, `width` wide.
-fn restricted_height(painter: &Painter, on: bool, width: f32) -> f32 {
-    let said =
-        wrapped(painter, restricted_words(on), 14.0, Weight::Regular, Color32::WHITE, width - 2.0 * PLUGIN_INSET);
-    PLUGIN_HEAD + said.size().y + 12.0
-}
-
-/// Restricted mode's card at the top of the Plugins page: its switch, and what it means now. True
-/// when it was clicked.
-fn restricted_card(ui: &mut Ui, plugins: &Plugins) -> bool {
-    let on = plugins.restricted();
-    let width = ui.available_width();
-    let inside = width - 2.0 * PLUGIN_INSET;
-    let said = wrapped(ui.painter(), restricted_words(on), 14.0, Weight::Regular, argb(ACTIONS_ROW), inside);
-    let (area, response) =
-        ui.allocate_exact_size(vec2(width, restricted_height(ui.painter(), on, width)), Sense::click());
-    let painter = ui.painter().clone();
-    painter.rect_filled(area, 22, argb(ACTIONS_GROUP));
-    let left = area.left() + PLUGIN_INSET;
-    text(
-        &painter,
-        pos2(left, area.top() + 12.0),
-        Align2::LEFT_TOP,
-        "Restricted mode",
-        17.0,
-        Weight::SemiBold,
-        argb(PANEL_TITLE),
-    );
-    painter.galley(pos2(left, area.top() + PLUGIN_HEAD), said, argb(ACTIONS_ROW));
-    crate::transform::switch(ui, pos2(area.right() - PLUGIN_INSET - 63.0, area.top() + 8.0), on, "restricted mode");
-    response.clicked()
-}
-
-fn plugin_card(
-    ui: &mut Ui,
-    plugin: &PluginInfo,
-    g: usize,
-    plugins: &Plugins,
-    moved: &mut Option<(String, f32)>,
-    action: &mut Option<String>,
-    choice: &mut Option<PluginChoice>,
-    textures: &mut Option<String>,
-    remove: &mut Option<PluginInfo>,
-) -> (bool, egui::Response, Rect) {
-    let width = ui.available_width();
-    let (area, _) = ui.allocate_exact_size(vec2(width, plugin_height(ui.painter(), plugin, width)), Sense::hover());
-    let painter = ui.painter().clone();
-    painter.rect_filled(area, 22, argb(ACTIONS_GROUP));
-    let (left, name_y) = (area.left() + PLUGIN_INSET, area.top() + 12.0);
-    text(&painter, pos2(left, name_y), Align2::LEFT_TOP, &plugin.name, 17.0, Weight::SemiBold, argb(PANEL_TITLE));
-    let inside = width - 2.0 * PLUGIN_INSET;
-    let said = wrapped(&painter, &plugin.description, 14.0, Weight::Regular, argb(ACTIONS_ROW), inside);
-    let said_height = said.size().y;
-    painter.galley(pos2(left, area.top() + PLUGIN_HEAD), said, argb(ACTIONS_ROW));
-    let mut y = area.top() + PLUGIN_HEAD + said_height;
-    if let Some(problem) = &plugin.problem {
-        let at = pos2(left, y + PLUGIN_PROBLEM / 2.0 + 2.0);
-        text(&painter, at, Align2::LEFT_CENTER, problem, 14.0, Weight::Medium, argb(SLIDE_VALUE));
-        y += PLUGIN_PROBLEM;
-    }
-    y += PLUGIN_FOOT;
-    let head_rect = Rect::from_min_max(area.min, pos2(area.right(), y));
-    let head = ui.interact(head_rect, ui.scope_id().with(("plugin head", g)), Sense::click());
-    let line = |y: f32| Rect::from_min_size(pos2(area.left(), y), vec2(width, 1.0));
-    let mut changed = false;
-    if controls_show(plugin) && !plugin.features.is_empty() {
-        // its own, under none of its features (a folder of the whole plugin's)
-        for (i, control) in plugin.top.iter().enumerate() {
-            painter.rect_filled(line(y), 0, argb(ACTIONS_SEPARATOR));
-            y += 1.0;
-            changed |= card_control(ui, &painter, area, &mut y, (g, 90 + i), control, plugins, moved, choice, textures);
-        }
-        // made of features: each a heading with its switch, what comes under it while it is on
-        for (f, feature) in plugin.features.iter().enumerate() {
-            painter.rect_filled(line(y), 0, argb(ACTIONS_SEPARATOR));
-            y += 1.0;
-            let tall = feature_head_height(&painter, feature, width);
-            let cell = Rect::from_min_size(pos2(area.left(), y), vec2(width, tall));
-            let switch = &feature.control;
-            let name_at = pos2(cell.left() + 16.0, cell.top() + FEATURE_PAD);
-            text(&painter, name_at, Align2::LEFT_TOP, &switch.label, 17.0, Weight::SemiBold, argb(PANEL_TITLE));
-            if !feature.description.is_empty() {
-                let said = wrapped(
-                    &painter,
-                    &feature.description,
-                    14.0,
-                    Weight::Regular,
-                    argb(ACTIONS_ROW),
-                    width - FEATURE_ROOM,
-                );
-                painter.galley(pos2(cell.left() + 16.0, name_at.y + FEATURE_NAME + 4.0), said, argb(ACTIONS_ROW));
-            }
-            let switch_at = pos2(cell.right() - 8.0 - 63.0, cell.center().y - 14.0);
-            crate::transform::switch(ui, switch_at, switch.on, &switch.key);
-            if ui.interact(cell, ui.scope_id().with(("plugin feature", g, f)), Sense::click()).clicked() {
-                changed |= plugins.set_switch(switch.key.clone(), !switch.on);
-            }
-            y += tall;
-            if !switch.on {
-                continue;
-            }
-            for (i, control) in feature.controls.iter().enumerate() {
-                painter.rect_filled(line(y), 0, argb(ACTIONS_SEPARATOR));
-                y += 1.0;
-                let at = (g, (f + 1) * 100 + i);
-                changed |= card_control(ui, &painter, area, &mut y, at, control, plugins, moved, choice, textures);
-            }
-            for (a, act) in feature.actions.iter().enumerate() {
-                painter.rect_filled(line(y), 0, argb(ACTIONS_SEPARATOR));
-                let cell = Rect::from_min_size(pos2(area.left(), y + 1.0), vec2(width, ROW_HEIGHT));
-                let at = pos2(cell.left() + 16.0, cell.center().y);
-                text(&painter, at, Align2::LEFT_CENTER, &act.label, 17.0, Weight::Regular, argb(pc::ACCENT));
-                if ui.interact(cell, ui.scope_id().with(("plugin feature action", g, f, a)), Sense::click()).clicked() {
-                    *action = Some(act.key.clone());
-                }
-                y += 1.0 + ROW_HEIGHT;
-            }
-        }
-    } else {
-        for (i, control) in plugin.controls.iter().enumerate().filter(|_| controls_show(plugin)) {
-            painter.rect_filled(line(y), 0, argb(ACTIONS_SEPARATOR));
-            y += 1.0;
-            changed |= card_control(ui, &painter, area, &mut y, (g, i), control, plugins, moved, choice, textures);
-        }
-    }
-    for (r, row) in card_rows(plugin).into_iter().enumerate() {
-        painter.rect_filled(line(y), 0, argb(ACTIONS_SEPARATOR));
-        let cell = Rect::from_min_size(pos2(area.left(), y + 1.0), vec2(width, ROW_HEIGHT));
-        let (label, ink) = match row {
-            CardRow::Action(i) => (plugin.actions.get(i).map_or("", |a| a.label.as_str()), argb(pc::ACCENT)),
-            CardRow::TurnOn => ("Turn on", argb(ACTIONS_ROW)),
-            CardRow::TurnOff => ("Turn off", argb(ACTIONS_ROW)),
-            CardRow::Remove => ("Remove", argb(ACTIONS_ROW)),
-        };
-        let at = pos2(cell.left() + 16.0, cell.center().y);
-        text(&painter, at, Align2::LEFT_CENTER, label, 17.0, Weight::Regular, ink);
-        if ui.interact(cell, ui.scope_id().with(("plugin action", g, r)), Sense::click()).clicked() {
-            match row {
-                CardRow::Action(i) => *action = plugin.actions.get(i).map(|a| a.key.clone()),
-                CardRow::TurnOn | CardRow::TurnOff => {
-                    changed |= plugins.set_on(plugin.id.clone(), !plugin.on);
-                }
-                CardRow::Remove => *remove = Some(plugin.clone()),
-            }
-        }
-        y += 1.0 + ROW_HEIGHT;
-    }
-    (changed, head, area)
-}
-
-/// One of a plugin card's controls, whatever it is, drawn at `y` (moved past it), `at` its card's
-/// place and its own for what it is told, as [`plugin_card`] has it: whether a value changed.
-#[allow(clippy::too_many_arguments)]
+/// Draws the control at `y` and advances to the next row.
 fn card_control(
     ui: &mut Ui,
     painter: &Painter,
     area: Rect,
     y: &mut f32,
-    (g, i): (usize, usize),
     control: &PluginControl,
     plugins: &Plugins,
     moved: &mut Option<(String, f32)>,
@@ -1745,10 +1402,15 @@ fn card_control(
         PluginControl::Switch { control } => {
             let cell = Rect::from_min_size(pos2(area.left(), *y), vec2(width, ROW_HEIGHT));
             let at = pos2(cell.left() + 16.0, cell.center().y);
-            text(painter, at, Align2::LEFT_CENTER, &control.label, 17.0, Weight::Regular, argb(ACTIONS_ROW));
-            let switch_at = pos2(cell.right() - 8.0 - 63.0, cell.center().y - 14.0);
-            crate::transform::switch(ui, switch_at, control.on, &control.key);
-            if ui.interact(cell, ui.scope_id().with(("plugin switch", g, i)), Sense::click()).clicked() {
+            text(painter, at, Align2::LEFT_CENTER, &control.label, 14.0, Weight::Regular, argb(crate::store::TITLE));
+            if installed_plugins::plugin_switch(
+                ui,
+                cell.shrink2(vec2(12.0, 0.0)),
+                &control.label,
+                &control.key,
+                control.on,
+                true,
+            ) {
                 changed |= plugins.set_switch(control.key.clone(), !control.on);
             }
             *y += ROW_HEIGHT;
@@ -1756,15 +1418,12 @@ fn card_control(
         PluginControl::Slider { control } if !plugin_slider_choices(control.clone()).is_empty() => {
             // its label, the one chosen in blue; a click opens a menu of them
             let cell = Rect::from_min_size(pos2(area.left(), *y), vec2(width, ROW_HEIGHT));
-            let at = pos2(cell.left() + 16.0, cell.center().y);
-            text(painter, at, Align2::LEFT_CENTER, &control.label, 17.0, Weight::Regular, argb(ACTIONS_ROW));
-            let right = pos2(cell.right() - 16.0, cell.center().y);
             let shown = plugin_slider_shown(control.clone(), control.value);
-            text(painter, right, Align2::RIGHT_CENTER, &shown, 17.0, Weight::Regular, argb(pc::ACCENT));
-            let clicked = ui.interact(cell, ui.scope_id().with(("plugin choice", g, i)), Sense::click()).clicked();
+            let (clicked, field) =
+                installed_plugins::plugin_choice_field(ui, cell, &control.label, &shown, &control.key);
             if clicked || choice.as_ref().is_some_and(|c| c.slider.key == control.key) {
                 let clicked = clicked || choice.as_ref().is_some_and(|c| c.clicked);
-                *choice = Some(PluginChoice { slider: control.clone(), row: cell, clicked });
+                *choice = Some(PluginChoice { slider: control.clone(), row: field, clicked });
             }
             *y += ROW_HEIGHT;
         }
@@ -1774,7 +1433,9 @@ fn card_control(
             let value = held.unwrap_or(control.value);
             let shown = plugin_slider_shown(control.clone(), value);
             let along = plugin_slider_along(control.clone(), value);
-            if let Some(at) = slide_row(ui, cell, &control.label, &shown, along, (g, i)) {
+            let range = control.most - control.least;
+            let step = if control.step > 0.0 && range > 0.0 { control.step / range } else { 0.01 };
+            if let Some(at) = slide_row(ui, cell, &control.label, &shown, along, &control.key, Some(step)) {
                 let to = plugin_slider_at(control.clone(), at);
                 if control.live {
                     changed |= plugins.set_slider(control.key.clone(), to).is_some();
@@ -1787,81 +1448,47 @@ fn card_control(
         PluginControl::Texture { control } => {
             // its label, the texture chosen in blue; a click opens the Textures sheet
             let cell = Rect::from_min_size(pos2(area.left(), *y), vec2(width, ROW_HEIGHT));
-            let at = pos2(cell.left() + 16.0, cell.center().y);
-            text(painter, at, Align2::LEFT_CENTER, &control.label, 17.0, Weight::Regular, argb(ACTIONS_ROW));
-            let right = pos2(cell.right() - 16.0, cell.center().y);
             let shown = crate::textures::chosen_name(plugins, control);
-            text(painter, right, Align2::RIGHT_CENTER, &shown, 17.0, Weight::Regular, argb(pc::ACCENT));
-            if ui.interact(cell, ui.scope_id().with(("plugin texture", g, i)), Sense::click()).clicked() {
+            if installed_plugins::plugin_choice_field(ui, cell, &control.label, &shown, &control.key).0 {
                 *textures = Some(control.key.clone());
             }
             *y += ROW_HEIGHT;
         }
         PluginControl::Folder { control } => {
-            // its label; the folder's name and Clear, or Choose; a click picks another
             let cell = Rect::from_min_size(pos2(area.left(), *y), vec2(width, ROW_HEIGHT));
-            let at = pos2(cell.left() + 16.0, cell.center().y);
-            text(painter, at, Align2::LEFT_CENTER, &control.label, 17.0, Weight::Regular, argb(ACTIONS_ROW));
-            let right = pos2(cell.right() - 16.0, cell.center().y);
-            let clear = control.chosen.as_ref().map(|chosen| {
-                let clear =
-                    text(painter, right, Align2::RIGHT_CENTER, "Clear", 17.0, Weight::Regular, argb(pc::ACCENT));
-                let shown: String = if chosen.chars().count() > 28 {
-                    chosen.chars().take(27).chain(['\u{2026}']).collect()
+            let (pick, clear) = installed_plugins::plugin_file_field(
+                ui,
+                cell,
+                &control.label,
+                control.chosen.as_deref(),
+                &control.key,
+                "Choose...",
+            );
+            if clear {
+                changed |= plugins.clear_file(control.key.clone());
+            } else if pick && let Some((location, name)) = crate::files::pick_plugin_folder(&control.label) {
+                if plugins.set_folder(control.key.clone(), location, name) {
+                    changed = true;
                 } else {
-                    chosen.clone()
-                };
-                let name_at = pos2(clear.left() - 12.0, cell.center().y);
-                text(painter, name_at, Align2::RIGHT_CENTER, &shown, 15.0, Weight::Regular, argb(SLIDE_VALUE));
-                clear
-            });
-            if clear.is_none() {
-                text(painter, right, Align2::RIGHT_CENTER, "Choose", 17.0, Weight::Regular, argb(pc::ACCENT));
-            }
-            let response = ui.interact(cell, ui.scope_id().with(("plugin folder", g, i)), Sense::click());
-            if response.clicked() {
-                let on_clear =
-                    clear.zip(response.interact_pointer_pos()).is_some_and(|(c, at)| c.expand(8.0).contains(at));
-                if on_clear {
-                    changed |= plugins.clear_file(control.key.clone());
-                } else if let Some((location, name)) = crate::files::pick_plugin_folder(&control.label) {
-                    if plugins.set_folder(control.key.clone(), location, name) {
-                        changed = true;
-                    } else {
-                        crate::files::say("This folder couldn't be used.");
-                    }
+                    crate::files::say("This folder couldn't be used.");
                 }
             }
             *y += ROW_HEIGHT;
         }
         PluginControl::File { control } => {
-            // its label; the name of what was picked and Clear, or Import; a click picks another
             let cell = Rect::from_min_size(pos2(area.left(), *y), vec2(width, ROW_HEIGHT));
-            let at = pos2(cell.left() + 16.0, cell.center().y);
-            text(painter, at, Align2::LEFT_CENTER, &control.label, 17.0, Weight::Regular, argb(ACTIONS_ROW));
-            let right = pos2(cell.right() - 16.0, cell.center().y);
-            let clear = control.chosen.as_ref().map(|chosen| {
-                let clear =
-                    text(painter, right, Align2::RIGHT_CENTER, "Clear", 17.0, Weight::Regular, argb(pc::ACCENT));
-                let shown: String = if chosen.chars().count() > 28 {
-                    chosen.chars().take(27).chain(['\u{2026}']).collect()
-                } else {
-                    chosen.clone()
-                };
-                let name_at = pos2(clear.left() - 12.0, cell.center().y);
-                text(painter, name_at, Align2::RIGHT_CENTER, &shown, 15.0, Weight::Regular, argb(SLIDE_VALUE));
-                clear
-            });
-            if clear.is_none() {
-                text(painter, right, Align2::RIGHT_CENTER, "Import", 17.0, Weight::Regular, argb(pc::ACCENT));
-            }
-            let response = ui.interact(cell, ui.scope_id().with(("plugin file", g, i)), Sense::click());
-            if response.clicked() {
-                let on_clear =
-                    clear.zip(response.interact_pointer_pos()).is_some_and(|(c, at)| c.expand(8.0).contains(at));
-                if on_clear {
-                    changed |= plugins.clear_file(control.key.clone());
-                } else if control.accepts == procraft_core::PluginFileKind::Picture {
+            let (pick, clear) = installed_plugins::plugin_file_field(
+                ui,
+                cell,
+                &control.label,
+                control.chosen.as_deref(),
+                &control.key,
+                "Import...",
+            );
+            if clear {
+                changed |= plugins.clear_file(control.key.clone());
+            } else if pick {
+                if control.accepts == procraft_core::PluginFileKind::Picture {
                     if let Some((bytes, name)) = crate::files::pick_control_picture(&control.label) {
                         if plugins.set_picture_file(control.key.clone(), name, bytes) {
                             changed = true;
@@ -2114,7 +1741,7 @@ pub fn plugin_panel(
                                 let shown = held.filter(|(at, _)| *at == i).map_or(*value, |(_, v)| v);
                                 let along = (shown - least) / (most - least);
                                 let words = panel_value(shown, *step, unit);
-                                if let Some(at) = slide_row(ui, cell, label, &words, along, (usize::MAX, i)) {
+                                if let Some(at) = slide_row(ui, cell, label, &words, along, (usize::MAX, i), None) {
                                     let to = least + at * (most - least);
                                     let to =
                                         if *step > 0.0 { least + ((to - least) / step).round() * step } else { to };
@@ -2320,20 +1947,67 @@ fn choice_menu(
     row: Rect,
     labels: &[&str],
     chosen: usize,
+    below_button: bool,
 ) -> Option<usize> {
-    let height = 8.0 + 40.0 * labels.len() as f32 + 8.0;
+    let line_height = if below_button { 30.0 } else { 40.0 };
+    let height = 16.0 + line_height * labels.len() as f32;
     let screen = panel::screen(ctx);
-    let top = (row.top() - 8.0).min(screen.bottom() - 8.0 - height).max(screen.top() + 8.0);
-    let rect = Rect::from_min_size(pos2(row.right() - 54.0, top), vec2(254.0, height));
+    let width = if below_button { 224.0 } else { 254.0 };
+    let anchor_y = if below_button {
+        if row.bottom() + 4.0 + height <= screen.bottom() - 8.0 { row.bottom() + 4.0 } else { row.top() - 4.0 - height }
+    } else {
+        row.top() - 8.0
+    };
+    let anchor_x = row.right() - if below_button { width } else { 54.0 };
+    let top = anchor_y.min(screen.bottom() - 8.0 - height).max(screen.top() + 8.0);
+    let left = anchor_x.min(screen.right() - width - 8.0).max(screen.left() + 8.0);
+    let rect = Rect::from_min_size(pos2(left, top), vec2(width, height));
+    let glass = if below_button {
+        Glass { fill: Themed(0xFF333335, 0xFFF9F9FA), edge: Some(0x3D77777C), frost: false, corner: 10.0, shadow: true }
+    } else {
+        CHOICE_MENU
+    };
     let mut picked = None;
-    menu.show(ctx, id, rect, rect.min, CHOICE_MENU, backdrops, |ui| {
+    menu.show(ctx, id, rect, rect.min, glass, backdrops, |ui| {
         for (i, label) in labels.iter().enumerate() {
-            let line =
-                Rect::from_min_size(pos2(rect.left(), rect.top() + 8.0 + 40.0 * i as f32), vec2(rect.width(), 40.0));
-            let at = pos2(line.left() + 20.0, line.center().y);
-            text(ui.painter(), at, Align2::LEFT_CENTER, label, 14.5, Weight::Regular, argb(pc::TEXT));
-            radio(ui, look, pos2(line.right() - 19.0 - 9.0, line.center().y), i == chosen);
-            if ui.interact(line, ui.scope_id().with((id, i)), Sense::click()).clicked() {
+            let line = Rect::from_min_size(
+                pos2(rect.left(), rect.top() + 8.0 + line_height * i as f32),
+                vec2(width, line_height),
+            );
+            let response = ui.interact(line, ui.scope_id().with((id, i)), Sense::click());
+            if below_button {
+                let active = response.hovered() || response.has_focus();
+                if active {
+                    ui.painter().rect_filled(line.shrink2(vec2(5.0, 1.0)), 5, argb(Themed(0xFF096BCC, 0xFF0067CD)));
+                }
+                let ink = if active { Color32::WHITE } else { argb(crate::store::TITLE) };
+                crate::store::ellipsized(
+                    ui.painter(),
+                    line.left_center() + vec2(29.0, 0.0),
+                    label,
+                    width - 42.0,
+                    14.0,
+                    Weight::Regular,
+                    ink,
+                );
+                if i == chosen {
+                    look.icon(ui, &icons::TICK, line.left_center() + vec2(16.0, 0.0), 12.0, ink);
+                }
+                response
+                    .widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItemRadio, true, i == chosen, *label));
+            } else {
+                text(
+                    ui.painter(),
+                    line.left_center() + vec2(20.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    label,
+                    14.5,
+                    Weight::Regular,
+                    argb(pc::TEXT),
+                );
+                radio(ui, look, pos2(line.right() - 28.0, line.center().y), i == chosen);
+            }
+            if response.clicked() {
                 picked = Some(i);
             }
         }
@@ -2452,7 +2126,7 @@ fn group_view(ui: &mut Ui, rows: &[Row], g: usize, swipes: &mut Swipes) -> (Opti
                 ui.painter().rect_filled(knob, 12, argb(SWITCH_FIXED_KNOB));
             }
             Row::Slide(label, value, fraction, _, which) => {
-                if let Some(at) = slide_row(ui, cell, label, value, *fraction, (g, i)) {
+                if let Some(at) = slide_row(ui, cell, label, value, *fraction, (g, i), None) {
                     tapped = Some(Tapped::Slid(*which, at));
                 }
             }
@@ -2562,7 +2236,15 @@ fn group_height_of(rows: &[&Row]) -> f32 {
 
 /// A slider row at `cell`: the name and value on top, the bar under them, blue up to a small white
 /// knob; dragged or tapped along, it goes there. Returns where it was set (0..1), while held.
-fn slide_row(ui: &Ui, cell: Rect, label: &str, value: &str, fraction: f32, id: (usize, usize)) -> Option<f32> {
+fn slide_row(
+    ui: &Ui,
+    cell: Rect,
+    label: &str,
+    value: &str,
+    fraction: f32,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    key_step: Option<f32>,
+) -> Option<f32> {
     let inset = 16.0;
     let response = ui.interact(cell, ui.scope_id().with(("slide", id)), Sense::click_and_drag());
     let set = (response.is_pointer_button_down_on() || response.clicked())
@@ -2579,7 +2261,24 @@ fn slide_row(ui: &Ui, cell: Rect, label: &str, value: &str, fraction: f32, id: (
     painter.rect_filled(Rect::from_min_max(pos2(from, y - 1.5), pos2(to, y + 1.5)), 0, argb(SLIDE_TRACK));
     painter.rect_filled(Rect::from_min_max(pos2(from, y - 1.5), pos2(x, y + 1.5)), 0, argb(pc::ACCENT));
     painter.rect_filled(Rect::from_center_size(pos2(x, y), vec2(16.0, 10.0)), 5, Color32::WHITE);
-    set
+    let keys = key_step.and_then(|step| {
+        response.widget_info(|| {
+            egui::WidgetInfo::slider(ui.is_enabled(), f64::from(fraction), format!("{label}, {value}"))
+        });
+        if !response.has_focus() {
+            return None;
+        }
+        crate::look::control_focus_ring(ui, cell.shrink(4.0), &response);
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(response.id, egui::EventFilter { horizontal_arrows: true, ..Default::default() })
+        });
+        let shift = ui.input_mut(|input| {
+            input.count_and_consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) as f32
+                - input.count_and_consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) as f32
+        });
+        (shift != 0.0).then_some((fraction + shift * step).clamp(0.0, 1.0))
+    });
+    set.or(keys)
 }
 
 #[cfg(test)]
@@ -2871,11 +2570,15 @@ mod tests {
     }
 
     fn body() -> Rect {
-        Rect::from_min_size(pos2(100.0, 50.0), vec2(ACTIONS_WIDTH, 1400.0))
+        Rect::from_min_size(pos2(100.0, 50.0), vec2(880.0, 680.0))
     }
 
     fn press(at: Pos2, pressed: bool) -> Event {
         Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
+    }
+
+    fn key(key: egui::Key) -> Event {
+        Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }
     }
 
     /// The Plugins page, with no window.
@@ -2885,6 +2588,7 @@ mod tests {
         actions: Actions,
         prefs: Prefs,
         time: f64,
+        bounds: Rect,
     }
 
     impl Page {
@@ -2892,7 +2596,7 @@ mod tests {
             let ctx = egui::Context::default();
             crate::look::install_fonts(&ctx);
             let (look, actions, prefs) = (Look::default(), Actions::default(), Prefs::default());
-            let mut page = Page { ctx, look, actions, prefs, time: 0.0 };
+            let mut page = Page { ctx, look, actions, prefs, time: 0.0, bounds: body() };
             page.frame(Vec::new());
             page.frame(Vec::new());
             page
@@ -2912,16 +2616,19 @@ mod tests {
                 events,
                 ..RawInput::default()
             };
-            let Page { ctx, look, actions, prefs, .. } = self;
+            let Page { ctx, look, actions, prefs, bounds, .. } = self;
             let mut asked = None;
             let mut output = ctx.clone().run_ui(raw, |ui| {
-                if let Some(Tapped::Act(act)) = actions.plugins_page(ui, look, body(), prefs) {
-                    asked = Some(act);
-                }
+                asked = ui
+                    .add_enabled_ui(!actions.modal(), |ui| actions.installed_plugins(ui, look, *bounds, prefs, None))
+                    .inner;
                 if actions.plugin_menu(&ui.ctx().clone(), look, prefs, &mut Vec::new()) {
                     asked = Some(Act::Prefs);
                 }
-                if actions.remove_question(&ui.ctx().clone(), look, prefs) {
+                if actions.remove_question(&ui.ctx().clone(), look, prefs).is_some() {
+                    asked = Some(Act::Prefs);
+                }
+                if actions.restricted_question(&ui.ctx().clone(), look, prefs) {
                     asked = Some(Act::Prefs);
                 }
             });
@@ -2953,48 +2660,32 @@ mod tests {
             self.prefs.plugins.plugins()
         }
 
-        /// Each card's top and bottom on the page, below Restricted mode's card.
-        fn cards(&self) -> Vec<(f32, f32)> {
-            let painter = self.ctx.layer_painter(egui::LayerId::background());
-            let restricted = restricted_height(&painter, self.prefs.plugins.restricted(), ACTIONS_WIDTH - 24.0);
-            let mut top = body().top() + 12.0 + 44.0 + 8.0 + restricted + GROUP_GAP;
-            let mut cards = Vec::new();
-            for plugin in self.list() {
-                let bottom = top + plugin_height(&painter, &plugin, ACTIONS_WIDTH - 24.0);
-                cards.push((top, bottom));
-                top = bottom + GROUP_GAP;
-            }
-            cards
-        }
-
-        /// The middle of a card's row, `up` rows from its last.
-        fn on_row(&self, card: usize, up: f32) -> Pos2 {
-            pos2(body().center().x, self.cards()[card].1 - ROW_HEIGHT / 2.0 - up * (ROW_HEIGHT + 1.0))
+        fn row(&mut self, label: &str) -> Pos2 {
+            drawn_all(&self.run(Vec::new()).1, label).into_iter().next().expect(label)
         }
 
         /// The middle of the words `label` on the question Remove asks, once it has come in full.
         fn on_question(&mut self, label: &str) -> Pos2 {
-            assert!(self.actions.removing.is_open(), "no question");
+            assert!(self.actions.removing.is_open() || self.actions.restricting.is_open(), "no question");
             std::thread::sleep(std::time::Duration::from_millis(350));
             let shapes = self.run(Vec::new()).1;
-            // (its button is right of the card's row of the same words)
-            drawn_all(&shapes, label).into_iter().max_by(|a, b| a.x.total_cmp(&b.x)).expect(label)
+            drawn_all(&shapes, label).into_iter().last().expect(label)
         }
 
-        /// Card `card`'s Remove tapped, and the question answered Remove.
-        fn remove(&mut self, card: usize) {
-            let at = self.on_row(card, 0.0);
+        /// Remove tapped, and the question answered Remove.
+        fn remove(&mut self) {
+            let at = self.row("Remove Plugin...");
             assert!(!self.tap(at), "it asks first");
             let at = self.on_question("Remove");
             assert!(self.tap(at));
             assert!(!self.actions.removing.is_open());
         }
 
-        /// A point on the first card's slider, `along` its way (0..1): over its two action rows.
-        fn on_slider(&self, along: f32) -> Pos2 {
-            let (left, right) = (body().left() + 12.0 + 16.0, body().right() - 12.0 - 16.0);
-            let y = self.cards()[0].1 - 2.0 * (ROW_HEIGHT + 1.0) - SLIDE_HEIGHT / 2.0;
-            pos2(left + along * (right - left), y)
+        /// A point on the selected plugin's slider, `along` its track (0..1).
+        fn on_slider(&mut self, along: f32) -> Pos2 {
+            let start = drawn(&self.run(Vec::new()).1, "Cut").expect("slider label");
+            let right = self.bounds.right() - 20.0 - 16.0;
+            pos2(start.x + along * (right - start.x), start.y + SLIDE_HEIGHT - 26.5)
         }
 
         /// The value of the first card's slider.
@@ -3048,11 +2739,99 @@ mod tests {
     }
 
     #[test]
-    fn with_nothing_imported_the_plugins_page_is_empty_and_offers_import() {
+    fn with_nothing_imported_the_plugin_list_shows_its_empty_message() {
         let mut page = Page::new();
-        assert!(page.cards().is_empty());
-        let at = pos2(body().right() - 12.0 - 36.0, body().top() + 12.0 + 22.0);
-        assert_eq!(page.tap_asks(at), Some(Act::ImportPlugin));
+        assert!(page.list().is_empty());
+        let (_, shapes) = page.run(Vec::new());
+        assert_eq!(drawn_all(&shapes, "No plugins installed").len(), 1);
+    }
+
+    #[test]
+    fn search_and_selection_work_in_a_narrow_window() {
+        let (mut page, dir) = with_store("compact-search");
+        page.bounds.set_width(550.0);
+        assert_eq!(page.prefs.plugins.install(code_file()), None);
+        assert_eq!(page.prefs.plugins.install(filter_file()), None);
+        page.frame(Vec::new());
+        page.frame(Vec::new());
+
+        assert_eq!(page.actions.card_rects.len(), 2);
+        let search = page.row("Search Installed Plugins");
+        page.tap(search);
+        page.frame(vec![Event::Text("filter".to_owned())]);
+        assert_eq!(page.actions.card_rects.len(), 1);
+        let at = page.row("A filter");
+        page.tap(at);
+        assert!(page.actions.plugin_detail);
+        assert_eq!(page.actions.plugin_selected.as_deref(), Some("org.example.filter"));
+        assert!(drawn(&page.run(Vec::new()).1, "Changes a layer.").is_some());
+
+        assert!(page.actions.back_from_plugin_detail());
+        page.frame(Vec::new());
+        assert_eq!(page.actions.card_rects.len(), 1);
+        assert!(drawn(&page.run(Vec::new()).1, "A filter").is_some());
+        drop(page);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restricted_mode_requires_explicit_confirmation_before_plugins_can_resume() {
+        let (mut page, dir) = with_store("restricted-mode");
+        assert_eq!(page.prefs.plugins.install(filter_file()), None);
+        assert!(page.prefs.plugins.set_restricted(true));
+        page.frame(Vec::new());
+        page.frame(Vec::new());
+        let blocked = page.row("Blocked");
+        assert!(!page.tap(blocked));
+        assert!(!page.list()[0].on);
+
+        let restricted = page.row("Restricted Mode");
+        assert!(!page.tap(restricted));
+        page.frame(vec![key(egui::Key::Enter)]);
+        assert!(page.prefs.plugins.restricted());
+        assert!(page.actions.restricting.is_open());
+        page.frame(vec![key(egui::Key::Escape)]);
+        assert!(!page.actions.restricting.is_open());
+        assert!(page.prefs.plugins.restricted());
+        page.frame(vec![Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+
+        let restricted = page.row("Restricted Mode");
+        assert!(!page.tap(restricted));
+        let turn_off = page.on_question("Turn Off");
+        assert!(page.tap(turn_off));
+        assert!(!page.prefs.plugins.restricted());
+        assert!(page.list()[0].on);
+        drop(page);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tab_reaches_the_plugin_list_and_arrow_keys_change_the_selection() {
+        let (mut page, dir) = with_store("keyboard-plugins");
+        assert_eq!(page.prefs.plugins.install(filter_file()), None);
+        assert_eq!(page.prefs.plugins.install(code_file()), None);
+        page.frame(Vec::new());
+        page.frame(Vec::new());
+        let search = page.actions.plugin_search.unwrap();
+        let first = search.with("org.example.filter");
+        for _ in 0..5 {
+            if page.ctx.memory(|m| m.has_focus(first)) {
+                break;
+            }
+            page.frame(vec![key(egui::Key::Tab)]);
+        }
+        assert!(page.ctx.memory(|m| m.has_focus(first)));
+        page.frame(Vec::new());
+        page.frame(vec![key(egui::Key::ArrowDown)]);
+        assert_eq!(page.actions.plugin_selected.as_deref(), Some("org.example.plugin"));
+        drop(page);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -3064,17 +2843,17 @@ mod tests {
         assert!(page.prefs.plugins.set_on("org.example.plugin".to_owned(), true));
         page.frame(Vec::new());
         page.frame(Vec::new());
-        // a row above Turn off and Remove, not a slider: a click opens the menu and sets nothing
-        let row = page.on_row(0, 2.0);
+        // the named setting opens a menu and leaves the value alone
+        let row = page.row("Cut");
         assert!(!page.tap(row));
         assert!(page.actions.plugin_menu.is_open());
         assert_eq!(page.slider_value(), 0.0);
         // grown in full (it opens over a third of a second)
         std::thread::sleep(std::time::Duration::from_millis(350));
         page.frame(Vec::new());
-        // the menu's third row: it hangs 8 above the row, 54 in from its right end
-        let top = row.y - ROW_HEIGHT / 2.0 - 8.0;
-        let third = pos2(body().right() - 12.0 - 54.0 + 127.0, top + 8.0 + 40.0 * 2.5);
+        // The menu opens below the button and shares its trailing edge.
+        let anchor = page.actions.plugin_choice.as_ref().unwrap().row;
+        let third = pos2(anchor.right() - 112.0, anchor.bottom() + 4.0 + 8.0 + 30.0 * 2.5);
         assert!(page.tap(third));
         assert_eq!(page.slider_value(), 2.0);
         assert!(!page.actions.plugin_menu.is_open());
@@ -3096,15 +2875,15 @@ mod tests {
         assert_eq!(page.prefs.plugins.install(filter_file()), None);
         page.frame(Vec::new());
         page.frame(Vec::new());
-        assert_eq!(page.cards().len(), 1);
+        assert_eq!(page.list().len(), 1);
         assert!(page.list()[0].on);
         assert_eq!(page.prefs.plugins.filters().len(), 1);
-        let at = page.on_row(0, 1.0);
+        let at = page.row("Enabled");
         assert!(page.tap(at));
         assert!(!page.list()[0].on);
         assert!(page.prefs.plugins.filters().is_empty(), "off, it isn't under Adjustments");
-        page.remove(0);
-        assert!(page.cards().is_empty());
+        page.remove();
+        assert!(page.list().is_empty());
         assert!(!dir.join("org.example.filter").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3115,17 +2894,17 @@ mod tests {
         assert_eq!(page.prefs.plugins.install(code_file()), None);
         page.frame(Vec::new());
         page.frame(Vec::new());
-        assert_eq!(page.cards().len(), 1);
+        assert_eq!(page.list().len(), 1);
         assert!(!page.list()[0].on);
-        let at = page.on_row(0, 1.0);
+        let at = page.row("Enabled");
         assert!(page.tap(at));
         assert!(page.list()[0].on);
-        // on, its slider shows over the same two rows
-        let at = page.on_row(0, 1.0);
+        // the inspector's toggle now offers to turn it off
+        let at = page.row("Enabled");
         assert!(page.tap(at));
         assert!(!page.list()[0].on);
-        page.remove(0);
-        assert!(page.cards().is_empty());
+        page.remove();
+        assert!(page.list().is_empty());
         assert!(!dir.join("org.example.plugin").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3141,17 +2920,16 @@ mod tests {
         assert!(list.len() >= 8, "{list:?}");
         for plugin in &list {
             assert!(plugin.source == PluginSource::File && !plugin.on, "{plugin:?}");
-            assert!(matches!(card_rows(plugin)[..], [CardRow::TurnOn, CardRow::Remove]), "{}", plugin.name);
         }
         // its first row turns it on, and off again
-        let at = page.on_row(0, 1.0);
+        let at = page.row("Enabled");
         assert!(page.tap(at));
         assert!(page.list()[0].on);
-        let at = page.on_row(0, 1.0);
+        let at = page.row("Enabled");
         assert!(page.tap(at));
         assert!(!page.list()[0].on);
         // its last removes it, and it isn't added again on the next start
-        page.remove(0);
+        page.remove();
         let gone = |plugins: &Plugins| plugins.plugins().iter().all(|p| p.id != list[0].id);
         assert!(gone(&page.prefs.plugins));
         let next = Plugins::with_bundled(store);
@@ -3239,7 +3017,6 @@ mod tests {
         assert!(page.prefs.plugins.set_switch(format!("{ID}.finger_pressure"), true));
         page.frame(Vec::new());
         page.frame(Vec::new());
-        let (_, bottom) = page.cards()[0];
         // drawn afresh at 2 pixels a point, keeping every texture the frames make (its fonts')
         let scale = 2.0;
         page.ctx = egui::Context::default();
@@ -3256,7 +3033,7 @@ mod tests {
             };
             let Page { ctx, look, actions, prefs, .. } = &mut page;
             let mut output = ctx.clone().run_ui(raw, |ui| {
-                let _ = actions.plugins_page(ui, look, body(), prefs);
+                let _ = actions.installed_plugins(ui, look, body(), prefs, None);
             });
             textures.extend(std::mem::take(&mut output.textures_delta.set));
             shapes = output.shapes;
@@ -3310,7 +3087,7 @@ mod tests {
         let picture = image::RgbaImage::from_raw(size[0], size[1], pixels).unwrap();
         // the page from its top to under the card
         let (x, y) = (((body().left() - 8.0) * scale) as u32, ((body().top() - 8.0) * scale) as u32);
-        let (w, h) = (((ACTIONS_WIDTH + 16.0) * scale) as u32, ((bottom - body().top() + 24.0) * scale) as u32);
+        let (w, h) = (((body().width() + 16.0) * scale) as u32, ((body().height() + 16.0) * scale) as u32);
         let card = image::imageops::crop_imm(&picture, x, y, w, h).to_image();
         let path = std::path::Path::new(&out).join("finger-pressure-card.png");
         card.save(&path).unwrap();
@@ -3324,23 +3101,26 @@ mod tests {
         assert_eq!(page.prefs.plugins.install(filter_file()), None);
         page.frame(Vec::new());
         page.frame(Vec::new());
-        let at = page.on_row(0, 0.0);
+        let at = page.row("Remove Plugin...");
         assert!(!page.tap(at));
-        assert_eq!(page.cards().len(), 1, "nothing goes before it is answered");
-        assert!(page.actions.modal(), "a press elsewhere only answers it");
+        assert_eq!(page.list().len(), 1, "nothing goes before it is answered");
+        assert!(page.actions.modal());
         let asked = page.actions.removing.asking().cloned().unwrap();
-        assert_eq!(asked.title, "Remove this plugin?");
-        assert!(asked.message.contains("\u{201c}A filter\u{201d}"), "{}", asked.message);
+        assert_eq!(asked.title, "Remove Plugin?");
+        assert!(asked.message.contains("\"A filter\""), "{}", asked.message);
         assert_eq!(asked.action, "Remove");
         assert!(asked.destructive);
+        page.frame(vec![key(egui::Key::Enter)]);
+        assert_eq!(page.list().len(), 1);
+        assert!(page.actions.removing.is_open(), "Enter is not a default confirmation");
         // Cancel keeps it, and the next Remove asks again
         let cancel = page.on_question("Cancel");
         assert!(!page.tap(cancel));
         assert!(!page.actions.removing.is_open());
-        assert_eq!(page.cards().len(), 1);
+        assert_eq!(page.list().len(), 1);
         assert!(dir.join("org.example.filter").exists());
-        page.remove(0);
-        assert!(page.cards().is_empty());
+        page.remove();
+        assert!(page.list().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3354,7 +3134,7 @@ mod tests {
         let ids = |page: &Page| page.list().into_iter().map(|p| p.id).collect::<Vec<_>>();
         assert_eq!(ids(&page), ["org.example.filter", "org.example.plugin"]);
         // on a card's name and words
-        let head = |page: &Page, card: usize| pos2(body().center().x, page.cards()[card].0 + 30.0);
+        let head = |page: &Page, card: usize| page.actions.card_rects[card].1.center();
         let (from, onto) = (head(&page, 1), head(&page, 0));
         // moved at once, it is no hold: nothing lifts, nothing moves
         page.frame(vec![Event::PointerMoved(from)]);
@@ -3403,19 +3183,19 @@ mod tests {
         // without the input layer first marking the device as a touch screen.
         let scrolled = |touches: bool, told: bool| {
             let (mut page, dir) = with_store(&format!("scroll-{touches}-{told}"));
+            page.bounds.set_height(550.0);
             page.prefs.plugins = Plugins::with_bundled(dir.to_string_lossy().into_owned());
             page.frame(Vec::new());
             page.frame(Vec::new());
-            assert!(page.cards().last().is_some_and(|c| c.1 > body().bottom()), "the cards fit the page");
+            assert!(page.actions.card_rects.len() < page.list().len(), "the list needs scrolling");
             if told {
                 let mut raw = RawInput::default();
                 crate::input::PenTouchScreen::default().tell(&mut raw, true);
                 page.frame(raw.events);
             }
-            let name = page.list()[1].name.clone();
+            let name = page.list()[5].name.clone();
             let before = drawn(&page.run(Vec::new()).1, &name).unwrap();
-            // on the first card's words, under its name
-            let from = pos2(body().center().x, page.cards()[0].0 + 40.0);
+            let from = page.actions.card_rects[4].1.center();
             let mut last = Vec::new();
             for events in crate::input::pen_drag(from, vec2(0.0, -200.0), touches) {
                 last = page.run(events).1;
@@ -3432,7 +3212,7 @@ mod tests {
         assert!(by_pointer > 150.0, "{by_pointer}");
     }
 
-    /// A card for a plugin the app has no code for: it shows, and a tap on it changes nothing.
+    /// Settings for a plugin the app has no code for draw without changing the registry.
     #[test]
     fn a_plugin_nothing_answers_to_draws_and_does_nothing() {
         let stranger = PluginInfo {
@@ -3486,8 +3266,8 @@ mod tests {
         crate::look::install_fonts(&ctx);
         let before = plugins.plugins();
         let mut time = 0.0;
-        let mut moved = None;
-        let mut frame = |events: Vec<Event>, moved: &mut Option<(String, f32)>| {
+        let (mut actions, mut look) = (Actions::default(), Look::default());
+        let mut frame = |events: Vec<Event>| {
             time += 1.0 / 60.0;
             let raw = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0))),
@@ -3496,19 +3276,23 @@ mod tests {
                 ..RawInput::default()
             };
             let mut output = ctx.clone().run_ui(raw, |ui| {
-                assert!(!plugin_card(ui, &stranger, 0, &plugins, moved, &mut None, &mut None, &mut None, &mut None).0);
+                let area = Rect::from_min_size(pos2(10.0, 10.0), vec2(580.0, 380.0));
+                assert!(!actions.plugin_inspector(ui, &mut look, area, &plugins, &stranger, None));
             });
             output.textures_delta.clear();
+            output.shapes
         };
-        frame(Vec::new(), &mut moved);
-        // its switch's row, then its slider's: the first has nothing to set, the second is held
-        for at in [pos2(200.0, 92.0), pos2(200.0, 140.0)] {
-            frame(vec![Event::PointerMoved(at)], &mut moved);
-            frame(vec![press(at, true)], &mut moved);
-            frame(vec![press(at, false)], &mut moved);
-            frame(Vec::new(), &mut moved);
+        frame(Vec::new());
+        let shapes = frame(Vec::new());
+        let switch = drawn_all(&shapes, "On")[0];
+        let slider = drawn(&shapes, "Amount").expect("slider label");
+        for at in [switch, slider + vec2(100.0, SLIDE_HEIGHT - 26.5)] {
+            frame(vec![Event::PointerMoved(at)]);
+            frame(vec![press(at, true)]);
+            frame(vec![press(at, false)]);
+            frame(Vec::new());
         }
-        assert_eq!(moved.map(|m| m.0), Some("someone.stranger.slider".to_owned()));
+        assert_eq!(actions.plugin_moved.map(|m| m.0), Some("someone.stranger.slider".to_owned()));
         assert_eq!(plugins.plugins(), before);
     }
 }

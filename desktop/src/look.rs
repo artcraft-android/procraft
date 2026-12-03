@@ -83,6 +83,55 @@ pub fn argb(v: impl Shade) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
+pub(crate) const DESTRUCTIVE_LABEL: Themed = Themed(0xFFFFA29A, 0xFFB4241F);
+
+pub(crate) fn control_focus_ring(ui: &Ui, rect: Rect, response: &egui::Response) {
+    if response.has_focus() {
+        let ink = argb(Themed(0xFF67AEF5, 0xFF076ACC));
+        ui.painter().rect_stroke(rect.expand(2.0), 7, egui::Stroke::new(1.5, ink), egui::StrokeKind::Outside);
+    }
+}
+
+pub(crate) fn compact_button(
+    ui: &Ui,
+    rect: Rect,
+    label: &str,
+    id: impl Hash + std::fmt::Debug,
+    ink: Themed,
+    enabled: bool,
+) -> bool {
+    let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
+    let response = ui.interact(rect, ui.scope_id().with(("compact button", id)), sense);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled && ui.is_enabled(), label));
+    let fill = if response.is_pointer_button_down_on() {
+        Themed(0xFF48484C, 0xFFDDDDDF)
+    } else if response.hovered() {
+        Themed(0xFF3C3C40, 0xFFEDEDEF)
+    } else {
+        Themed(0xFF333335, 0xFFF9F9FA)
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 6, argb(fill));
+    painter.rect_stroke(
+        rect,
+        6,
+        egui::Stroke::new(1.0, argb(Themed(0xFF515155, 0xFFC9C9CF))),
+        egui::StrokeKind::Inside,
+    );
+    control_focus_ring(ui, rect, &response);
+    let text_area = rect.shrink2(vec2(5.0, 0.0));
+    text(
+        &painter.with_clip_rect(text_area),
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        14.0,
+        Weight::Medium,
+        argb(ink),
+    );
+    enabled && response.clicked()
+}
+
 /// `a` turned `t` (0..1) of the way to `b`.
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
@@ -541,11 +590,15 @@ impl Look {
     }
 
     /// `icon` shown `width` points across (its frame scaled to it), centred at `centre`, in `colour`.
+    /// It paints through `ui`'s own painter, so it is masked by `ui`'s clip alone: a glyph inside a
+    /// list that scrolls takes [`Look::icon_on`] with the painter its words go through instead, or
+    /// it paints past the list's edge.
     pub fn icon(&mut self, ui: &Ui, icon: &Icon, centre: Pos2, width: f32, colour: Color32) {
         self.icon_on(ui, ui.painter(), icon, centre, width, colour);
     }
 
-    /// [`Look::icon`] drawn with `painter`, within what it clips to.
+    /// [`Look::icon`] drawn with `painter`, within what it clips to: a list's painter masks it as it
+    /// masks the words beside it.
     pub fn icon_on(&mut self, ui: &Ui, painter: &Painter, icon: &Icon, centre: Pos2, width: f32, colour: Color32) {
         let ppp = self.pixels_per_point(ui);
         let px = (width * ppp).round().max(1.0) as u32;

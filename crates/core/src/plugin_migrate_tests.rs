@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use crate::hooks::Hooks;
 use crate::keys::KeyCombo;
-use crate::plugin_file::sha256;
+use crate::plugin_file::{BRUSH_SET, PluginBrushSet, sha256};
 use crate::plugin_run::{Hook, PressureAsked};
 use crate::plugins::{PluginControl, PluginInfo, PluginPlace, Plugins};
 use crate::stroke_sound::{SoundBrush, SoundMotion};
@@ -367,7 +367,17 @@ fn listed(plugins: &Plugins) -> String {
     let _ = writeln!(out, "filters {filters:?}");
     let _ = writeln!(out, "layer filters {:?}", plugins.layer_filters());
     let _ = writeln!(out, "kinds {:?}", plugins.kinds());
-    let sets: Vec<(String, String)> = plugins.brush_sets().into_iter().map(|(id, set)| (id, sha256(&set))).collect();
+    let sets: Vec<_> = plugins
+        .brush_sets()
+        .into_iter()
+        .map(|(id, set)| {
+            let hash = match set {
+                PluginBrushSet::Archive(bytes) => sha256(&bytes),
+                PluginBrushSet::Decoded(path) => sha256(&std::fs::read(path.with_file_name(BRUSH_SET)).unwrap()),
+            };
+            (id, hash)
+        })
+        .collect();
     let _ = writeln!(out, "brush sets {sets:?}");
     for (w, h) in [(1600.0, 1000.0), (2560.0, 1600.0)] {
         let _ = writeln!(out, "interface scale {w} {h} {}", plugins.interface_scale(w, h));

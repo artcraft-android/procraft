@@ -97,6 +97,7 @@ pub struct Alert {
     asking: Option<Asking>,
     open: bool,
     since: Option<Instant>,
+    compact: bool,
 }
 
 impl Alert {
@@ -128,10 +129,32 @@ impl Alert {
         });
     }
 
+    pub(crate) fn confirm(
+        &mut self,
+        title: &str,
+        message: &str,
+        action: &str,
+        icon: Option<&'static Icon>,
+        destructive: bool,
+    ) {
+        self.ask(Asking {
+            title: title.into(),
+            message: message.into(),
+            action: action.into(),
+            icon,
+            destructive,
+            extra: None,
+            first: None,
+            alone: false,
+        });
+        self.compact = true;
+    }
+
     pub fn ask(&mut self, asking: Asking) {
         self.asking = Some(asking);
         self.open = true;
         self.since = Some(Instant::now());
+        self.compact = false;
     }
 
     pub fn is_open(&self) -> bool {
@@ -178,6 +201,7 @@ impl Alert {
             ctx.request_repaint();
         }
         let screen = ctx.content_rect();
+        let compact = self.compact;
         let buttons = if asking.alone {
             1.0
         } else if asking.extra.is_some() {
@@ -194,18 +218,31 @@ impl Alert {
         };
         let title = widest(&asking.title, 26.0, Weight::Bold) + if asking.icon.is_some() { 24.0 + 8.0 } else { 0.0 };
         let words = widest(&asking.message, 16.0, Weight::Regular).max(title);
-        let width = (words + TEXT_SIDE * 2.0).clamp(need, MOST_WIDTH.max(need));
-        let button_width = (width - SIDE * 2.0 - BUTTON_GAP * (buttons - 1.0)) / buttons;
+        let width = if compact {
+            (screen.width() - 40.0).min(422.0)
+        } else {
+            (words + TEXT_SIDE * 2.0).clamp(need, MOST_WIDTH.max(need))
+        };
+        let side = if compact { 22.0 } else { SIDE };
+        let button_height = if compact { 32.0 } else { BUTTON_HEIGHT };
+        let button_width = if compact { 114.0 } else { (width - side * 2.0 - BUTTON_GAP * (buttons - 1.0)) / buttons };
         // the message wrapped inside the panel, its lines centred and 20 apart
-        let inner = width - SIDE * 2.0;
-        let wrapped =
-            crate::look::wrapped_centred(&measure, &asking.message, 16.0, Weight::Regular, argb(INK), inner, 20.0);
+        let inner = width - side * 2.0;
+        let wrapped = if compact {
+            crate::look::wrapped(&measure, &asking.message, 14.0, Weight::Regular, argb(INK), inner)
+        } else {
+            crate::look::wrapped_centred(&measure, &asking.message, 16.0, Weight::Regular, argb(INK), inner, 20.0)
+        };
         let message = if asking.message.is_empty() { 0.0 } else { wrapped.size().y };
-        let height = 21.0 + 31.0 + 13.0 + message + 27.0 + BUTTON_HEIGHT + 16.0;
+        let height = if compact {
+            56.0 + message + 18.0 + button_height + 20.0
+        } else {
+            21.0 + 31.0 + 13.0 + message + 27.0 + button_height + 16.0
+        };
         let panel = Rect::from_center_size(screen.center(), vec2(width, height));
         let mut answer = None;
         let area = Id::unique("alert");
-        let k = START_SCALE + (1.0 - START_SCALE) * shown;
+        let k = if compact { 1.0 } else { START_SCALE + (1.0 - START_SCALE) * shown };
         // the panel settles from larger, about its middle; the dimming under it, in the same layer,
         // still covers the window as it does (never smaller than it)
         let c = panel.center().to_vec2();
@@ -216,36 +253,55 @@ impl Alert {
             // nothing under it is touched while it is up, and a tap beside the panel cancels
             let beside = ui.allocate_rect(screen, Sense::click_and_drag());
             ui.interact(panel, ui.scope_id().with("panel"), Sense::click_and_drag());
-            if crate::ui::escape(ui.ctx()) || beside.clicked() {
+            if crate::ui::escape(ui.ctx()) || (!compact && beside.clicked()) {
                 answer = Some(Answer::Cancel);
             }
-            ui.painter().rect_filled(screen, 0, Color32::from_black_alpha((DIM * shown * 255.0) as u8));
+            let dim = if compact { 0.37 } else { DIM };
+            ui.painter().rect_filled(screen, 0, Color32::from_black_alpha((dim * shown * 255.0) as u8));
             ui.multiply_opacity(shown);
             let painter = ui.painter();
-            painter.rect_filled(panel, 24, argb(FILL));
-            painter.rect_stroke(panel, 24, Stroke::new(1.0, argb(EDGE)), StrokeKind::Inside);
+            let corner = if compact { 14 } else { 24 };
+            let fill = if compact { Themed(0xFF2C2C2E, 0xFFF9F9FA) } else { FILL };
+            painter.rect_filled(panel, corner, argb(fill));
+            painter.rect_stroke(panel, corner, Stroke::new(1.0, argb(EDGE)), StrokeKind::Inside);
             let ink = argb(INK);
             // the title, after its icon, centred
-            let title_y = panel.top() + 21.0 + 31.0 / 2.0;
+            let title_y = panel.top() + if compact { 32.0 } else { 21.0 + 31.0 / 2.0 };
             let words = painter.layout_no_wrap(asking.title.clone(), Weight::Bold.font(26.0), ink).size().x;
             let icon_w = if asking.icon.is_some() { 24.0 + 8.0 } else { 0.0 };
-            let left = panel.center().x - (icon_w + words) / 2.0;
+            let left = if compact { panel.left() + side } else { panel.center().x - (icon_w + words) / 2.0 };
             if let Some(icon) = asking.icon {
-                look.icon(ui, icon, pos2(left + 12.0, title_y), 24.0, argb(pc::ACCENT));
+                look.icon(
+                    ui,
+                    icon,
+                    pos2(left + 12.0, title_y),
+                    if compact { 20.0 } else { 24.0 },
+                    if compact { ink } else { argb(pc::ACCENT) },
+                );
             }
-            text(
-                ui.painter(),
-                pos2(left + icon_w, title_y),
-                Align2::LEFT_CENTER,
-                &asking.title,
-                26.0,
-                Weight::Bold,
-                ink,
-            );
+            let title_at = pos2(left + icon_w, title_y);
+            if compact {
+                crate::store::ellipsized(
+                    ui.painter(),
+                    title_at,
+                    &asking.title,
+                    inner - icon_w,
+                    17.0,
+                    Weight::SemiBold,
+                    ink,
+                );
+            } else {
+                text(ui.painter(), title_at, Align2::LEFT_CENTER, &asking.title, 26.0, Weight::Bold, ink);
+            }
             if !asking.message.is_empty() {
-                ui.painter().galley(pos2(panel.center().x, panel.top() + 21.0 + 31.0 + 13.0), wrapped.clone(), ink);
+                let at = if compact {
+                    pos2(left, panel.top() + 56.0)
+                } else {
+                    pos2(panel.center().x, panel.top() + 21.0 + 31.0 + 13.0)
+                };
+                ui.painter().galley(at, wrapped.clone(), ink);
             }
-            let top = panel.bottom() - 16.0 - BUTTON_HEIGHT;
+            let top = panel.bottom() - if compact { 20.0 } else { 16.0 } - button_height;
             let action_fill = if asking.destructive { DESTROY_FILL } else { pc::ACCENT.into() };
             let mut choices = match &asking.first {
                 _ if asking.alone => vec![],
@@ -257,11 +313,31 @@ impl Alert {
             }
             choices.push((asking.action.as_str(), action_fill, Answer::Action));
             for (i, (label, fill, which)) in choices.into_iter().enumerate() {
-                let left = panel.left() + SIDE + (button_width + BUTTON_GAP) * i as f32;
-                let rect = Rect::from_min_size(pos2(left, top), vec2(button_width, BUTTON_HEIGHT));
-                ui.painter().rect_filled(rect, BUTTON_HEIGHT / 2.0, argb(fill));
-                text(ui.painter(), rect.center(), Align2::CENTER_CENTER, label, 17.0, Weight::Medium, Color32::WHITE);
-                if ui.interact(rect, ui.scope_id().with(("button", i)), Sense::click()).clicked() {
+                let start =
+                    if compact { panel.right() - side - 2.0 * button_width - BUTTON_GAP } else { panel.left() + side };
+                let left = start + (button_width + BUTTON_GAP) * i as f32;
+                let rect = Rect::from_min_size(pos2(left, top), vec2(button_width, button_height));
+                let clicked = if compact {
+                    let ink = if which == Answer::Action && asking.destructive {
+                        crate::look::DESTRUCTIVE_LABEL
+                    } else {
+                        crate::store::TITLE
+                    };
+                    crate::look::compact_button(ui, rect, label, i, ink, true)
+                } else {
+                    ui.painter().rect_filled(rect, BUTTON_HEIGHT / 2.0, argb(fill));
+                    text(
+                        ui.painter(),
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        label,
+                        17.0,
+                        Weight::Medium,
+                        Color32::WHITE,
+                    );
+                    ui.interact(rect, ui.scope_id().with(("button", i)), Sense::click()).clicked()
+                };
+                if clicked {
                     answer = Some(which);
                 }
             }

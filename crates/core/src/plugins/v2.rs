@@ -679,6 +679,11 @@ impl Plugins {
         self.is_restricted()
     }
 
+    /// Whether Restricted mode blocks a plugin from starting.
+    pub fn blocked_by_restricted_mode(&self, id: String) -> bool {
+        self.is_restricted() && community(&self.listed(), &id)
+    }
+
     /// Turns Restricted mode on or off, written down for the next start. On, every plugin from
     /// outside the app stops at once (what each had set kept); off, those that were on start again.
     /// False if it couldn't be written down (it is as asked meanwhile).
