@@ -239,13 +239,14 @@ impl Assets {
         button: Rect,
         backdrops: &mut Vec<f32>,
     ) -> Rect {
-        let screen = ctx.content_rect();
+        let screen = panel::screen(ctx);
         let (left, arrow_x) = panel::place(ctx, ASSETS_WIDTH, button.center().x);
         let top = screen.top() + pc::BAR_HEIGHT;
         let rect = Rect::from_min_size(
             pos2(left, top),
             vec2(ASSETS_WIDTH, (screen.bottom() - BOTTOM_MARGIN - top).max(200.0)),
         );
+        let rect = panel::hung_rect(ctx, rect, f32::INFINITY, BOTTOM_MARGIN);
         let libraries = session.asset_libraries();
         let current = libraries.iter().position(|l| l.current).unwrap_or(0);
         if self.last_library != Some(current) {
@@ -269,138 +270,126 @@ impl Assets {
         let mut folder_tapped = None;
         let mut row_menu_open = None;
         let mut asset_menu_open = None;
-        egui::Area::new(egui::Id::unique("asset library")).fixed_pos(rect.min).order(egui::Order::Foreground).show(
-            ctx,
-            |ui| {
-                // nothing under the panel takes a touch
-                ui.allocate_rect(rect, Sense::click());
-                panel::frame(ui, look, "assets frame", rect, arrow_x, backdrops);
-                let body = panel::body(rect);
-                // the library in use's name (typed over while it is renamed), or every library's
-                let name = libraries.get(current).map_or("Assets", |l| l.name.as_str());
-                let renaming =
-                    !self.showing_libraries && self.renaming_library.as_ref().is_some_and(|r| r.0 == current);
-                let heading = match (self.showing_libraries, renaming) {
-                    (true, _) => "Asset libraries",
-                    (false, true) => "",
-                    (false, false) => name,
-                };
-                let (tapped, at) = panel::header_title(
-                    ui,
-                    look,
-                    body,
-                    heading,
-                    20.0,
-                    !self.showing_libraries,
-                    self.title_menu.is_open(),
-                );
-                title_row = at;
-                if tapped && !self.showing_libraries {
-                    self.title_menu.open();
-                }
-                if renaming {
-                    let field = Rect::from_min_size(pos2(body.left() + 20.0, body.top() + 17.0), vec2(300.0, 30.0));
-                    self.rename_library_field(ui, session, current, field, 24.0);
-                }
-                plus = Rect::from_min_size(pos2(body.right() - 12.0 - 41.0, body.top() + 12.0), vec2(41.0, 40.0));
-                look.icon(ui, &icons::PLUS_MEDIUM, plus.center(), 41.0, argb(PANEL_GLYPH));
-                if ui.interact(plus, ui.scope_id().with("assets plus"), Sense::click()).clicked() {
-                    if self.showing_libraries {
-                        self.libraries_plus.open();
-                    } else {
-                        self.plus_menu.open();
-                    }
-                }
-
-                let lists = Rect::from_min_max(pos2(body.left(), body.top() + HEADER_HEIGHT), body.max);
+        panel::area(ctx, egui::Id::unique("asset library"), rect).show(ctx, |ui| {
+            // nothing under the panel takes a touch
+            ui.allocate_rect(rect, Sense::click());
+            panel::frame(ui, look, "assets frame", rect, arrow_x, backdrops);
+            let body = panel::body_in(ui.ctx(), rect);
+            // the library in use's name (typed over while it is renamed), or every library's
+            let name = libraries.get(current).map_or("Assets", |l| l.name.as_str());
+            let renaming = !self.showing_libraries && self.renaming_library.as_ref().is_some_and(|r| r.0 == current);
+            let heading = match (self.showing_libraries, renaming) {
+                (true, _) => "Asset libraries",
+                (false, true) => "",
+                (false, false) => name,
+            };
+            let (tapped, at) =
+                panel::header_title(ui, look, body, heading, 20.0, !self.showing_libraries, self.title_menu.is_open());
+            title_row = at;
+            if tapped && !self.showing_libraries {
+                self.title_menu.open();
+            }
+            if renaming {
+                let field = Rect::from_min_size(pos2(body.left() + 20.0, body.top() + 17.0), vec2(300.0, 30.0));
+                self.rename_library_field(ui, session, current, field, 24.0);
+            }
+            plus = Rect::from_min_size(pos2(body.right() - 12.0 - 41.0, body.top() + 12.0), vec2(41.0, 40.0));
+            look.icon(ui, &icons::PLUS_MEDIUM, plus.center(), 41.0, argb(PANEL_GLYPH));
+            if ui.interact(plus, ui.scope_id().with("assets plus"), Sense::click()).clicked() {
                 if self.showing_libraries {
-                    self.libraries_body(ui, look, session, &libraries, lists, shown);
-                    return;
+                    self.libraries_plus.open();
+                } else {
+                    self.plus_menu.open();
                 }
-                if folders.iter().all(|f| f.assets.is_empty()) {
-                    let middle = pos2(lists.center().x, lists.top() + 60.0);
-                    text(
-                        ui.painter(),
-                        middle,
-                        Align2::CENTER_TOP,
-                        "This library has no assets yet",
-                        17.0,
-                        Weight::SemiBold,
-                        argb(PANEL_TITLE),
-                    );
-                    text(
-                        ui.painter(),
-                        middle + vec2(0.0, 30.0),
-                        Align2::CENTER_TOP,
-                        "Capture or import with + to add some.",
-                        14.0,
-                        Weight::Regular,
-                        argb(PANEL_GLYPH),
-                    );
-                    return;
-                }
-                let rail = Rect::from_min_size(lists.min, vec2(RAIL_WIDTH, lists.height()));
-                let grid = Rect::from_min_max(pos2(lists.left() + RAIL_WIDTH, lists.top()), lists.max);
-                if RAIL_COLUMN.value() >> 24 != 0 {
-                    ui.painter().rect_filled(rail, 0, argb(RAIL_COLUMN));
-                }
-                let corner = panel::POPOVER_CORNER;
-                panel::rounded(ui, look, "assets grid", grid, [0.0, 0.0, corner, 0.0], argb(GRID_COLUMN));
+            }
 
-                ui.scope_builder(UiBuilder::new().max_rect(rail), |ui| {
-                    // the rail follows a press itself, and carries on when flicked; a hold for the
-                    // menu keeps it still
-                    let held = self.rail_press.as_ref().is_some_and(|p| p.held);
-                    let held_at = self.rail_press.as_ref().filter(|p| !p.scrolling).map(|p| p.list);
-                    let mut area = ScrollArea::vertical()
-                        .id_salt("assets rail")
-                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                        .scroll_source(if held {
-                            egui::scroll_area::ScrollSource::NONE
-                        } else {
-                            egui::scroll_area::ScrollSource::ALL
-                        });
-                    if let Some(at) = held_at {
-                        area = area.vertical_scroll_offset(at);
-                    }
-                    let out = area.show(ui, |ui| {
-                        ui.add_space(12.0);
-                        let width = ui.available_width();
-                        for (f, folder) in folders.iter().enumerate() {
-                            let (response, at) =
-                                self.folder_row(ui, look, session, current, f, folder, f == shown, width);
-                            rail_rects.push((f, at));
-                            if self.rail_press.is_none()
-                                && response.is_pointer_button_down_on()
-                                && let Some(origin) = response.interact_pointer_pos()
-                            {
-                                self.rail_press = Some(RailPress {
-                                    row: f,
-                                    origin,
-                                    since: Instant::now(),
-                                    list: self.rail_at,
-                                    scrolling: false,
-                                    held: false,
-                                });
-                            }
-                            // a tap shows it; a scroll or a hold for the menu does not
-                            if response.clicked() && self.rail_press.as_ref().is_none_or(|p| !p.scrolling && !p.held) {
-                                folder_tapped = Some(f);
-                            }
-                            if response.secondary_clicked() {
-                                row_menu_open = Some(f);
-                            }
-                            ui.add_space(8.0);
-                        }
+            let lists = Rect::from_min_max(pos2(body.left(), body.top() + HEADER_HEIGHT), body.max);
+            if self.showing_libraries {
+                self.libraries_body(ui, look, session, &libraries, lists, shown);
+                return;
+            }
+            if folders.iter().all(|f| f.assets.is_empty()) {
+                let middle = pos2(lists.center().x, lists.top() + 60.0);
+                text(
+                    ui.painter(),
+                    middle,
+                    Align2::CENTER_TOP,
+                    "This library has no assets yet",
+                    17.0,
+                    Weight::SemiBold,
+                    argb(PANEL_TITLE),
+                );
+                text(
+                    ui.painter(),
+                    middle + vec2(0.0, 30.0),
+                    Align2::CENTER_TOP,
+                    "Capture or import with + to add some.",
+                    14.0,
+                    Weight::Regular,
+                    argb(PANEL_GLYPH),
+                );
+                return;
+            }
+            let rail = Rect::from_min_size(lists.min, vec2(RAIL_WIDTH, lists.height()));
+            let grid = Rect::from_min_max(pos2(lists.left() + RAIL_WIDTH, lists.top()), lists.max);
+            if RAIL_COLUMN.value() >> 24 != 0 {
+                ui.painter().rect_filled(rail, 0, argb(RAIL_COLUMN));
+            }
+            let corner = panel::POPOVER_CORNER;
+            panel::rounded(ui, look, "assets grid", grid, [0.0, 0.0, corner, 0.0], argb(GRID_COLUMN));
+
+            ui.scope_builder(UiBuilder::new().max_rect(rail), |ui| {
+                // the rail follows a press itself, and carries on when flicked; a hold for the
+                // menu keeps it still
+                let held = self.rail_press.as_ref().is_some_and(|p| p.held);
+                let held_at = self.rail_press.as_ref().filter(|p| !p.scrolling).map(|p| p.list);
+                let mut area = ScrollArea::vertical()
+                    .id_salt("assets rail")
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .scroll_source(if held {
+                        egui::scroll_area::ScrollSource::NONE
+                    } else {
+                        egui::scroll_area::ScrollSource::ALL
                     });
-                    self.rail_at = out.state.clamped_offset().y;
+                if let Some(at) = held_at {
+                    area = area.vertical_scroll_offset(at);
+                }
+                let out = area.show(ui, |ui| {
+                    ui.add_space(12.0);
+                    let width = ui.available_width();
+                    for (f, folder) in folders.iter().enumerate() {
+                        let (response, at) = self.folder_row(ui, look, session, current, f, folder, f == shown, width);
+                        rail_rects.push((f, at));
+                        if self.rail_press.is_none()
+                            && response.is_pointer_button_down_on()
+                            && let Some(origin) = response.interact_pointer_pos()
+                        {
+                            self.rail_press = Some(RailPress {
+                                row: f,
+                                origin,
+                                since: Instant::now(),
+                                list: self.rail_at,
+                                scrolling: false,
+                                held: false,
+                            });
+                        }
+                        // a tap shows it; a scroll or a hold for the menu does not
+                        if response.clicked() && self.rail_press.as_ref().is_none_or(|p| !p.scrolling && !p.held) {
+                            folder_tapped = Some(f);
+                        }
+                        if response.secondary_clicked() {
+                            row_menu_open = Some(f);
+                        }
+                        ui.add_space(8.0);
+                    }
                 });
+                self.rail_at = out.state.clamped_offset().y;
+            });
 
-                ui.scope_builder(UiBuilder::new().max_rect(grid), |ui| {
-                    self.asset_grid(ui, session, assets, grid, &mut cell_rects, &mut asset_menu_open);
-                });
-            },
-        );
+            ui.scope_builder(UiBuilder::new().max_rect(grid), |ui| {
+                self.asset_grid(ui, session, assets, grid, &mut cell_rects, &mut asset_menu_open);
+            });
+        });
         self.rail_rects = rail_rects;
         self.cell_rects = cell_rects;
         self.draw_previews(ctx, session);
@@ -686,7 +675,7 @@ impl Assets {
     ) {
         let entries = [Entry::Item(&icons::MENU_NEW_LIBRARY, "Create new library", menu::INK)];
         let size = vec2(menu::LIBRARY_WIDTH, menu::entries_height(&entries));
-        let screen = ctx.content_rect();
+        let screen = panel::screen(ctx);
         let top = plus.bottom().min(screen.bottom() - size.y - 8.0).max(screen.top() + MENU_TOP);
         let rect = Rect::from_min_size(pos2(plus.right() - size.x, top), size);
         let mut tapped = None;
@@ -1070,7 +1059,7 @@ impl Assets {
             Entry::Item(&icons::MENU_NEW_SET, "New folder", ink),
         ];
         let size = vec2(menu::LIBRARY_WIDTH, menu::entries_height(&entries));
-        let screen = ctx.content_rect();
+        let screen = panel::screen(ctx);
         let top = plus.bottom().min(screen.bottom() - size.y - 8.0).max(screen.top() + MENU_TOP);
         let rect = Rect::from_min_size(pos2(plus.right() - size.x, top), size);
         let mut tapped = None;
@@ -1373,7 +1362,7 @@ impl Assets {
             entries.push(Entry::Item(&icons::MENU_TRASH, "Delete", menu::DANGER));
         }
         let size = vec2(menu::LIBRARY_WIDTH, menu::entries_height(&entries));
-        let screen = ctx.content_rect();
+        let screen = panel::screen(ctx);
         let left = row_rect.left().min(screen.right() - size.x - 8.0).max(screen.left() + 8.0);
         let top = (row_rect.bottom() + 4.0).min(screen.bottom() - size.y - 8.0).max(screen.top() + MENU_TOP);
         let rect = Rect::from_min_size(pos2(left, top), size);
@@ -1423,7 +1412,7 @@ impl Assets {
             Entry::Item(&icons::MENU_TRASH, "Delete", menu::DANGER),
         ];
         let size = vec2(menu::LIBRARY_WIDTH, menu::entries_height(&entries));
-        let screen = ctx.content_rect();
+        let screen = panel::screen(ctx);
         let left = cell.left().min(screen.right() - size.x - 8.0).max(screen.left() + 8.0);
         let top = (cell.center().y - size.y / 2.0)
             .clamp(screen.top() + MENU_TOP, (screen.bottom() - size.y - 8.0).max(screen.top() + MENU_TOP));
@@ -1520,7 +1509,7 @@ impl Assets {
             Entry::Item(&icons::MENU_FOLDER, "From file...", ink),
         ];
         let size = vec2(menu::LIBRARY_WIDTH, menu::entries_height(&entries));
-        let screen = ctx.content_rect();
+        let screen = panel::screen(ctx);
         let left = cell.left().min(screen.right() - size.x - 8.0).max(screen.left() + 8.0);
         let top = (cell.center().y - size.y / 2.0)
             .clamp(screen.top() + MENU_TOP, (screen.bottom() - size.y - 8.0).max(screen.top() + MENU_TOP));
@@ -1603,7 +1592,7 @@ impl Assets {
         }
         let entries: Vec<Entry> = labels.iter().map(|l| Entry::Item(&icons::FOLDER, l.as_str(), menu::INK)).collect();
         let size = vec2(menu::LIBRARY_WIDTH, menu::entries_height(&entries));
-        let screen = ctx.content_rect();
+        let screen = panel::screen(ctx);
         let left = cell.left().min(screen.right() - size.x - 8.0).max(screen.left() + 8.0);
         let top = (cell.center().y - size.y / 2.0)
             .clamp(screen.top() + MENU_TOP, (screen.bottom() - size.y - 8.0).max(screen.top() + MENU_TOP));

@@ -476,28 +476,6 @@ pub enum AssetScope {
     Selection,
 }
 
-/// A group layer with nothing of its own set.
-fn group_layer(id: LayerId, name: &str, parent: Option<LayerId>) -> Layer {
-    Layer {
-        id,
-        name: name.to_owned(),
-        visible: true,
-        opacity: 1.0,
-        blend: BlendMode::Normal,
-        alpha_lock: false,
-        clipped: false,
-        locked: false,
-        reference: false,
-        kind: LayerKind::Group,
-        parent,
-        collapsed: false,
-        text: None,
-        private: false,
-        assisted: false,
-        plugin: None,
-    }
-}
-
 /// A one-layer document holding `rgba` (premultiplied), the canvas's size.
 fn flat_document(width: u32, height: u32, rgba: Vec<u8>) -> Content {
     let doc = Document::new(width, height);
@@ -642,7 +620,7 @@ impl CanvasSession {
                     l.parent = Some(g);
                 }
             }
-            layers.push(group_layer(g, name, context));
+            layers.push(Layer::plain(g, LayerKind::Group, name.to_owned(), context));
             g
         } else {
             let id = layers.iter().find(|l| l.kind == LayerKind::Paint)?.id;
@@ -1174,24 +1152,10 @@ impl CanvasSession {
 
 /// A paint layer of a paper triplet, its blend and opacity the construction contract.
 fn paper_layer(id: LayerId, name: &str, blend: BlendMode, opacity: f32) -> Layer {
-    Layer {
-        id,
-        name: name.to_owned(),
-        visible: true,
-        opacity,
-        blend,
-        alpha_lock: false,
-        clipped: false,
-        locked: false,
-        reference: false,
-        kind: LayerKind::Paint,
-        parent: None,
-        collapsed: false,
-        text: None,
-        private: false,
-        assisted: false,
-        plugin: None,
-    }
+    let mut layer = Layer::plain(id, LayerKind::Paint, name.to_owned(), None);
+    layer.opacity = opacity;
+    layer.blend = blend;
+    layer
 }
 
 /// A paper layer's picture decoded to `w` × `h` (scaled if it differs), premultiplied.

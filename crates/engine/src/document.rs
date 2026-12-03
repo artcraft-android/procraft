@@ -537,7 +537,7 @@ pub struct PluginLayer {
 
 impl Layer {
     /// A layer of `kind` as new ones are: shown, opaque, normal, nothing else set.
-    pub(crate) fn plain(id: LayerId, kind: LayerKind, name: String, parent: Option<LayerId>) -> Layer {
+    pub fn plain(id: LayerId, kind: LayerKind, name: String, parent: Option<LayerId>) -> Layer {
         Layer {
             id,
             name,

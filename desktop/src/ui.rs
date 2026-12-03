@@ -2936,7 +2936,7 @@ impl Interface {
             Popover::Brushes => Some(procraft_core::LayoutPiece::Brushes),
             Popover::Actions => Some(procraft_core::LayoutPiece::Actions),
             Popover::Adjustments => Some(procraft_core::LayoutPiece::Adjustments),
-            Popover::Colour => None,
+            Popover::Colour | Popover::Assets => None,
         };
         let layout = &self.floating.layout;
         if let Some(piece) = piece.filter(|&p| layout.may_float(p) && layout.is_open(p) && layout.is_hidden(p)) {
@@ -3080,7 +3080,7 @@ impl Interface {
         crate::panel::drawing_panel(ctx, Some(space));
         // from a button of a half of the top bar Edit layout moved: under it, over it or beside it
         let half = match which {
-            Popover::Actions | Popover::Adjustments => procraft_core::LayoutBar::TopLeft,
+            Popover::Actions | Popover::Adjustments | Popover::Assets => procraft_core::LayoutBar::TopLeft,
             _ => procraft_core::LayoutBar::TopRight,
         };
         let moved = self.floating.layout.look().edit && self.bars.is_moved(half);

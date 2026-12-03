@@ -247,6 +247,7 @@ pub use animation::{
     export_fps_at, export_fps_fraction, export_fps_label, frame_rate,
 };
 pub use app_log::{build_commit, process_line};
+pub use assets::{AssetFolderInfo, AssetInfo, AssetLibraryInfo, AssetScope, PsdImportMode};
 pub use auto_bars::{BarsStep, auto_bars_step, bars_cover_canvas};
 pub use bars::{BarHang, BarLayout, BarPlace, BarSides, EdgeCollapse, HangSide, LayoutBar, WindowEdge, bar_layout_key};
 pub use big_pictures::{big_pictures_left, wait_for_big_pictures};
@@ -254,7 +255,6 @@ pub use blend_wheel::{
     BLEND_TAP_SECONDS, BlendStep, blend_centred, blend_coast, blend_coast_at, blend_pull_for, blend_pulled,
     blend_stretch, blend_tap, blend_tap_at, blend_unstretch,
 };
-pub use assets::{AssetFolderInfo, AssetInfo, AssetLibraryInfo, AssetScope, PsdImportMode};
 pub use brush_files::BrushEngines;
 pub use brush_files::{
     BrushFileBytes, BrushFileReading, BrushFileWriting, BrushesRead, IMPORT_CANCELLED, OTHER_BRUSH_EXTENSIONS,
