@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use procraft_engine::brush::Brush;
 
-use crate::brush_library::{LibrarySet, library_writes, stamp};
+use crate::brush_library::{LibrarySet, keep_library_text, library_writes, stamp};
 use crate::layers::ThumbnailImage;
 use crate::{BrushInfo, BrushSetInfo, CanvasSession};
 
@@ -359,6 +359,88 @@ impl CanvasSession {
         };
         let (Some(dir), Some(target)) = (dir, target) else { return false };
         target == held || self.bring_into_use(&dir, &target)
+    }
+
+    /// Moves a brush from the library in use into the set of the same name in another library,
+    /// making that set if needed. The library in use stays open.
+    pub fn move_brush_to_library(&self, brush: BrushInfo, library: u32) -> bool {
+        let _writing = library_writes();
+        let (dir, held, target) = {
+            let st = self.shared.lock();
+            let l = &st.libraries;
+            (l.dir.clone(), l.held.clone(), l.list.get(library as usize).map(|e| e.id.clone()))
+        };
+        let (Some(dir), Some(target)) = (dir, target.filter(|id| *id != held)) else { return false };
+        let (list, _) = self.index_now(&dir);
+        let Some(entry) = list.iter().find(|e| e.id == target) else { return false };
+        let (source_file, choices_file) = files(&dir, &held);
+        let dest_file = files(&dir, &target).0;
+        let Ok(dest_saved) = std::fs::read_to_string(&dest_file) else { return false };
+        let Some((before, _)) = self.library_read(&target, &dir) else { return false };
+        let mut dest = before.as_ref().clone();
+        let (s, i) = (brush.set as usize, brush.index as usize);
+        {
+            let mut st = self.shared.lock();
+            let mut source = st.library.clone();
+            let Some(set) = source.get_mut(s) else { return false };
+            if set.brushes.get(i).is_none_or(|b| b.name != brush.name) {
+                return false;
+            }
+            let moved = st.with_sliders(&set.brushes.remove(i), s, i);
+            let origin = (i < set.origins.len()).then(|| set.origins.remove(i)).flatten();
+            if let Some(to) = dest.iter_mut().find(|to| to.name == set.name && to.plugin.is_none()) {
+                to.brushes.push(moved);
+                to.origins.push(origin);
+            } else {
+                dest.push(LibrarySet {
+                    name: set.name.clone(),
+                    icon: set.icon,
+                    brushes: vec![moved],
+                    origins: vec![origin],
+                    plugin: None,
+                });
+            }
+            // Write the destination first so the brush is still on disk if the move is interrupted.
+            let (json, pictures) = st.library_file_data(&dest);
+            if !keep_library_text(&dest_file, &json, &pictures) {
+                return false;
+            }
+            let (json, pictures) = st.library_file_data(&source);
+            if !keep_library_text(&source_file, &json, &pictures) {
+                if !write(&dest_file, &dest_saved) {
+                    log::error!("the destination brush library couldn't be restored");
+                }
+                return false;
+            }
+            st.remove_brush(s, i);
+            let told = st.told_of(&source);
+            st.library_kept = Some((source_file.clone(), told));
+            Self::remember_library(&source_file, told, source);
+            Self::write_choices(&choices_file, &st.choices_saved());
+            st.libraries.read.retain(|r| r.id != target);
+        }
+        let source_card: Vec<_> = self.brush_library().iter().map(CardSet::of).collect();
+        let dest_card: Vec<_> = dest
+            .iter()
+            .enumerate()
+            .map(|(i, set)| {
+                let mut card = CardSet::of_set(set);
+                card.chosen = entry.sets.get(i).and_then(|set| set.chosen);
+                card
+            })
+            .collect();
+        if !self.update_index(&dir, |list, _| {
+            for entry in list {
+                if entry.id == target {
+                    entry.sets.clone_from(&dest_card);
+                } else if entry.id == held {
+                    entry.sets.clone_from(&source_card);
+                }
+            }
+        }) {
+            log::error!("the brush libraries' cards couldn't be kept");
+        }
+        true
     }
 
     /// Renames the library at `index`; false if there is none there, the name is blank, or the

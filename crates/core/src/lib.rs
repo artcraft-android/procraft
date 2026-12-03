@@ -264,8 +264,8 @@ pub use brush_hold::{
 };
 pub use brush_libraries::BrushLibraryInfo;
 pub use brush_library::{
-    BrushDrop, BrushDropOver, BrushPlace, BrushPlaceChange, brush_drop_copies, brush_drop_place, drag_edge_scrolled,
-    drag_edge_way, prepare_brushes,
+    BrushDrop, BrushDropOver, BrushPlace, BrushPlaceChange, brush_drop_place, drag_edge_scrolled, drag_edge_way,
+    prepare_brushes,
 };
 pub use brushes::{BrushInfo, BrushSetInfo, CursorLook, HoverFill, LibraryScroll, RecentBrush, brush_previews_kept};
 pub use button_repeat::{BUTTON_EVERY, BUTTON_HOLD, button_repeats, button_tapped};

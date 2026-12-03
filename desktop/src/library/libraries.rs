@@ -32,6 +32,39 @@ const CARD_SET_FILL: Themed = Themed(0x59000000, 0x14000000);
 pub(super) type CardStroke = ((u32, u32, u32), Option<egui::ColorImage>);
 
 impl Library {
+    pub(super) fn move_brush_picker(
+        &mut self,
+        ctx: &egui::Context,
+        session: &CanvasSession,
+        libraries: &[BrushLibraryInfo],
+    ) {
+        let Some(brush) = self.moving_to_library.clone() else { return };
+        let mut picked = None;
+        let mut cancel = false;
+        let dialog = egui::Modal::new(egui::Id::unique("move brush to library")).show(ctx, |ui| {
+            ui.set_min_width(240.0);
+            ui.heading("Move to library");
+            egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
+                for (i, library) in libraries.iter().enumerate().filter(|(_, l)| !l.current) {
+                    if ui.button(library.name.as_str()).clicked() {
+                        picked = Some(i as u32);
+                    }
+                }
+            });
+            cancel = ui.button("Cancel").clicked();
+        });
+        if let Some(to) = picked {
+            self.moving_to_library = None;
+            if session.move_brush_to_library(brush, to) {
+                self.library_changed();
+            } else {
+                self.notice = Some("The brush couldn't be moved.".into());
+            }
+        } else if cancel || dialog.should_close() {
+            self.moving_to_library = None;
+        }
+    }
+
     /// The cards' strokes forgotten, and any being drawn left to finish unread: the libraries
     /// changed. Their pictures are let go at the next frame (see [`Library::show`]): the frame
     /// this is told in may draw them yet.

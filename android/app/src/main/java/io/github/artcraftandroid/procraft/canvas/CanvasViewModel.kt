@@ -6803,7 +6803,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * After a change to the library: read it again, keep it, and draw previews again (they go by place); or, with the
-     * core's [moved] places of a drop, keep each sample stroke with its brush (a copy its original's), drawing none again.
+     * core's [moved] places of a drop, keep each sample stroke with its brush.
      */
     private fun libraryChanged(moved: List<io.github.artcraftandroid.procraft.core.BrushPlaceChange>? = null) {
         val s = session ?: return
@@ -6902,9 +6902,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * [brushes] (of one set, dragged together, in their order) let go [over] a set's row, a brush of
-     * the set shown (its upper or lower half) or its list: along their own set they move there; onto
-     * another set they are copied there, those dragged staying where they were (the core's
-     * `brushDropPlace` says where).
+     * the set shown (its upper or lower half) or its list.
      */
     fun dropBrushesOver(brushes: List<BrushInfo>, over: io.github.artcraftandroid.procraft.core.BrushDropOver) {
         val s = session ?: return
@@ -6993,6 +6991,9 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         if (brushLibraries.getOrNull(i)?.current == true) return
         libraryWork(true, "This library can't be opened.") { it.openBrushLibrary(i.toUInt()) }
     }
+
+    fun moveBrushToLibrary(brush: BrushInfo, i: Int) =
+        libraryWork(true, "The brush couldn't be moved.") { it.moveBrushToLibrary(brush, i.toUInt()) }
 
     fun renameLibrary(i: Int, name: String) {
         renamingLibrary = null

@@ -637,11 +637,9 @@ final class CanvasModel {
     }
 
     /// After a change to the library: read it again, keep it, and draw previews again (they go by
-    /// place); or, with the core's `moved` places of a drop, keep each sample stroke with its brush
-    /// (a copy its original's), drawing none again.
+    /// place); or, with the core's `moved` places of a drop, keep each sample stroke with its brush.
     func libraryChanged(moved: [BrushPlaceChange]? = nil) {
-        // the strokes going with their brushes, in the order they were kept (each copy after its
-        // original), taken before they are let go
+        // the strokes going with their brushes, taken before they are let go
         let key = { (p: BrushPlace) in "\(p.set)-\(p.index)" }
         let rank = Dictionary(previewOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         let kept: [(String, UIImage, Bool)] = (moved ?? []).enumerated()
@@ -727,8 +725,7 @@ final class CanvasModel {
         return p.set == c.set
     }
 
-    /// The picked brush becomes the current brush's second; a tool on either has the pair. Either
-    /// a pair already: said so, nothing done.
+    /// Combines copies of the current brush and the picked brush.
     func combinePicked() {
         guard let c = currentBrush, pickedBrushes.count == 1, let p = pickedBrushes.first.flatMap(pickedPlace) else { return }
         if let refusal = session.combineRefusal(set: c.set, first: c.index, second: p.index) {
@@ -752,9 +749,7 @@ final class CanvasModel {
     }
 
     /// `brushes` (of one set) dragged together and let go `over` a set's row, a brush of the set
-    /// shown (its upper or lower half) or its list: along their own set they move there, the first
-    /// there and the rest after it; onto another set they are copied there, those dragged staying
-    /// where they were (the core's `brushDropPlace` says where).
+    /// shown (its upper or lower half) or its list.
     func dropBrushesOver(_ brushes: [BrushInfo], over: BrushDropOver) {
         guard let first = brushes.first else { return }
         let indices = brushes.filter { $0.set == first.set }.map(\.index)
@@ -900,6 +895,12 @@ final class CanvasModel {
         showingLibraries = false
         guard brushLibraries.indices.contains(i), !brushLibraries[i].current else { return }
         libraryWork(changed: true, failure: "This library can't be opened.") { $0.openBrushLibrary(index: UInt32(i)) }
+    }
+
+    func moveBrushToLibrary(_ brush: BrushInfo, _ i: Int) {
+        libraryWork(changed: true, failure: "The brush couldn't be moved.") {
+            $0.moveBrushToLibrary(brush: brush, library: UInt32(i))
+        }
     }
 
     func renameLibrary(_ i: Int, name: String) {
