@@ -138,7 +138,7 @@ abstract class UniffiBindgen : DefaultTask() {
 android {
     namespace = "io.github.artcraftandroid.procraft"
     compileSdk = 37
-    ndkVersion = "29.0.14206865"
+    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         applicationId = "io.github.artcraftandroid.procraft"

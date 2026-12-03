@@ -1840,6 +1840,26 @@ impl CanvasSession {
         st.scene_turn(dx, dy);
         self.shared.frame(&mut st);
     }
+
+    /// The model camera's unit quaternion `[i, j, k, w]`, or empty if no 3D view is shown.
+    pub fn model_rotation(&self) -> Vec<f32> {
+        let st = self.shared.lock();
+        st.scene
+            .as_ref()
+            .filter(|s| !s.flat)
+            .and_then(|s| s.view.as_ref())
+            .map(|v| v.orbit.rotation.to_vec())
+            .unwrap_or_default()
+    }
+
+    /// Snaps the model camera to `yaw` about the upright axis and `pitch` up (radians).
+    pub fn snap_model_view(&self, yaw: f32, pitch: f32) {
+        let mut st = self.shared.lock();
+        if let Some(view) = st.scene.as_mut().and_then(|s| s.view.as_mut()) {
+            view.orbit.rotation = Orbit::rotation_of(yaw, pitch);
+            self.shared.frame(&mut st);
+        }
+    }
 }
 
 #[uniffi::export]

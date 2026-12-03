@@ -241,6 +241,14 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
             AndroidView(factory = { CanvasSurfaceView(it, vm) }, modifier = Modifier.fillMaxSize())
             // the drawing guide is the canvas's: under every bar and panel
             GuideOverlay(vm)
+            if (vm.modelOpen && !vm.modelFlat && !vm.barsHidden && !vm.transforming && !vm.selecting) {
+                OrbitGizmo(
+                    vm = vm,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = Pc.barShown + 12.dp, end = if (vm.rightHanded) 68.dp else 16.dp),
+                )
+            }
             if (vm.transforming) TransformOverlay(vm)
             if (vm.selecting) SelectionOverlay(vm, Pc.barShown)
             vm.picking?.let { pick ->
