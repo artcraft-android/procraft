@@ -3545,7 +3545,7 @@ pub(crate) fn read_artwork(dir: &Path) -> Option<crate::assets::Content> {
 fn read_layer_picture(dir: &Path, id: LayerId, w: u32, h: u32) -> Option<Vec<u8>> {
     let png = layer_path(dir, id);
     if png.exists() {
-        return read_png(&png, w, h).ok();
+        return Opened::File(png).pixels(w, h).ok();
     }
     let img = image::open(dir.join("layers").join(format!("{}.jpg", id.0))).ok()?.to_rgba8();
     let (iw, ih) = img.dimensions();
