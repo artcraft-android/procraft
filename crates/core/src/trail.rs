@@ -532,6 +532,21 @@ mod tests {
     /// warns of memory; and by the time each returns, an action noted before it is in the log.
     #[test]
     fn the_trail_is_written_as_the_log_is_shared_as_the_app_crashes_and_as_memory_runs_short() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "trail::tests::write_trail_probe"])
+            .env("PROCRAFT_TRAIL_PROBE", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    }
+
+    // Other tests can fill the ring or hold its lock, which the crash path must never wait for.
+    #[test]
+    #[ignore = "run in a process with its own trail"]
+    fn write_trail_probe() {
+        if std::env::var_os("PROCRAFT_TRAIL_PROBE").is_none() {
+            return;
+        }
         let dir = std::env::temp_dir().join(format!("procraft-trail-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         note_named(Act::Gesture, Name::of("probe shared"), [0; 3]);
