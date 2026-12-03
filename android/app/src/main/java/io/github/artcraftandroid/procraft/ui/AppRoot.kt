@@ -133,15 +133,87 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
                 // touch anywhere but on it and the side bar; that touch goes on to do what it
                 // does there (a stroke on the canvas is drawn), so it is only seen here
                 .pointerInput(vm) {
+                    val forwardedDown = mutableMapOf<Long, Long>()
+                    fun sendCanvasTouch(change: androidx.compose.ui.input.pointer.PointerInputChange, action: Int, downTime: Long) {
+                        val props = arrayOf(
+                            android.view.MotionEvent.PointerProperties().apply {
+                                id = change.id.value.toInt()
+                                toolType = when (change.type) {
+                                    androidx.compose.ui.input.pointer.PointerType.Stylus -> android.view.MotionEvent.TOOL_TYPE_STYLUS
+                                    androidx.compose.ui.input.pointer.PointerType.Eraser -> android.view.MotionEvent.TOOL_TYPE_ERASER
+                                    androidx.compose.ui.input.pointer.PointerType.Mouse -> android.view.MotionEvent.TOOL_TYPE_MOUSE
+                                    else -> android.view.MotionEvent.TOOL_TYPE_FINGER
+                                }
+                            },
+                        )
+                        val coords = arrayOf(
+                            android.view.MotionEvent.PointerCoords().apply {
+                                x = boxAt[0] + change.position.x
+                                y = boxAt[1] + change.position.y
+                                pressure = change.pressure
+                            },
+                        )
+                        val source = if (
+                            change.type == androidx.compose.ui.input.pointer.PointerType.Stylus ||
+                            change.type == androidx.compose.ui.input.pointer.PointerType.Eraser
+                        ) {
+                            android.view.InputDevice.SOURCE_STYLUS
+                        } else {
+                            android.view.InputDevice.SOURCE_TOUCHSCREEN
+                        }
+                        val me = android.view.MotionEvent.obtain(
+                            downTime,
+                            change.uptimeMillis,
+                            action,
+                            1,
+                            props,
+                            coords,
+                            0,
+                            0,
+                            1f,
+                            1f,
+                            0,
+                            0,
+                            source,
+                            0,
+                        )
+                        try {
+                            vm.canvasTouch?.invoke(me)
+                        } finally {
+                            me.recycle()
+                        }
+                    }
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                            if (vm.sliderPanel == null) continue
-                            val off = event.changes.any { c ->
-                                c.changedToDownIgnoreConsumed() &&
-                                    !vm.keepsSliderPanel(androidx.compose.ui.geometry.Offset(boxAt[0] + c.position.x, boxAt[1] + c.position.y))
+                            if (vm.sliderPanel != null) {
+                                val off = event.changes.any { c ->
+                                    c.changedToDownIgnoreConsumed() &&
+                                        !vm.keepsSliderPanel(androidx.compose.ui.geometry.Offset(boxAt[0] + c.position.x, boxAt[1] + c.position.y))
+                                }
+                                if (off) vm.sliderPanel = null
                             }
-                            if (off) vm.sliderPanel = null
+                            if (vm.modifyHeld || forwardedDown.isNotEmpty()) {
+                                for (c in event.changes) {
+                                    val pid = c.id.value
+                                    if (pid == vm.modifyPointerId) continue
+                                    val dt = forwardedDown[pid]
+                                    if (dt == null) {
+                                        if (vm.modifyHeld && c.changedToDownIgnoreConsumed()) {
+                                            forwardedDown[pid] = c.uptimeMillis
+                                            sendCanvasTouch(c, android.view.MotionEvent.ACTION_DOWN, c.uptimeMillis)
+                                            c.consume()
+                                        }
+                                    } else if (!c.pressed) {
+                                        forwardedDown.remove(pid)
+                                        sendCanvasTouch(c, android.view.MotionEvent.ACTION_UP, dt)
+                                        c.consume()
+                                    } else {
+                                        sendCanvasTouch(c, android.view.MotionEvent.ACTION_MOVE, dt)
+                                        c.consume()
+                                    }
+                                }
+                            }
                         }
                     }
                 },
