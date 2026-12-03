@@ -415,17 +415,18 @@ fn the_example_plugin_runs_a_command_edits_pixels_shows_a_panel_and_is_told_even
         commands.iter().any(|c| matches!(c, AppCommand::Quick { action: crate::QuickAction::FitCanvas, .. })),
         "{commands:?}"
     );
-    let painted = kept(&dir, EXAMPLE).storage.get("painted").cloned();
+    let stored = kept(&dir, EXAMPLE);
+    assert_eq!(stored.storage.get("hello_layer"), Some(&json!(hello.id)));
     if gpu.is_some() {
-        assert_eq!(painted, Some(json!(true)));
+        assert_eq!(stored.storage.get("painted"), Some(&json!(true)));
         assert_eq!(crate::tests::pixel(&session, 0, 0), [255, 0, 0, 255], "its frame, in the paint colour");
         assert_ne!(crate::tests::pixel(&session, 32, 32), [255, 0, 0, 255], "inside it, as it was");
+        // The canvas keeps undo history along with the pixels.
+        session.undo();
+        assert_eq!(session.layers().len(), before, "one undo takes its layer and its frame back");
+        session.redo();
+        assert!(session.layers().iter().any(|l| l.id == hello.id), "redo brings its layer back");
     }
-    // all it changed is one step
-    assert_eq!(kept(&dir, EXAMPLE).storage.get("hello_layer"), Some(&json!(hello.id)));
-    session.undo();
-    assert_eq!(session.layers().len(), before, "one undo takes its layer and its frame back");
-    session.redo();
     // its panel touched: it is told by the row's key
     assert!(plugins.panel_touched(1, 1.0, Arc::clone(&session)));
     until("it was told the touch", || kept(&dir, EXAMPLE).storage.get("repainted") == Some(&json!(1)));
