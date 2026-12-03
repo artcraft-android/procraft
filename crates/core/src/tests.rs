@@ -12110,13 +12110,18 @@ fn two_brushes_combine_into_a_dual_brush_and_come_apart_again() {
     // in the set of ours from before, whose brushes are no dual brushes
     let l = before.len() as u32 - 1;
     let names: Vec<String> = before[l as usize].brushes.iter().map(|b| b.name.clone()).collect();
-    // the tool on the brush that joins: it then uses the dual brush, in the first's place
     assert!(s.select_brush(l, 3));
     assert!(s.combine_brushes(l, 1, 3));
     let after = s.brush_library();
-    assert_eq!(after[l as usize].brushes.len(), names.len() - 1);
-    assert_eq!(after[l as usize].brushes[1].name, names[1]);
-    assert_eq!(after[l as usize].brushes[3].name, names[4]);
+    let rows = &after[l as usize].brushes;
+    let dual_name = rows[1].name.clone();
+    assert_ne!(dual_name, names[1]);
+    assert_eq!(
+        rows.iter().enumerate().filter(|(i, _)| *i != 1).map(|(_, b)| b.name.clone()).collect::<Vec<_>>(),
+        names
+    );
+    assert!(!s.brush_is_dual(l, 2));
+    assert!(!s.brush_is_dual(l, 4));
     assert!(s.brush_is_dual(l, 1));
     assert_eq!((s.current_brush().set, s.current_brush().index), (l, 1));
     // a dual brush takes no third, and a brush can't join itself
@@ -12128,19 +12133,38 @@ fn two_brushes_combine_into_a_dual_brush_and_come_apart_again() {
     assert_eq!(s.brush_library()[l as usize].brushes[1].name, names[3]);
     assert!(s.brush_is_dual(l, 1));
     assert!(s.swap_dual_brush(l, 1));
-    assert_eq!(s.brush_library()[l as usize].brushes[1].name, names[1]);
+    assert_eq!(s.brush_library()[l as usize].brushes[1].name, dual_name);
     assert!(!s.swap_dual_brush(l, 2));
+    assert!(s.select_brush(l, 4));
+    let original_spacing = s.current_brush_setting("spacing".to_owned());
+    assert!(s.select_brush(l, 1));
+    s.studio_begin();
+    s.studio_show_second(true);
+    let spacing = if original_spacing < 0.4 { 0.5 } else { 0.1 };
+    s.set_studio_setting("spacing".to_owned(), spacing);
+    let mode = crate::combine_blend_modes().into_iter().find(|mode| mode.id != s.studio_combine_mode()).unwrap().id;
+    s.set_studio_combine_mode(mode);
+    s.studio_end(true);
+    assert!(s.select_brush(l, 4));
+    assert_eq!(s.current_brush_setting("spacing".to_owned()), original_spacing);
     // written out and read back, it stays dual
     let saved = s.saved_brush_library();
     let t = CanvasSession::new(64, 64);
     assert!(t.load_brush_library(saved));
     assert!(t.brush_is_dual(l, 1));
+    assert!(t.select_brush(l, 1));
+    t.studio_begin();
+    t.studio_show_second(true);
+    assert!((t.studio_settings(vec!["spacing".to_owned()])[0] - spacing).abs() < 1e-6);
+    assert_eq!(t.studio_combine_mode(), mode);
+    t.studio_end(false);
     // apart: the second just below the first, the rest as before
     assert!(s.uncombine_brush(l, 1));
     assert!(!s.brush_is_dual(l, 1));
     let apart: Vec<String> = s.brush_library()[l as usize].brushes.iter().map(|b| b.name.clone()).collect();
-    assert_eq!(apart.len(), names.len());
+    assert_eq!(apart.len(), names.len() + 2);
     assert_eq!(apart[2], names[3]);
+    assert_eq!(apart[3..], names[1..]);
     assert!(!s.uncombine_brush(l, 1));
 }
 
@@ -12178,14 +12202,12 @@ fn library_work_keeps_the_tool_on_a_brush_and_comes_back_saved() {
                 1 => _ = s.move_brush(set, next(n), next(sets), next(8)),
                 2 => _ = s.delete_brush(set, next(n)),
                 3 => {
-                    // a tool on either of the two then uses the dual brush, in the first's place
                     let (a, b) = (next(n), next(n));
                     let c = s.current_brush();
                     if s.combine_brushes(set, a, b) && c.set == set && (c.index == a || c.index == b) {
                         let now = s.current_brush();
-                        let at = if a > b { a - 1 } else { a };
-                        assert_eq!((now.set, now.index), (set, at), "seed {seed}: after {done:?}");
-                        assert!(s.brush_is_dual(set, at));
+                        assert_eq!((now.set, now.index), (set, a), "seed {seed}: after {done:?}");
+                        assert!(s.brush_is_dual(set, a));
                     }
                 }
                 4 => _ = s.uncombine_brush(set, next(n)),
@@ -12468,12 +12490,9 @@ fn brushes_dragged_together_move_into_a_set_in_their_order() {
     assert_eq!(s.brush_library(), kept);
 }
 
-/// Brushes let go on another set are copied there (to its top, from a set's row), keeping their
-/// names and what they started as, those dragged staying where they were, as the original's
-/// library does; along their own set they still move. The tools, the Recent set and each set's
-/// choice stay on their brushes, the places after the copies moving down past them.
+/// A drop between sets carries the brushes, their origins and references.
 #[test]
-fn brushes_dropped_on_another_set_are_copied_there_and_along_their_own_moved() {
+fn brushes_dropped_on_another_set_move_there() {
     let s = CanvasSession::new(64, 64);
     let names = |set: usize| s.brush_library()[set].brushes.iter().map(|b| b.name.clone()).collect::<Vec<_>>();
     assert_eq!(s.new_brush_set(), 0);
@@ -12487,34 +12506,27 @@ fn brushes_dropped_on_another_set_are_copied_there_and_along_their_own_moved() {
     assert!(s.pin_recent_brush(stock, 3, true));
     let origins = |set: u32| s.shared.lock().library[set as usize].origins.clone();
     let stock_origins = origins(stock);
-    // onto the set's row: to its top, in their order; theirs untouched
-    assert!(crate::brush_drop_copies(stock, own) && !crate::brush_drop_copies(stock, stock));
     assert!(s.drop_brushes(stock, vec![3, 1], own, 0));
-    assert_eq!(names(stock as usize), from);
+    let mut left = from.clone();
+    left.remove(3);
+    left.remove(1);
+    assert_eq!(names(stock as usize), left);
     assert_eq!(names(own as usize), [from[1].clone(), from[3].clone()]);
     let origin = |i: usize| stock_origins.get(i).copied().flatten();
     assert_eq!(origins(own), [origin(1), origin(3)]);
-    assert_eq!(origins(stock), stock_origins);
+    assert_eq!(
+        origins(stock),
+        stock_origins.iter().enumerate().filter(|(i, _)| ![1, 3].contains(i)).map(|(_, o)| *o).collect::<Vec<_>>()
+    );
     let c = s.current_brush();
-    assert_eq!((c.set, c.index), (stock, 3));
-    assert!(s.recent_brushes().iter().any(|r| (r.set, r.index, r.pinned) == (stock, 3, true)));
-    // each copy is a brush of its own: renamed, the one it came from keeps its name
-    assert!(s.rename_brush(own, 0, "Copied".into()));
-    assert_eq!(names(stock as usize)[1], from[1]);
-    // a brush in use after the place they go to moves down past them
-    assert!(s.select_brush(own, 1));
+    assert_eq!((c.set, c.index), (own, 1));
+    assert!(s.recent_brushes().iter().any(|r| (r.set, r.index, r.pinned) == (own, 1, true)));
     assert!(s.drop_brushes(stock, vec![0], own, 1));
-    assert_eq!(names(own as usize), ["Copied".to_owned(), from[0].clone(), from[3].clone()]);
+    assert_eq!(names(own as usize), [from[1].clone(), from[0].clone(), from[3].clone()]);
     let c = s.current_brush();
     assert_eq!((c.set, c.index), (own, 2));
-    // along their own set they move (counted without them there), and the tool follows its brush
-    assert!(s.select_brush(stock, 0));
-    assert!(s.drop_brushes(stock, vec![0], stock, 2));
-    assert_eq!(names(stock as usize)[..3], [from[1].clone(), from[2].clone(), from[0].clone()]);
-    assert_eq!(names(stock as usize).len(), from.len());
-    let c = s.current_brush();
-    assert_eq!((c.set, c.index), (stock, 2));
-    // nothing there, or nowhere to go: refused, nothing copied
+    assert!(s.drop_brushes(own, vec![2], own, 0));
+    assert_eq!(s.current_brush().index, 0);
     let kept = s.brush_library();
     assert!(!s.drop_brushes(own, vec![0, 99], stock, 0));
     assert!(!s.drop_brushes(own, vec![0], 99, 0));
@@ -12526,12 +12538,11 @@ fn brushes_dropped_on_another_set_are_copied_there_and_along_their_own_moved() {
 /// Where brushes let go in the library land, from what the finger is over: a set's row takes them
 /// at its top; a brush, just above it from its upper half and just below it from its lower half; a
 /// list away from its brushes (an empty set's), after the last. Along their own set they move
-/// (counted without them there), onto another they are copied; let go where they are, nothing.
+/// (counted without them there). Let go where they are, nothing moves.
 #[test]
 fn brushes_let_go_land_above_or_below_the_brush_under_the_finger() {
     use crate::{BrushDrop, BrushDropOver as Over, brush_drop_place as place};
-    let moved = |set, index| Some(BrushDrop { set, index, copies: false });
-    let copied = |set, index| Some(BrushDrop { set, index, copies: true });
+    let moved = |set, index| Some(BrushDrop { set, index });
     let brush = |set, index, lower| Over::OnBrush { set, index, lower };
     // one brush of set 1 (at 3): down onto 5, above it or below it
     assert_eq!(place(1, vec![3], brush(1, 5, false)), moved(1, 4));
@@ -12549,13 +12560,12 @@ fn brushes_let_go_land_above_or_below_the_brush_under_the_finger() {
     assert_eq!(place(1, vec![3], Over::InList { set: 1, count: 6 }), moved(1, 5));
     assert_eq!(place(1, vec![3], brush(1, 5, true)), place(1, vec![3], Over::InList { set: 1, count: 6 }));
     assert_eq!(place(1, vec![5], Over::InList { set: 1, count: 6 }), None);
-    // into another set: copied above or below the brush, after the last, or at the top from its row
-    assert_eq!(place(1, vec![3], brush(2, 4, false)), copied(2, 4));
-    assert_eq!(place(1, vec![3], brush(2, 4, true)), copied(2, 5));
-    assert_eq!(place(1, vec![3], Over::InList { set: 2, count: 9 }), copied(2, 9));
-    assert_eq!(place(1, vec![3], Over::OnSet { set: 2 }), copied(2, 0));
+    assert_eq!(place(1, vec![3], brush(2, 4, false)), moved(2, 4));
+    assert_eq!(place(1, vec![3], brush(2, 4, true)), moved(2, 5));
+    assert_eq!(place(1, vec![3], Over::InList { set: 2, count: 9 }), moved(2, 9));
+    assert_eq!(place(1, vec![3], Over::OnSet { set: 2 }), moved(2, 0));
     // an empty set's list: its first
-    assert_eq!(place(1, vec![3], Over::InList { set: 7, count: 0 }), copied(7, 0));
+    assert_eq!(place(1, vec![3], Over::InList { set: 7, count: 0 }), moved(7, 0));
     // over their own set's row: nothing
     assert_eq!(place(1, vec![3], Over::OnSet { set: 1 }), None);
     // several together (2, 5 and 6 of 8, in any order): along their set counted without them
@@ -12569,17 +12579,16 @@ fn brushes_let_go_land_above_or_below_the_brush_under_the_finger() {
     assert_eq!(place(1, vec![4, 5], brush(1, 3, true)), None);
     assert_eq!(place(1, vec![4, 5], brush(1, 6, false)), None);
     assert_eq!(place(1, vec![4, 5], brush(1, 6, true)), moved(1, 5));
-    // copied into another set together, at the brush's place
-    assert_eq!(place(1, three(), brush(0, 1, true)), copied(0, 2));
+    assert_eq!(place(1, three(), brush(0, 1, true)), moved(0, 2));
     // nothing dragged: nowhere
     assert_eq!(place(1, vec![], Over::OnSet { set: 2 }), None);
 }
 
 /// Brushes let go on a brush of the set shown take that place: along their own set they move there
-/// (a reorder), into a set opened under them they are copied there, an empty set's list takes
+/// (a reorder), into a set opened under them they move there, an empty set's list takes
 /// them, and several go together in their order.
 #[test]
-fn brushes_let_go_on_a_brush_move_along_their_set_and_are_copied_into_another() {
+fn brushes_let_go_on_a_brush_move_within_and_between_sets() {
     use crate::BrushDropOver as Over;
     let s = CanvasSession::new(64, 64);
     let names = |set: u32| s.brush_library()[set as usize].brushes.iter().map(|b| b.name.clone()).collect::<Vec<_>>();
@@ -12590,28 +12599,26 @@ fn brushes_let_go_on_a_brush_move_along_their_set_and_are_copied_into_another() 
     let library = s.brush_library();
     let stock = library.iter().position(|set| set.brushes.len() >= 6).unwrap() as u32;
     let from = names(stock);
-    // a set of two of its brushes (copied onto its row)
+    // a set of two of its brushes, dropped onto its row
     assert!(s.drop_brushes_over(stock, vec![0], Over::OnSet { set: own }));
-    assert!(s.drop_brushes_over(stock, vec![1], Over::OnSet { set: own }));
+    assert!(s.drop_brushes_over(stock, vec![0], Over::OnSet { set: own }));
     assert_eq!(names(own), [from[1].clone(), from[0].clone()]);
     // the second let go on the first: on its lower half it stays, on its upper half they turn round
     assert!(!s.drop_brushes_over(own, vec![1], Over::OnBrush { set: own, index: 0, lower: true }));
     assert_eq!(names(own), [from[1].clone(), from[0].clone()]);
     assert!(s.drop_brushes_over(own, vec![1], Over::OnBrush { set: own, index: 0, lower: false }));
     assert_eq!(names(own), [from[0].clone(), from[1].clone()]);
-    // and back, the first onto the second's lower half; nothing else copied anywhere
+    // and back, the first onto the second's lower half
     assert!(s.drop_brushes_over(own, vec![0], Over::OnBrush { set: own, index: 1, lower: true }));
     assert_eq!(names(own), [from[1].clone(), from[0].clone()]);
-    assert_eq!(names(stock), from);
-    // from the stock set onto the own set's second brush: copied above or below it
-    assert!(s.drop_brushes_over(stock, vec![4], Over::OnBrush { set: own, index: 1, lower: false }));
+    assert_eq!(names(stock), from[2..]);
+    assert!(s.drop_brushes_over(stock, vec![2], Over::OnBrush { set: own, index: 1, lower: false }));
     assert_eq!(names(own), [from[1].clone(), from[4].clone(), from[0].clone()]);
-    assert!(s.drop_brushes_over(stock, vec![5], Over::OnBrush { set: own, index: 2, lower: true }));
+    assert!(s.drop_brushes_over(stock, vec![2], Over::OnBrush { set: own, index: 2, lower: true }));
     assert_eq!(names(own), [from[1].clone(), from[4].clone(), from[0].clone(), from[5].clone()]);
-    assert_eq!(names(stock), from);
     // the other new set, empty: let go in its list, they go in, two together in their order
     assert!(names(empty).is_empty());
-    assert!(s.drop_brushes_over(stock, vec![3, 2], Over::InList { set: empty, count: 0 }));
+    assert!(s.drop_brushes_over(stock, vec![1, 0], Over::InList { set: empty, count: 0 }));
     assert_eq!(names(empty), [from[2].clone(), from[3].clone()]);
     // several along their own set: the first and third of the own set below its last
     let before = names(own);
@@ -12680,10 +12687,10 @@ fn the_brush_in_use_stays_through_a_move_a_new_set_and_a_copy() {
     // copies: the brush in use onto the new set's row, another onto the other set's row, the brush
     // in use onto a brush of the other set
     let (stock, other) = (set_of(&stock_name), set_of(&other_name));
-    assert!(s.drop_brushes_over(stock, vec![0], Over::OnSet { set: 0 }));
+    assert!(s.copy_brushes(stock, vec![0], 0, 0));
     assert_eq!(name(0, 0), nori);
-    assert!(s.drop_brushes_over(stock, vec![3], Over::OnSet { set: other }));
-    assert!(s.drop_brushes_over(stock, vec![0], Over::OnBrush { set: other, index: 1, lower: false }));
+    assert!(s.copy_brushes(stock, vec![3], other, 0));
+    assert!(s.copy_brushes(stock, vec![0], other, 1));
     let c = s.current_brush();
     assert_eq!((c.set, c.index, c.name.as_str()), (stock, 0, nori.as_str()), "on the brush it was, not a copy");
     assert_eq!(choice(&stock_name), Some(nori.clone()));
@@ -12700,7 +12707,7 @@ fn the_brush_in_use_stays_through_a_move_a_new_set_and_a_copy() {
 /// Drops of every kind (along a set, onto another set's row or among its brushes, several at
 /// once) with new sets between them, 1500 at random: the library ends as the drops say, the brush
 /// in use and each set's choice stay on the brushes they named, and the places a drop reports for
-/// the sample strokes kept give each picture to its own brush (a copy its original's).
+/// the sample strokes kept give each picture to its own brush.
 #[test]
 fn drops_and_new_sets_any_way_leave_the_brush_in_use_and_every_choice_on_their_brushes() {
     use crate::{BrushDropOver as Over, BrushPlace};
@@ -12786,35 +12793,26 @@ fn drops_and_new_sets_any_way_leave_the_brush_in_use_and_every_choice_on_their_b
                 going.sort_unstable();
                 going.dedup();
                 let names: Vec<String> = going.iter().map(|&i| model[from as usize].1[i].clone()).collect();
-                if place.copies {
-                    for (k, n) in names.iter().enumerate() {
-                        model[place.set as usize].1.insert(place.index as usize + k, n.clone());
-                    }
-                } else {
-                    for &i in going.iter().rev() {
-                        model[from as usize].1.remove(i);
-                    }
-                    for (k, n) in names.iter().enumerate() {
-                        model[place.set as usize].1.insert(place.index as usize + k, n.clone());
-                    }
+                for &i in going.iter().rev() {
+                    model[from as usize].1.remove(i);
+                }
+                for (k, n) in names.iter().enumerate() {
+                    model[place.set as usize].1.insert(place.index as usize + k, n.clone());
                 }
                 assert_eq!(library_names(&s), model, "round {round}: the library as the drop says");
-                // each picture to its brush: every kept place once, and a copy's from its original
+                // each picture to its brush: every kept place once
                 let named =
                     |m: &Vec<(String, Vec<String>)>, p: BrushPlace| m[p.set as usize].1[p.index as usize].clone();
-                assert_eq!(changes.len(), kept.len() + if place.copies { going.len() } else { 0 });
+                assert_eq!(changes.len(), kept.len());
                 for c in &changes {
                     assert_eq!(named(&before, c.was), named(&model, c.now), "round {round}: {c:?}");
                 }
-                // copies named apart, so that names still tell brushes apart
-                if place.copies {
-                    for k in 0..going.len() {
-                        made += 1;
-                        let at = place.index as usize + k;
-                        let name = format!("copy {made}");
-                        assert!(s.rename_brush(place.set, at as u32, name.clone()));
-                        model[place.set as usize].1[at] = name;
+                for (mut set, brush) in std::mem::take(&mut choices) {
+                    if names.contains(&brush) {
+                        set = model[place.set as usize].0.clone();
                     }
+                    choices.retain(|(old, _)| *old != set);
+                    choices.push((set, brush));
                 }
             }
         }
@@ -12841,7 +12839,7 @@ fn drops_and_new_sets_any_way_leave_the_brush_in_use_and_every_choice_on_their_b
 }
 
 /// A drop tells an app where each sample stroke it holds now belongs: along a set, each with its
-/// brush; a copy, its original's too; a place with no brush (a stroke held from before) nowhere,
+/// brush; a place with no brush (a stroke held from before) nowhere,
 /// so it can't land on another brush's row.
 #[test]
 fn a_drop_tells_where_each_sample_stroke_held_now_belongs() {
@@ -12866,16 +12864,15 @@ fn a_drop_tells_where_each_sample_stroke_held_now_belongs() {
             change(at(stock, 3), at(stock, 3)),
         ]
     );
-    // brush 1 copied onto the other set's row: its top; the other set's own a place down
-    let kept = vec![at(stock, 1), at(other, 0), at(other, 1)];
-    let copied = s.drop_brushes_over_keeping(stock, vec![1], Over::OnSet { set: other }, kept).unwrap();
+    let kept = vec![at(stock, 1), at(stock, 2), at(other, 0), at(other, 1)];
+    let moved = s.drop_brushes_over_keeping(stock, vec![1], Over::OnSet { set: other }, kept).unwrap();
     assert_eq!(
-        copied,
+        moved,
         [
-            change(at(stock, 1), at(stock, 1)),
+            change(at(stock, 1), at(other, 0)),
+            change(at(stock, 2), at(stock, 1)),
             change(at(other, 0), at(other, 1)),
             change(at(other, 1), at(other, 2)),
-            change(at(stock, 1), at(other, 0)),
         ]
     );
     // nothing moved: none
@@ -15383,6 +15380,64 @@ fn brush_libraries_come_and_go_each_kept_in_its_own_files() {
     assert!(u.open_brush_library(1));
     assert_eq!(u.brush_library().len(), shipped);
     assert!(!u.shared.lock().libraries.stock());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_brush_moves_to_another_library_and_stays_there_on_reopen() {
+    let dir = std::env::temp_dir().join(format!("procraft-move-brush-library-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let folder = dir.to_string_lossy().into_owned();
+    let s = CanvasSession::new(64, 64);
+    assert!(!s.open_brushes(folder.clone()));
+    let set = s.brush_library().len() as u32 - 1;
+    assert!(s.combine_brushes(set, 0, 1));
+    assert!(s.select_brush(set, 0));
+    s.set_brush_size(0.375);
+    let source = &s.brush_library()[set as usize];
+    let moved = source.brushes[0].clone();
+    let left = source.brushes.len() - 1;
+    let other = s.new_brush_library().unwrap();
+    assert!(!s.move_brush_to_library(moved.clone(), 0));
+    assert!(!s.move_brush_to_library(moved.clone(), 99));
+    assert_eq!(s.brush_library()[set as usize], *source);
+    assert!(s.move_brush_to_library(moved.clone(), other));
+    let remaining = &s.brush_library()[set as usize].brushes;
+    assert!(remaining.iter().map(|b| &b.name).eq(source.brushes[1..].iter().map(|b| &b.name)));
+    let cards = s.brush_libraries();
+    assert!(cards[0].current);
+    assert_eq!(cards[other as usize].sets[0].name, source.name);
+    assert_eq!(cards[other as usize].sets[0].brushes[0].name, moved.name);
+
+    let reopened = CanvasSession::new(64, 64);
+    assert!(reopened.open_brushes(folder));
+    assert_eq!(reopened.brush_library()[set as usize].brushes.len(), left);
+    assert!(reopened.open_brush_library(other));
+    assert_eq!(reopened.brush_library()[0].brushes[0].name, moved.name);
+    assert!(reopened.brush_is_dual(0, 0));
+    assert!(reopened.select_brush(0, 0));
+    assert_eq!(reopened.info().size, 0.375);
+    assert!(reopened.move_brush_to_library(reopened.current_brush(), 0));
+    assert!(reopened.brush_library()[0].brushes.is_empty());
+    assert!(reopened.open_brush_library(0));
+    assert_eq!(reopened.brush_library()[set as usize].brushes.len(), left + 1);
+    assert!(reopened.brush_is_dual(set, left as u32));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_failed_brush_transfer_leaves_both_libraries_as_they_were() {
+    let dir = std::env::temp_dir().join(format!("procraft-failed-brush-transfer-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let s = CanvasSession::new(64, 64);
+    assert!(!s.open_brushes(dir.to_string_lossy().into_owned()));
+    let other = s.new_brush_library().unwrap();
+    let source = s.brush_library();
+    std::fs::create_dir(dir.join("library.json")).unwrap();
+    assert!(!s.move_brush_to_library(source[0].brushes[0].clone(), other));
+    assert_eq!(s.brush_library(), source);
+    let (dest, _) = s.library_read("lib-1", &dir).unwrap();
+    assert!(dest.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

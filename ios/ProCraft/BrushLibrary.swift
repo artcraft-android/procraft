@@ -127,6 +127,7 @@ private final class LibraryUi {
     var recentMenu = false
     /// A brush held: its menu.
     var brushMenu: BrushMenuAsk?
+    var movingToLibrary: BrushInfo?
     /// A brush is held down (its menu up, the brush perhaps about to follow the finger).
     var holding = false
     /// When a brush's hold was last over: the lift that ends a hold is no tap.
@@ -201,23 +202,8 @@ private final class LibraryUi {
         )
     }
 
-    /// The places in their set of the brushes dragged (it, and those going with it).
-    private var draggedIndices: [UInt32] {
-        guard let b = dragged else { return [] }
-        return (draggedWith.isEmpty ? [b] : draggedWith).filter { $0.set == b.set }.map(\.index)
-    }
-
-    /// Whether the dragged brush would be copied where the finger is now (onto another set, or a
-    /// brush of another set), as the green plus on it says.
-    func dropCopies(_ model: CanvasModel) -> Bool {
-        guard let b = dragged, let over = dropOver(model) else { return false }
-        return brushDropPlace(from: b.set, indices: draggedIndices, over: over)?.copies == true
-    }
-
-    /// A brush let go of, with those going with it: onto another set, copied to its top; onto a
-    /// brush of the shown set not among them, just above it or just below it as the finger is on
-    /// its upper or lower half (copied there from another set, moved along their own); into the
-    /// list away from its brushes, after the last.
+    /// Moves the dragged brushes to the set's top, beside the row they were dropped on, or to the
+    /// end of the list.
     func dropBrush(_ model: CanvasModel) {
         spring.stop()
         guard let b = dragged else { return }
@@ -480,6 +466,16 @@ struct BrushLibrary: View {
         .onPreferenceChange(BrushListFrame.self) { ui.brushListFrame = $0 }
         .overlay(alignment: .topLeading) { LibraryMenus(model: model, ui: ui, origin: origin, screen: screen) }
         .overlay(alignment: .topLeading) { DragGhost(model: model, ui: ui) }
+        .confirmationDialog("Move to library", isPresented: Binding(
+            get: { ui.movingToLibrary != nil },
+            set: { if !$0 { ui.movingToLibrary = nil } }
+        ), titleVisibility: .visible, presenting: ui.movingToLibrary) { brush in
+            ForEach(Array(model.brushLibraries.enumerated()), id: \.offset) { index, library in
+                if !library.current {
+                    Button(library.name) { model.moveBrushToLibrary(brush, index) }
+                }
+            }
+        }
         .filePicker(isPresented: $ui.importing, types: [.item]) { urls in
             if let url = urls.first {
                 model.importBrushes(from: url)
@@ -1510,17 +1506,6 @@ private struct DragGhost: View {
                         .padding(.trailing, 8)
                 }
             }
-            // over another set it would be copied into: a green plus on its corner
-            .overlay(alignment: .topTrailing) {
-                if ui.dropCopies(model) {
-                    Text(verbatim: "+")
-                        .font(.system(size: 15))
-                        .foregroundStyle(Color.white)
-                        .frame(width: 24, height: 24)
-                        .background(Circle().fill(Color(argb: 0xFF30_D158)))
-                        .offset(x: 12, y: -12)
-                }
-            }
             .offset(x: at.x, y: at.y)
             .allowsHitTesting(false)
         } else if let i = ui.draggedSet, model.brushSets.indices.contains(i) {
@@ -1617,12 +1602,11 @@ private struct LibraryMenus: View {
     }
 
     /// A brush held: its menu above it, their left edges in line, growing from the brush's corner
-    /// (under it where there is no room above). In a set Rename, Duplicate, Share and Delete; in the
-    /// Recent set Find, Pin or Unpin, Share and Clear.
+    /// (under it where there is no room above).
     private func brushMenu(_ ask: BrushMenuAsk, frame: CGRect) -> some View {
         let b = ask.brush
-        // two rows, Share between lines, and Delete or Clear
-        let height: CGFloat = 14 + 80 + 21 + 40 + 21 + 40
+        let canMove = !ask.recent && model.brushLibraries.count > 1
+        let height: CGFloat = 14 + 80 + 21 + 40 + 21 + 40 + (canMove ? 40 : 0)
         let above = CGPoint(x: frame.minX, y: frame.minY - brushMenuGap - height)
         let fits = origin.y + above.y >= menuTop
         let at = kept(fits ? above : CGPoint(x: frame.minX, y: frame.maxY), CGSize(width: glassMenuWidth, height: height), below: menuTop)
@@ -1644,6 +1628,12 @@ private struct LibraryMenus: View {
                 MenuRow(icon: PcIcons.menuDuplicate, label: "Duplicate") {
                     closeAll()
                     model.duplicateBrush(b)
+                }
+                if canMove {
+                    MenuRow(icon: PcIcons.menuFolder, label: "Move to library") {
+                        closeAll()
+                        ui.movingToLibrary = b
+                    }
                 }
             }
             MenuLine()

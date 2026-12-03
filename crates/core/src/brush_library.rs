@@ -557,30 +557,6 @@ impl CanvasSession {
         st.move_brush_refs(|place| Some(place_after_insert(place, ts, ti, count)));
         Some((copying, ti))
     }
-
-    /// [`Self::drop_brushes`]: whether they were copied, the places dropped (in order) and the place
-    /// they went to, if anything moved or was copied.
-    fn dropped_brushes(
-        &self,
-        set: u32,
-        indices: Vec<u32>,
-        to_set: u32,
-        to_index: u32,
-    ) -> Option<(bool, Vec<usize>, usize)> {
-        if brush_drop_copies(set, to_set) {
-            self.copied_brushes(set, indices, to_set, to_index).map(|(places, at)| (true, places, at))
-        } else {
-            self.moved_brushes(set, indices, to_set, to_index).map(|(places, at)| (false, places, at))
-        }
-    }
-}
-
-/// Whether brushes dragged from set `from` and let go on set `to` are copied there, those dragged
-/// staying where they were (a green plus on them says so while they are dragged over it): onto
-/// another set they are; along their own set they move.
-#[uniffi::export]
-pub fn brush_drop_copies(from: u32, to: u32) -> bool {
-    from != to
 }
 
 /// What brushes dragged in the library are over where the finger is: what the app found under it.
@@ -597,20 +573,17 @@ pub enum BrushDropOver {
 }
 
 /// Where brushes dragged in the library land let go: place `index` of set `set`, as
-/// [`CanvasSession::drop_brushes`] takes it (along their own set counted without them there), and
-/// whether they are copied there (another set's, a green plus on them saying so) or moved.
+/// [`CanvasSession::drop_brushes`] takes it (along their own set counted without them there).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct BrushDrop {
     pub set: u32,
     pub index: u32,
-    pub copies: bool,
 }
 
 /// Where brushes `indices` of set `from`, dragged together, land let go `over` that: on a set's row,
 /// at its top; on a brush, just above it from its upper half and just below it from its lower half;
-/// on a list away from its brushes, after the last. Along their own set they move there, onto
-/// another they are copied (see [`brush_drop_copies`]). None when nothing would change: over their
-/// own set's row, over one of them, or let go where they are already.
+/// on a list away from its brushes, after the last. None over their own set's row, over one of
+/// them, or when let go where they are already.
 #[uniffi::export]
 pub fn brush_drop_place(from: u32, indices: Vec<u32>, over: BrushDropOver) -> Option<BrushDrop> {
     let mut moving = indices;
@@ -622,7 +595,7 @@ pub fn brush_drop_place(from: u32, indices: Vec<u32>, over: BrushDropOver) -> Op
     // the set, and the gap between its brushes as it is now (0 above the first)
     let (set, gap) = match over {
         BrushDropOver::OnSet { set } => {
-            return brush_drop_copies(from, set).then_some(BrushDrop { set, index: 0, copies: true });
+            return (from != set).then_some(BrushDrop { set, index: 0 });
         }
         BrushDropOver::OnBrush { set, index, .. } if set == from && moving.binary_search(&index).is_ok() => {
             return None;
@@ -630,14 +603,14 @@ pub fn brush_drop_place(from: u32, indices: Vec<u32>, over: BrushDropOver) -> Op
         BrushDropOver::OnBrush { set, index, lower } => (set, index.saturating_add(u32::from(lower))),
         BrushDropOver::InList { set, count } => (set, count),
     };
-    if brush_drop_copies(from, set) {
-        return Some(BrushDrop { set, index: gap, copies: true });
+    if from != set {
+        return Some(BrushDrop { set, index: gap });
     }
     // along their own set: counted without them there
     let index = gap - moving.partition_point(|&m| m < gap) as u32;
     // one after another from that place already: they stay as they are
     let stays = moving.iter().zip(index..).all(|(&m, place)| m == place);
-    (!stays).then_some(BrushDrop { set, index, copies: false })
+    (!stays).then_some(BrushDrop { set, index })
 }
 
 /// A brush's place in the library: its set, and its place in that set (its top at 0).
@@ -648,9 +621,7 @@ pub struct BrushPlace {
 }
 
 /// What brushes dropped in the library did to a brush's place: the brush that was at `was` is at
-/// `now`; or, for a copy, the copy at `now` is of the brush at `was` (the same brush, so the same
-/// sample stroke). The apps keep each sample stroke drawn with its brush by these, rather than
-/// drawing every one again.
+/// `now`. The apps use this to keep each sample stroke with its brush.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct BrushPlaceChange {
     pub was: BrushPlace,
@@ -899,6 +870,36 @@ fn same_settings(a: &Brush, b: &Brush) -> bool {
 }
 
 impl State {
+    pub(crate) fn remove_brush(&mut self, s: usize, i: usize) -> bool {
+        let Some(entry) = self.library.get_mut(s) else { return false };
+        if i >= entry.brushes.len() {
+            return false;
+        }
+        entry.brushes.remove(i);
+        if i < entry.origins.len() {
+            entry.origins.remove(i);
+        }
+        let left = entry.brushes.len();
+        self.quick_brushes.retain(|q| q.1 != (s, i));
+        self.recent_brushes.retain(|&p| p != (s, i));
+        self.pinned_brushes.retain(|&p| p != (s, i));
+        self.move_brush_refs(|(rs, ri)| match (rs == s, ri.cmp(&i)) {
+            (true, std::cmp::Ordering::Greater) => Some((rs, ri - 1)),
+            (true, std::cmp::Ordering::Equal) => (left > 0).then(|| (rs, ri.min(left - 1))),
+            _ => Some((rs, ri)),
+        });
+        true
+    }
+
+    pub(crate) fn library_file_data(
+        &self,
+        sets: &[LibrarySet],
+    ) -> (String, Vec<(String, crate::brush_pictures::Held)>) {
+        let pictures = std::cell::RefCell::new(Vec::new());
+        let json = serde_json::to_string(&self.sets_saved(sets, Images::Filed(&pictures))).unwrap_or_default();
+        (json, pictures.into_inner())
+    }
+
     /// What brush `origin` started as.
     pub(crate) fn origin_brush(&self, origin: Option<(usize, usize)>) -> Brush {
         origin_in(&self.shipped, origin)
@@ -1392,7 +1393,6 @@ impl State {
         let holds = |&(s, i): &(usize, usize)| library.get(s).is_some_and(|set| i < set.brushes.len());
         self.recent_brushes.retain(holds);
         self.pinned_brushes.retain(holds);
-        // two brushes made one can leave a place in both lists: pinned, it shows once, there
         let pinned = &self.pinned_brushes;
         self.recent_brushes.retain(|place| !pinned.contains(place));
         // a QuickMenu button's brush follows it, a brush gone leaving its button with none
@@ -1580,23 +1580,19 @@ impl CanvasSession {
     }
 
     /// Brushes `indices` of `set` dragged and let go at place `to_index` of set `to_set` (counted
-    /// without them there): along their own set they move there; onto another set they are copied
-    /// there, those dragged staying where they were (see [`brush_drop_copies`]). Whether any moved
-    /// or were copied.
+    /// without them there). Whether any moved.
     pub fn drop_brushes(&self, set: u32, indices: Vec<u32>, to_set: u32, to_index: u32) -> bool {
-        self.dropped_brushes(set, indices, to_set, to_index).is_some()
+        self.move_brushes(set, indices, to_set, to_index)
     }
 
-    /// Brushes `indices` of `set` dragged together and let go `over` that: moved or copied where
-    /// [`brush_drop_place`] puts them. Whether any moved or were copied.
+    /// Brushes `indices` of `set` dragged together and moved where [`brush_drop_place`] puts them.
     pub fn drop_brushes_over(&self, set: u32, indices: Vec<u32>, over: BrushDropOver) -> bool {
         brush_drop_place(set, indices.clone(), over).is_some_and(|to| self.drop_brushes(set, indices, to.set, to.index))
     }
 
     /// As [`Self::drop_brushes_over`], and where the brushes at `kept` (those whose sample strokes an
-    /// app holds, by place) are now: every one of them that is a brush, and each copy made of one
-    /// (see [`BrushPlaceChange`]), so that the app moves its pictures with their brushes and draws
-    /// none again. None if nothing moved or was copied.
+    /// app holds, by place) are now, so the app moves its pictures with their brushes.
+    /// None if nothing moved.
     pub fn drop_brushes_over_keeping(
         &self,
         set: u32,
@@ -1611,30 +1607,16 @@ impl CanvasSession {
             kept.into_iter().filter(|&p| st.holds(place(p))).collect()
         };
         let to = brush_drop_place(set, indices.clone(), over)?;
-        let (copies, places, at) = self.dropped_brushes(set, indices, to.set, to.index)?;
+        let (places, at) = self.moved_brushes(set, indices, to.set, to.index)?;
         let (from, to_set) = (set as usize, to.set as usize);
-        let back = |(set, index): (usize, usize)| BrushPlace { set: set as u32, index: index as u32 };
-        let mut changes: Vec<BrushPlaceChange> = kept
-            .iter()
-            .map(|&was| {
-                let now = if copies {
-                    place_after_insert(place(was), to_set, at, places.len())
-                } else {
-                    place_after_move(place(was), from, &places, to_set, at)
-                };
-                BrushPlaceChange { was, now: back(now) }
-            })
-            .collect();
-        if copies {
-            // each copy looks as the brush it copies (which stayed where it was)
-            for (k, &i) in places.iter().enumerate() {
-                let was = back((from, i));
-                if kept.contains(&was) {
-                    changes.push(BrushPlaceChange { was, now: back((to_set, at + k)) });
-                }
-            }
-        }
-        Some(changes)
+        Some(
+            kept.into_iter()
+                .map(|was| {
+                    let (set, index) = place_after_move(place(was), from, &places, to_set, at);
+                    BrushPlaceChange { was, now: BrushPlace { set: set as u32, index: index as u32 } }
+                })
+                .collect(),
+        )
     }
 
     /// Names brush `index` of `set` (from its menu in the library), as a set is named: trimmed, at
@@ -1688,59 +1670,37 @@ impl CanvasSession {
 
     /// Removes a brush; a tool that used it takes the one now in its place.
     pub fn delete_brush(&self, set: u32, index: u32) -> bool {
-        let mut st = self.shared.lock();
-        let (s, i) = (set as usize, index as usize);
-        let Some(entry) = st.library.get_mut(s) else { return false };
-        if i >= entry.brushes.len() {
-            return false;
-        }
-        entry.brushes.remove(i);
-        if i < entry.origins.len() {
-            entry.origins.remove(i);
-        }
-        let left = entry.brushes.len();
-        // a QuickMenu button set to it is left with none (a tool takes the brush in its place), and
-        // it leaves the Recent set
-        st.quick_brushes.retain(|q| q.1 != (s, i));
-        st.recent_brushes.retain(|&p| p != (s, i));
-        st.pinned_brushes.retain(|&p| p != (s, i));
-        st.move_brush_refs(|(rs, ri)| match (rs == s, ri.cmp(&i)) {
-            (true, std::cmp::Ordering::Greater) => Some((rs, ri - 1)),
-            // the brush below moves up into its place, or the one above when it was last
-            (true, std::cmp::Ordering::Equal) => (left > 0).then(|| (rs, ri.min(left - 1))),
-            _ => Some((rs, ri)),
-        });
-        true
+        self.shared.lock().remove_brush(set as usize, index as usize)
     }
 
-    /// Brush `second` of `set` becomes brush `first`'s second (a dual brush: two strokes along
-    /// the same path): it leaves the set, `first` keeping its place, and a tool that used either
-    /// uses the dual brush. False if they are one brush or either is a dual brush already.
+    /// Makes a dual brush from copies of both brushes, just above the first. The current tool
+    /// selects it if it was using either original.
     pub fn combine_brushes(&self, set: u32, first: u32, second: u32) -> bool {
         let mut st = self.shared.lock();
         let (s, a, b) = (set as usize, first as usize, second as usize);
-        let Some(entry) = st.library.get_mut(s) else { return false };
-        let dual = |i: usize| entry.brushes.get(i).is_none_or(|brush| brush.secondary.is_some());
-        if a == b || dual(a) || dual(b) {
+        let selected = st.brush_ref(st.tool);
+        let Some(entry) = st.library.get(s) else { return false };
+        let (Some(primary), Some(secondary)) = (entry.brushes.get(a), entry.brushes.get(b)) else { return false };
+        if a == b || primary.secondary.is_some() || secondary.secondary.is_some() {
             return false;
         }
-        let joining = entry.brushes.remove(b);
-        if b < entry.origins.len() {
-            entry.origins.remove(b);
+        let mut dual = st.with_sliders(primary, s, a);
+        dual.name = numbered_copy(&dual.name, |name| entry.brushes.iter().any(|b| b.name == name));
+        dual.thumbnail = None;
+        dual.reset_point = None;
+        dual.secondary = Some(Box::new(st.with_sliders(secondary, s, b)));
+        let Some(entry) = st.library.get_mut(s) else { return false };
+        entry.brushes.insert(a, dual);
+        entry.origins.insert(a, None);
+        st.move_brush_refs(|place| Some(place_after_insert(place, s, a, 1)));
+        if selected == (s, a) || selected == (s, b) {
+            match st.tool {
+                crate::ToolKind::Paint => st.paint_brush = (s, a),
+                crate::ToolKind::Erase => st.erase_brush = (s, a),
+                crate::ToolKind::Smudge => st.smudge_brush = (s, a),
+            }
+            st.note_choice((s, a));
         }
-        // where the first is once the second has left
-        let at = if a > b { a - 1 } else { a };
-        let Some(dual) = entry.brushes.get_mut(at) else { return false };
-        dual.secondary = Some(Box::new(joining));
-        st.move_brush_refs(|(rs, ri)| {
-            if rs != s {
-                return Some((rs, ri));
-            }
-            if ri == b {
-                return Some((rs, at));
-            }
-            Some((rs, if ri > b { ri - 1 } else { ri }))
-        });
         true
     }
 
@@ -2276,10 +2236,8 @@ impl CanvasSession {
     /// `sets` (not the library in use) kept as a library's file at `path`, as
     /// [`Self::save_library_at`] keeps that; false if it couldn't be written.
     pub(crate) fn write_library_file(&self, path: &std::path::Path, sets: &[LibrarySet]) -> bool {
-        let pictures = std::cell::RefCell::new(Vec::new());
-        let json =
-            serde_json::to_string(&self.shared.lock().sets_saved(sets, Images::Filed(&pictures))).unwrap_or_default();
-        keep_library_text(path, &json, &pictures.into_inner())
+        let (json, pictures) = self.shared.lock().library_file_data(sets);
+        keep_library_text(path, &json, &pictures)
     }
 
     /// Puts back the library kept in the file at `path` (see [`Self::library_at`]); false, changing
@@ -2350,7 +2308,11 @@ impl CanvasSession {
 
 /// A library's text `json` kept in the file at `path`, replaced whole, after the `pictures` it names
 /// in files of their own beside it (see [`crate::brush_pictures`]); false if it couldn't be.
-fn keep_library_text(path: &std::path::Path, json: &str, pictures: &[(String, crate::brush_pictures::Held)]) -> bool {
+pub(crate) fn keep_library_text(
+    path: &std::path::Path,
+    json: &str,
+    pictures: &[(String, crate::brush_pictures::Held)],
+) -> bool {
     // the pictures first: the library names none that isn't kept
     let folder = path.parent().unwrap_or(std::path::Path::new(".")).join(crate::brush_pictures::FOLDER);
     if !crate::brush_pictures::keep(&folder, pictures) {
@@ -3303,7 +3265,7 @@ mod recent {
         let l = s.brush_library().len() as u32 - 1;
         assert_eq!(s.combine_refusal(l, 0, 1), None);
         assert!(s.combine_brushes(l, 0, 1));
-        // the pair is first now, the third brush second
+        // the pair is first now, followed by both originals
         let refusal = s.combine_refusal(l, 0, 1).expect("refused");
         assert!(refusal.contains("Uncombine"), "{refusal}");
         assert_eq!(s.combine_refusal(l, 1, 0), Some(refusal));
@@ -3315,7 +3277,7 @@ mod recent {
     }
 
     #[test]
-    fn a_brush_pinned_and_one_combined_into_it_show_once_in_the_recent_set() {
+    fn combining_keeps_both_originals_in_the_recent_set() {
         let s = CanvasSession::new(32, 32);
         // in the set of ours from before, whose first brushes are no dual brushes
         let l = s.brush_library().len() - 1;
@@ -3323,7 +3285,7 @@ mod recent {
         s.shared.lock().note_recent((l, 1));
         assert!(s.pin_recent_brush(l as u32, 0, true));
         assert!(s.combine_brushes(l as u32, 0, 1));
-        assert_eq!(places(&s), [(l as u32, 0)]);
+        assert_eq!(places(&s), [(l as u32, 1), (l as u32, 2)]);
     }
 
     #[test]

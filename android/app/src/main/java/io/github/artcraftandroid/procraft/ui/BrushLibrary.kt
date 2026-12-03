@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
@@ -36,6 +37,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.flow.first
@@ -316,6 +319,7 @@ fun BrushLibrary(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier,
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var movingToLibrary by remember { mutableStateOf<BrushInfo?>(null) }
     // a changed brush that came with the app, asked about before it is reset
     var resetting by remember { mutableStateOf<io.github.artcraftandroid.procraft.core.BrushInfo?>(null) }
     // a brush held: its menu (by place, "set-index"); and one held nearly long enough, whose menu is
@@ -375,15 +379,6 @@ fun BrushLibrary(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier,
         val rows = brushes.mapNotNull { t -> brushBounds["${t.set}-${t.index}"]?.let { t.index.toInt() to it } }
         return brushDropOver(dragAt, setBounds, showing, brushes.size, brushListBounds, rows)
     }
-    // where the dragged brushes land let go now (the core's rule), if anywhere
-    fun dropPlace(): io.github.artcraftandroid.procraft.core.BrushDrop? {
-        val b = dragged ?: return null
-        val over = dropOver() ?: return null
-        val moving = draggedWith.ifEmpty { listOf(b) }.filter { it.set == b.set }.map { it.index }
-        return io.github.artcraftandroid.procraft.core.brushDropPlace(b.set, moving, over)
-    }
-    // into another set they go as copies, as a green plus on them says while they would
-    val dropCopies = dragged != null && dropPlace()?.copies == true
     fun drop() {
         val b = dragged ?: return
         val moving = draggedWith.ifEmpty { listOf(b) }
@@ -982,8 +977,6 @@ fun BrushLibrary(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier,
                             }
                         }
                     }
-                    // over another set they would be copied into: a green plus on its corner
-                    if (dropCopies) DragBadge(LandsBadge, "+", Modifier.align(Alignment.TopEnd).offset(12.dp, (-12).dp))
                 }
             }
             // and the dragged set
@@ -1013,6 +1006,26 @@ fun BrushLibrary(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier,
         }
         }
         floating?.let { FloatingBottom(it) }
+    }
+
+    movingToLibrary?.let { brush ->
+        AlertDialog(
+            onDismissRequest = { movingToLibrary = null },
+            title = { Text("Move to library") },
+            text = {
+                Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
+                    vm.brushLibraries.forEachIndexed { index, library ->
+                        if (!library.current) {
+                            TextButton(onClick = {
+                                movingToLibrary = null
+                                vm.moveBrushToLibrary(brush, index)
+                            }) { Text(library.name) }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { movingToLibrary = null }) { Text("Cancel") } },
+        )
     }
 
     // the menus a brush held, the chosen set and the Recent set tapped show, drawn in the window over
@@ -1047,6 +1060,9 @@ fun BrushLibrary(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier,
                         } else {
                             MenuItem(PcIcons.MenuRename, "Rename") { pick { vm.renamingBrush = key } }
                             MenuItem(PcIcons.MenuDuplicate, "Duplicate") { pick { vm.duplicateBrush(b) } }
+                            if (vm.brushLibraries.size > 1) {
+                                MenuItem(PcIcons.MenuFolder, "Move to library") { pick { movingToLibrary = b } }
+                            }
                         }
                         MenuDivider()
                         MenuItem(PcIcons.MenuShare, "Share") { pick { share(b) } }

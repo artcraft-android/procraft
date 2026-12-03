@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat, TextWrapping};
 use egui::{Align2, Color32, Pos2, Rect, Sense, TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, pos2, vec2};
 use procraft_core::{
-    BRUSH_HOLD_SLOP, BRUSH_MENU_HOLD, BrushDrop, BrushDropOver, BrushFileReading, BrushHoldMove, BrushInfo, BrushPlace,
+    BRUSH_HOLD_SLOP, BRUSH_MENU_HOLD, BrushDropOver, BrushFileReading, BrushHoldMove, BrushInfo, BrushPlace,
     BrushPlaceChange, BrushSetInfo, CanvasSession, LibraryScroll, ReadBrushes, brush_hold_move, read_brushes_from,
 };
 
@@ -317,6 +317,7 @@ pub struct Library {
     /// pinned there); a brush renamed in place from it: which, the name as typed, and whether it
     /// has been focused.
     brush_menu: Menu,
+    moving_to_library: Option<BrushInfo>,
     brush_menu_for: Option<((u32, u32), Option<bool>)>,
     renaming_brush: Option<((u32, u32), String, bool)>,
     deleting: Alert,
@@ -444,6 +445,7 @@ impl Library {
     pub fn after_frame(&mut self, session: &CanvasSession) {
         let shown = std::mem::take(&mut self.shown_now);
         if self.shown_last && !shown {
+            self.moving_to_library = None;
             if let Some(spot) = self.lists_spot {
                 session.library_closed(spot);
             }
@@ -459,6 +461,7 @@ impl Library {
             || self.recent_menu.is_open()
             || self.icon_picker.is_open()
             || self.brush_menu.is_open()
+            || self.moving_to_library.is_some()
             || self.deleting.is_open()
             || self.title_menu.is_open()
             || self.libraries_plus.is_open()
@@ -636,12 +639,6 @@ impl Library {
         Some(p.list)
     }
 
-    /// Where the brushes dragged by `p` land let go at `at` (none: nowhere; see [`drop_over`]).
-    fn drop_place(&self, p: Press, at: Pos2) -> Option<BrushDrop> {
-        let over = drop_over(at, &self.set_rects, self.brush_list, &self.brush_rects)?;
-        procraft_core::brush_drop_place(p.key.0, self.dragged_indices(p), over)
-    }
-
     /// The places in their set of the brushes `p` drags (it, and those going with it).
     fn dragged_indices(&self, p: Press) -> Vec<u32> {
         if self.dragged_with.is_empty() {
@@ -649,12 +646,6 @@ impl Library {
         } else {
             self.dragged_with.iter().filter(|k| k.0 == p.key.0).map(|k| k.1).collect()
         }
-    }
-
-    /// Whether the brushes dragged by `p` would be copied where the pointer is now (onto another
-    /// set, or among the brushes of another set it opened), as the green plus on them says.
-    fn drop_copies(&self, p: Press) -> bool {
-        self.drop_place(p, p.last).is_some_and(|d| d.copies)
     }
 
     /// The library changed: its sample strokes are drawn again (they go by place), and it is kept.
@@ -670,8 +661,7 @@ impl Library {
 
     /// The library changed by brushes dropped in it, which moved its brushes' places as `changes`
     /// say (the core's): as [`Self::library_changed`], but each sample stroke drawn goes with its
-    /// brush (a copy takes its original's) rather than every row going blank while all are drawn
-    /// again.
+    /// brush rather than every row going blank while all are drawn again.
     fn library_changed_keeping(&mut self, changes: &[BrushPlaceChange]) {
         let previews = &self.previews;
         let moved: HashMap<(u32, u32), Option<Preview>> = changes
@@ -1060,12 +1050,6 @@ impl Library {
                     let count = self.dragged_with.len().to_string();
                     text(&painter, badge, Align2::CENTER_CENTER, &count, 13.0, Weight::SemiBold, argb(pc::ACCENT));
                 }
-                // over another set they would be copied into: a green plus on its corner
-                if self.drop_copies(p) {
-                    let lands = ui.painter_at(lists.expand(12.0));
-                    lands.circle_filled(at.right_top(), 12.0, argb(crate::held_layers::LANDS));
-                    text(&lands, at.right_top(), Align2::CENTER_CENTER, "+", 15.0, Weight::Medium, Color32::WHITE);
-                }
                 ctx.request_repaint();
             }
             // and the lifted set
@@ -1184,7 +1168,8 @@ impl Library {
         if let Some(row) = recent_row {
             self.recent_menu(ctx, look, session, row, backdrops);
         }
-        self.brush_menu(ctx, look, session, backdrops);
+        self.brush_menu(ctx, look, session, libraries.len() > 1, backdrops);
+        self.move_brush_picker(ctx, session, &libraries);
         self.libraries_plus_menu(ctx, look, session, plus, backdrops);
         self.card_menu(ctx, look, session, &libraries, backdrops);
         self.follow_pinch(ctx, session, rect, &libraries);
@@ -1225,7 +1210,7 @@ impl Library {
     }
 
     /// In the place of the `plus`: Delete for the picked brushes, and Combine beside it
-    /// for one in the current brush's set, it taking the picked brush as its second.
+    /// for one in the current brush's set.
     fn picked_actions(&mut self, ui: &Ui, session: &CanvasSession, plus: Rect) {
         let (right, top) = (plus.right(), plus.top() + 4.0);
         let word = |ui: &Ui, text: &str, at: Rect, salt: &str| {
@@ -1421,9 +1406,15 @@ impl Library {
         }
     }
 
-    /// A held brush's menu, under it, their left edges in line: Rename, Duplicate, Share and
-    /// Delete; in the Recent set Find, Pin or Unpin, Share and Clear.
-    fn brush_menu(&mut self, ctx: &egui::Context, look: &mut Look, session: &CanvasSession, backdrops: &mut Vec<f32>) {
+    /// A held brush's menu under its row.
+    fn brush_menu(
+        &mut self,
+        ctx: &egui::Context,
+        look: &mut Look,
+        session: &CanvasSession,
+        has_other_libraries: bool,
+        backdrops: &mut Vec<f32>,
+    ) {
         let Some((key, pinned)) = self.brush_menu_for else { return };
         let Some(cell) = self.brush_rects.iter().find(|(k, _)| *k == key).map(|(_, r)| *r) else {
             self.brush_menu.close();
@@ -1446,6 +1437,9 @@ impl Library {
                 ]
             }
         };
+        if pinned.is_none() && has_other_libraries {
+            entries.push(Entry::Item(&icons::MENU_FOLDER, "Move to library", ink));
+        }
         entries.extend([menu::DIVIDER, Entry::Item(&icons::MENU_SHARE, "Share", ink), menu::DIVIDER]);
         entries.push(match pinned {
             Some(_) => Entry::Item(&icons::MENU_CLEAR, "Clear", ink),
@@ -1473,6 +1467,9 @@ impl Library {
                 if session.duplicate_brush(key.0, key.1).is_some() {
                     self.library_changed();
                 }
+            }
+            "Move to library" => {
+                self.moving_to_library = Some(BrushInfo { set: key.0, index: key.1, name });
             }
             "Share" => {
                 if let Some(bytes) = session.brush_as_file(key.0, key.1) {
@@ -1629,10 +1626,6 @@ impl Library {
                 }
             }
             Way::Drag => {
-                // onto another set: copied to its top; onto a brush of the set shown not among
-                // them: above it or below it as the pointer is on its upper or lower half (the
-                // first of them there, the rest after it), copied there from another set, moved
-                // along their own; into a list away from its brushes, after the last
                 let over = drop_over(at, &self.set_rects, self.brush_list, &self.brush_rects);
                 let indices = self.dragged_indices(p);
                 self.dragged_with.clear();
@@ -2844,12 +2837,9 @@ mod tests {
 
     /// A brush held well past its menu showing (a second more, where only the first 0.37 s after it
     /// used to lift it) and moved on is still lifted and dragged, as on the original (holds of about
-    /// 1.2 s lifted their brushes); let go on another set's row it is copied to that set's top, a
-    /// green plus on it over the row, its own set keeping it and the brush in use staying the one it
-    /// was; and the sample strokes drawn stay with their brushes, none of the rows going blank to
-    /// be drawn again (a copy shows its original's at once).
+    /// 1.2 s lifted their brushes). Let go on another set's row, the brush moves to its top.
     #[test]
-    fn a_brush_held_long_then_moved_onto_another_set_is_dragged_and_copied_to_its_top() {
+    fn a_brush_held_long_then_dragged_onto_another_set_moves_to_its_top() {
         let mut f = Finger::new();
         let names = |f: &Finger, set: usize| -> Vec<String> {
             f.session.brush_library()[set].brushes.iter().map(|b| b.name.clone()).collect()
@@ -2905,8 +2895,6 @@ mod tests {
         let press = f.library.press.unwrap();
         assert!(press.way == Way::Drag, "not lifted");
         assert!(!f.library.brush_menu.is_open(), "the menu stayed");
-        // over another set's row, before it would open: the green plus says it would be copied
-        assert!(f.library.drop_copies(press));
         assert_eq!(f.library.shown_set.unwrap_or(shown), shown);
         f.up(over);
         f.frame(Vec::new());
@@ -2914,17 +2902,20 @@ mod tests {
         assert_eq!(now.len(), others.len() + 1);
         assert_eq!(now[0], theirs[key.1 as usize]);
         assert_eq!(now[1..], others[..]);
-        assert_eq!(names(&f, shown), theirs);
+        let mut left = theirs;
+        left.remove(key.1 as usize);
+        assert_eq!(names(&f, shown), left);
         let c = f.session.current_brush();
-        assert_eq!((c.set, c.index, c.name), (chosen.set, chosen.index, chosen.name));
-        // each picture still its brush's, and the copy's its original's: none to be drawn again
+        let after = |old: (u32, u32)| {
+            if old == key { (to as u32, 0) } else { (old.0, old.1 - u32::from(old.0 == key.0 && old.1 > key.1)) }
+        };
+        assert_eq!((c.set, c.index), after((chosen.set, chosen.index)));
+        assert_eq!(c.name, chosen.name);
         let held =
             |f: &Finger, k: (u32, u32)| f.library.previews.get(&k).and_then(|p| p.as_ref()).map(|p| p.texture.id());
         for (k, id) in &pictures {
-            assert_eq!(held(&f, *k), Some(*id), "{k:?}");
+            assert_eq!(held(&f, after(*k)), Some(*id), "{k:?}");
         }
-        let original = pictures.iter().find(|(k, _)| *k == key).map(|(_, id)| *id);
-        assert_eq!(held(&f, (to as u32, 0)), original);
     }
 
     /// What a dragged brush is over: a set's row; in the shown set's list, the brush nearest up or
@@ -2990,8 +2981,6 @@ mod tests {
             for i in 1..=6 {
                 f.to(from + (onto - from) * (i as f32 / 6.0));
             }
-            // along its own set: no green plus
-            assert!(!f.library.drop_copies(f.library.press.unwrap()));
             f.up(onto);
             f.frame(Vec::new());
             let mut after = before.clone();
@@ -3002,9 +2991,9 @@ mod tests {
         }
     }
 
-    /// A brush held over a new, empty set opens it, and let go in its list it is copied in.
+    /// A brush held over a new, empty set opens it and can move into its list.
     #[test]
-    fn a_brush_held_over_an_empty_set_until_it_opens_is_copied_in_let_go_in_its_list() {
+    fn a_brush_held_over_an_empty_set_until_it_opens_moves_into_its_list() {
         let mut f = Finger::new();
         assert_eq!(f.session.new_brush_set(), 0);
         f.library.library_changed();
@@ -3016,7 +3005,7 @@ mod tests {
         let from = f.on_a_brush();
         let key = f.library.brush_rects.iter().find(|(_, r)| r.contains(from)).map(|(k, _)| *k).unwrap();
         assert_ne!(key.0, 0);
-        let theirs = names(&f, key.0 as usize);
+        let mut theirs = names(&f, key.0 as usize);
         let over = f.library.set_rects.iter().find(|(s, _)| *s == 0).map(|(_, r)| r.center()).unwrap();
         f.down(from);
         std::thread::sleep(HOLD + Duration::from_millis(50));
@@ -3035,10 +3024,9 @@ mod tests {
         for i in 1..=4 {
             f.to(over + (inside - over) * (i as f32 / 4.0));
         }
-        assert!(f.library.drop_copies(f.library.press.unwrap()));
         f.up(inside);
         f.frame(Vec::new());
-        assert_eq!(names(&f, 0), [theirs[key.1 as usize].clone()]);
+        assert_eq!(names(&f, 0), [theirs.remove(key.1 as usize)]);
         assert_eq!(names(&f, key.0 as usize), theirs);
     }
 
@@ -3054,7 +3042,7 @@ mod tests {
         let key = f.library.brush_rects.iter().find(|(_, r)| r.contains(from)).map(|(k, _)| *k).unwrap();
         let other =
             f.library.brush_rects.iter().find(|(k, _)| k.0 == key.0 && k.1 == key.1 + 1).map(|(k, _)| *k).unwrap();
-        let before = names(&f, key.0 as usize);
+        let mut before = names(&f, key.0 as usize);
         f.library.picked = vec![other, key];
         // a set other than this one, closed
         let (to, over) = f
@@ -3072,9 +3060,6 @@ mod tests {
             f.to(from + (over - from) * (i as f32 / 6.0));
         }
         assert_eq!(f.library.dragged_with, vec![key, other]);
-        // over another set they would be copied there, as the green plus on them says
-        let press = f.library.press.unwrap();
-        assert!(f.library.drop_copies(press));
         // held there a moment: it opens, its brushes shown
         std::thread::sleep(SPRING_LOAD + Duration::from_millis(50));
         f.frame(Vec::new());
@@ -3091,7 +3076,8 @@ mod tests {
         let now = names(&f, to);
         assert_eq!(now.len(), theirs.len() + 2);
         assert_eq!(now[1..3], [before[key.1 as usize].clone(), before[other.1 as usize].clone()]);
-        // copied there: their own set keeps them
+        before.remove(other.1 as usize);
+        before.remove(key.1 as usize);
         assert_eq!(names(&f, key.0 as usize), before);
     }
 
