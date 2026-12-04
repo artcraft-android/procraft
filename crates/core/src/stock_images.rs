@@ -1,10 +1,10 @@
 //! The recreated pictures bundled for stock shapes, grains and materials.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::Cursor;
 use std::sync::{LazyLock, OnceLock};
 
-use procraft_engine::brush::{Pixels, Source};
+use procraft_engine::brush::{Pixels, Source, StockImage};
 use procraft_engine::brushfile::Texture;
 use procraft_engine::textures::{SHARPEST, TEXTURE_SIZE, stock_key};
 
@@ -359,10 +359,14 @@ static BY_KEY: LazyLock<HashMap<u64, Artwork>> = LazyLock::new(|| {
 });
 
 fn picture(key: u64) -> Option<&'static Picture> {
-    // Kitehill's brush file names this grain without the extension.
-    let key = if key == stock_key("Dry-Acrylic-Wash") { stock_key("Dry-Acrylic-Wash.png") } else { key };
+    let key = image_key(key);
     let artwork = BY_KEY.get(&key)?;
     artwork.picture.get_or_init(|| Picture::read(key, artwork.bytes)).as_ref()
+}
+
+fn image_key(key: u64) -> u64 {
+    // Kitehill's brush file names this grain without the extension.
+    if key == stock_key("Dry-Acrylic-Wash") { stock_key("Dry-Acrylic-Wash.png") } else { key }
 }
 
 impl Picture {
@@ -401,6 +405,84 @@ pub(crate) fn material(texture: &Texture) -> Option<Source> {
 pub(crate) fn width_of(source: &Source) -> Option<u32> {
     let picture = picture(source.stand_in_for?)?;
     picture.sources.iter().any(|s| s.id == source.id).then_some(picture.width)
+}
+
+pub(crate) struct LibraryImage {
+    pub(crate) name: String,
+    pub(crate) stock: StockImage,
+}
+
+// These grains ship with the artwork but aren't assigned to a preset.
+const EXTRA_GRAINS: &[&str] = &[
+    "brush-artery-macro-paper.jpg",
+    "brush-artery-recycled.jpg",
+    "brush-artery-tire.jpg",
+    "brush-preset-murray.jpg",
+    "brush-preset-paper-macro.png",
+    "brush-preset-roll-1.jpg",
+    "garden-pond.jpg",
+    "gl-volcanic-grain.png",
+    "wax-crayon-paper-2.jpg",
+];
+
+pub(crate) fn library(grain: bool) -> &'static [LibraryImage] {
+    static TABS: LazyLock<[Vec<LibraryImage>; 2]> = LazyLock::new(|| {
+        let mut uses = HashMap::<u64, [BTreeSet<bool>; 2]>::new();
+        for brush in crate::stock_brushes::SETS.iter().flat_map(|set| set.brushes) {
+            for part in std::iter::once(brush).chain(brush.second) {
+                for (grain, slot) in
+                    [(false, part.shape), (true, part.grain), (true, part.metallic), (true, part.roughness)]
+                {
+                    if let Some(slot) = slot {
+                        let [shapes, grains] = uses.entry(image_key(slot.key)).or_default();
+                        let variants = if grain { grains } else { shapes };
+                        variants.insert(slot.inverted);
+                    }
+                }
+            }
+        }
+
+        let mut tabs = [Vec::new(), Vec::new()];
+        for &(file, _) in IMAGES {
+            if file == "blank.png" {
+                continue; // the presets use Brush-Preset-Blank
+            }
+            let sides = uses.remove(&stock_key(file)).unwrap_or_else(|| {
+                if EXTRA_GRAINS.contains(&file) {
+                    [BTreeSet::new(), BTreeSet::from([false])]
+                } else {
+                    [BTreeSet::from([false]), BTreeSet::new()]
+                }
+            });
+            for (tab, variants) in tabs.iter_mut().zip(sides) {
+                for inverted in variants {
+                    let mut name =
+                        if file == "brush-preset-blank.png" { "Blank".to_owned() } else { display_name(file) };
+                    if inverted {
+                        name.push_str(" (Inverted)");
+                    }
+                    tab.push(LibraryImage { name, stock: StockImage { name: file.to_owned(), inverted } });
+                }
+            }
+        }
+        for tab in &mut tabs {
+            tab.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        tabs
+    });
+    let [shapes, grains] = &*TABS;
+    if grain { grains } else { shapes }
+}
+
+fn display_name(file: &str) -> String {
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    stem.split(['-', '_'])
+        .map(|word| match word {
+            "dof" | "gl" | "osb" => word.to_ascii_uppercase(),
+            _ => word.get(..1).unwrap_or_default().to_ascii_uppercase() + word.get(1..).unwrap_or_default(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]

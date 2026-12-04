@@ -47,6 +47,14 @@ fn stock_brush_slots_resolve_as_the_catalog_names_them() {
                         if i >= 2 { material(&Texture::Drawn(slot)) } else { super::source(slot.key, slot.inverted) };
                     if let Some(expected) = expected {
                         assert_eq!(source.as_ref().map(|s| s.id), Some(expected.id), "{}", brush.name);
+                        assert!(
+                            library(i != 0).iter().any(|entry| {
+                                stock_key(&entry.stock.name) == image_key(slot.key)
+                                    && entry.stock.inverted == slot.inverted
+                            }),
+                            "{} has a source missing from the picker",
+                            brush.name
+                        );
                         matched[i] += 1;
                     } else if let Some(source) = source {
                         assert!(width_of(source).is_none(), "{}", brush.name);
@@ -59,6 +67,48 @@ fn stock_brush_slots_resolve_as_the_catalog_names_them() {
     let alias = source(stock_key("Dry-Acrylic-Wash"), false).unwrap();
     let file = source(stock_key("Dry-Acrylic-Wash.png"), false).unwrap();
     assert!(Pixels::same(&alias.pixels, &file.pixels));
+}
+
+#[test]
+fn studio_picker_uses_the_bundled_masks_and_keeps_them_by_name() {
+    use crate::studio::{SourceKind, studio_library_image, studio_source_library};
+
+    let files: std::collections::HashSet<_> =
+        [false, true].into_iter().flat_map(library).map(|entry| entry.stock.name.as_str()).collect();
+    assert!(IMAGES.iter().all(|&(name, _)| files.contains(name) || name == "blank.png"));
+
+    let s = crate::CanvasSession::new(32, 32);
+    let old = r#"[{"name":"Test","brushes":[{"name":"Older brush","shape_image":1,"grain_image":2}]}]"#;
+    assert!(s.load_brush_library(old.to_owned()));
+    assert!(s.select_brush(0, 0));
+    s.studio_begin();
+    assert_eq!(s.studio_source(SourceKind::Shape), procraft_engine::textures::shape_image(1).unwrap().pixels);
+    assert_eq!(s.studio_source(SourceKind::Grain), procraft_engine::textures::grain_image(2).unwrap().pixels);
+
+    let mut picked = Vec::new();
+    for (kind, grain, file, inverted, label) in [
+        (SourceKind::Shape, false, "brush-artery-water-flicks.jpg", false, "Brush Artery Water Flicks"),
+        (SourceKind::Grain, true, "brush-artery-graphite.jpg", true, "Brush Artery Graphite (Inverted)"),
+    ] {
+        let index = studio_source_library(grain).iter().position(|name| name == label).unwrap() as u32;
+        let expected = source(stock_key(file), inverted).unwrap();
+        let pixels = studio_library_image(grain, index, false);
+        assert_eq!(pixels, expected.pixels.to_vec());
+        assert_eq!(studio_library_image(grain, index, true).len(), expected.pixels.most_side().pow(2));
+        assert!(s.set_studio_library_source(kind, index));
+        assert!(!s.set_studio_library_source(kind, index));
+        assert_eq!(s.studio_source(kind), pixels);
+        picked.push((kind, pixels));
+    }
+
+    s.studio_end(true);
+    let reopened = crate::CanvasSession::new(32, 32);
+    assert!(reopened.load_brush_library(s.saved_brush_library()));
+    assert!(reopened.select_brush(0, 0));
+    reopened.studio_begin();
+    for (kind, pixels) in picked {
+        assert_eq!(reopened.studio_source(kind), pixels);
+    }
 }
 
 #[test]
