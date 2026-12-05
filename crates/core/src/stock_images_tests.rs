@@ -127,6 +127,9 @@ fn the_library_names_each_picture_its_own_way_once_per_tab() {
         let mut names = HashSet::new();
         for entry in library(grain) {
             assert!(names.insert(entry.name.as_str()), "{} is in the tab twice", entry.name);
+            if entry.name == "Blank" {
+                continue; // our own word for the empty shape
+            }
             let name = words(&entry.name);
             for stem in &stems {
                 // a one-word stem can be an everyday word in one of our brush names
@@ -137,13 +140,26 @@ fn the_library_names_each_picture_its_own_way_once_per_tab() {
     }
 
     // named after the first brush that uses them, the unused ones numbered in order
-    let first = &crate::stock_brushes::SETS[0].brushes[0];
-    let shape = first.shape.unwrap();
-    let named = library(false)
+    let (named, expected) = crate::stock_brushes::SETS
         .iter()
-        .find(|e| stock_key(&e.stock.name) == image_key(shape.key) && e.stock.inverted == shape.inverted)
+        .flat_map(|set| set.brushes)
+        .flat_map(|brush| {
+            std::iter::once((brush, ""))
+                .chain(brush.second.map(|second| (second, " Dual")))
+                .map(move |(part, dual)| (brush, part, dual))
+        })
+        .find_map(|(brush, part, dual)| {
+            let shape = part.shape?;
+            let named = library(false).iter().find(|e| {
+                e.stock.name != "brush-preset-blank.png"
+                    && stock_key(&e.stock.name) == image_key(shape.key)
+                    && e.stock.inverted == shape.inverted
+            })?;
+            let inverted = if shape.inverted { " (Inverted)" } else { "" };
+            Some((named, format!("{}{dual}{inverted}", brush.name)))
+        })
         .unwrap();
-    assert_eq!(named.name, format!("{}{}", first.name, if shape.inverted { " (Inverted)" } else { "" }));
+    assert_eq!(named.name, expected);
     let papers: Vec<_> = library(true).iter().filter(|e| e.name.starts_with("Paper ")).collect();
     assert_eq!(papers.len(), EXTRA_GRAINS.len());
     assert!(papers.iter().enumerate().all(|(i, e)| e.name == format!("Paper {}", i + 1)));
