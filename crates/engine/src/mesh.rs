@@ -239,6 +239,308 @@ impl Mesh {
         let twice = cover.iter().filter(|&&c| c > 1).count();
         if covered == 0 { 0.0 } else { twice as f32 / covered as f32 }
     }
+
+    /// Whether part `index` has any existing image maps in its material.
+    pub fn part_has_maps(&self, index: usize) -> bool {
+        let Some(part) = self.parts.get(index) else { return false };
+        let Some(m) = self.materials.iter().find(|m| m.name == part.material) else { return false };
+        m.color_map.is_some()
+            || m.roughness_map.is_some()
+            || m.metallic_map.is_some()
+            || m.normal_map.is_some()
+            || m.occlusion_map.is_some()
+    }
+
+    /// Rebuilds non-overlapping, unstretched atlas UVs for every part that has no existing image
+    /// maps and whose UVs are out-of-bounds, degenerate, heavily stretched, or overlapping.
+    pub fn ensure_non_overlapping_uvs(&mut self, tex_size: u32) {
+        for part_idx in 0..self.parts.len() {
+            if !self.part_has_maps(part_idx) && self.part_needs_atlas_uvs(part_idx, tex_size) {
+                self.rebuild_part_atlas_uvs(part_idx, tex_size);
+            }
+        }
+    }
+
+    /// Whether part `index` has out-of-bounds, degenerate, stretched, or overlapping UVs.
+    pub fn part_needs_atlas_uvs(&self, index: usize, tex_size: u32) -> bool {
+        let Some(part) = self.parts.get(index) else { return false };
+        let tris = self.triangles.get(part.first..part.first + part.count).unwrap_or(&[]);
+        if tris.is_empty() {
+            return false;
+        }
+        let occ_res = tex_size.clamp(256, 512) as usize;
+        let mut occ = vec![-1i32; occ_res * occ_res];
+        let dist2 = |a: [f32; 2], b: [f32; 2]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
+        let dist3 = |a: [f32; 3], b: [f32; 3]| {
+            ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+        };
+
+        for (tri_idx, t) in tris.iter().enumerate() {
+            let [Some(v0), Some(v1), Some(v2)] = t.map(|i| self.vertices.get(i as usize)) else {
+                return true;
+            };
+            let [uv0, uv1, uv2] = [v0.uv, v1.uv, v2.uv];
+            for u in [uv0, uv1, uv2] {
+                if !u[0].is_finite() || !u[1].is_finite() || u[0] < -0.02 || u[0] > 1.02 || u[1] < -0.02 || u[1] > 1.02
+                {
+                    return true;
+                }
+            }
+            let d0 = [uv1[0] - uv0[0], uv1[1] - uv0[1]];
+            let d1 = [uv2[0] - uv0[0], uv2[1] - uv0[1]];
+            let denom = d0[0] * d1[1] - d1[0] * d0[1];
+            if denom.abs() < 1e-7 {
+                return true;
+            }
+            let e0 = dist3(v0.position, v1.position);
+            let e1 = dist3(v1.position, v2.position);
+            let e2 = dist3(v2.position, v0.position);
+            if e0 > 1e-4 && e1 > 1e-4 && e2 > 1e-4 {
+                let r0 = dist2(uv0, uv1) / e0;
+                let r1 = dist2(uv1, uv2) / e1;
+                let r2 = dist2(uv2, uv0) / e2;
+                let r_max = r0.max(r1).max(r2);
+                let r_min = r0.min(r1).min(r2);
+                if r_min <= 1e-6 || (r_max / r_min) > 8.0 {
+                    return true;
+                }
+            }
+
+            let inv_denom = 1.0 / denom;
+            let min_u = uv0[0].min(uv1[0]).min(uv2[0]).clamp(0.0, 1.0);
+            let max_u = uv0[0].max(uv1[0]).max(uv2[0]).clamp(0.0, 1.0);
+            let min_v = uv0[1].min(uv1[1]).min(uv2[1]).clamp(0.0, 1.0);
+            let max_v = uv0[1].max(uv1[1]).max(uv2[1]).clamp(0.0, 1.0);
+            let n = occ_res as f32;
+            let gx_min = ((min_u * n).floor() as isize).clamp(0, occ_res as isize - 1) as usize;
+            let gx_max = ((max_u * n).floor() as isize).clamp(0, occ_res as isize - 1) as usize;
+            let gy_min = ((min_v * n).floor() as isize).clamp(0, occ_res as isize - 1) as usize;
+            let gy_max = ((max_v * n).floor() as isize).clamp(0, occ_res as isize - 1) as usize;
+
+            let c_u = (uv0[0] + uv1[0] + uv2[0]) / 3.0;
+            let c_v = (uv0[1] + uv1[1] + uv2[1]) / 3.0;
+            let cx = ((c_u * n).floor() as isize).clamp(0, occ_res as isize - 1) as usize;
+            let cy = ((c_v * n).floor() as isize).clamp(0, occ_res as isize - 1) as usize;
+            let c_idx = cy * occ_res + cx;
+            let tag = tri_idx as i32;
+            if occ[c_idx] != -1 && occ[c_idx] != tag {
+                return true;
+            }
+            for gy in gy_min..=gy_max {
+                let v_coord = (gy as f32 + 0.5) / n;
+                let row_off = gy * occ_res;
+                for gx in gx_min..=gx_max {
+                    let u_coord = (gx as f32 + 0.5) / n;
+                    let d2 = [u_coord - uv0[0], v_coord - uv0[1]];
+                    let w1 = (d2[0] * d1[1] - d1[0] * d2[1]) * inv_denom;
+                    let w2 = (d0[0] * d2[1] - d2[0] * d0[1]) * inv_denom;
+                    let w0 = 1.0 - w1 - w2;
+                    if w0 > 0.02 && w1 > 0.02 && w2 > 0.02 {
+                        let cell = row_off + gx;
+                        if occ[cell] != -1 && occ[cell] != tag {
+                            return true;
+                        }
+                        occ[cell] = tag;
+                    }
+                }
+            }
+            if occ[c_idx] == -1 {
+                occ[c_idx] = tag;
+            }
+        }
+        false
+    }
+
+    fn rebuild_part_atlas_uvs(&mut self, index: usize, tex_size: u32) {
+        let Some(part) = self.parts.get(index).cloned() else { return };
+        let first = part.first;
+        let total = part.count;
+        if total == 0 || first + total > self.triangles.len() {
+            return;
+        }
+
+        let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let cross = |a: [f32; 3], b: [f32; 3]| {
+            [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+        };
+        let norm = |v: [f32; 3]| {
+            let l = dot(v, v).sqrt();
+            if l > 1e-8 { [v[0] / l, v[1] / l, v[2] / l] } else { [0.0, 1.0, 0.0] }
+        };
+
+        let mut tris_v = Vec::with_capacity(total);
+        let mut tris_n = Vec::with_capacity(total);
+        let mut face_n = Vec::with_capacity(total);
+        let mut areas = Vec::with_capacity(total);
+        for t in &self.triangles[first..first + total] {
+            let [Some(a), Some(b), Some(c)] = t.map(|i| self.vertices.get(i as usize).copied()) else { return };
+            let cv = cross(sub(c.position, a.position), sub(b.position, a.position));
+            let area = dot(cv, cv).sqrt() * 0.5;
+            let fn_ = if area > 1e-6 { norm(cv) } else { [0.0, 1.0, 0.0] };
+            tris_v.push([a.position, b.position, c.position]);
+            tris_n.push([a.normal, b.normal, c.normal]);
+            face_n.push(fn_);
+            areas.push(area);
+        }
+
+        // Shared-edge adjacency using quantized 3D positions so seam-split vertices stay connected.
+        let quant = |p: [f32; 3]| [(p[0] * 1000.0).round() as i32, (p[1] * 1000.0).round() as i32, (p[2] * 1000.0).round() as i32];
+        let edge_key = |a: [i32; 3], b: [i32; 3]| if a <= b { (a, b) } else { (b, a) };
+        let mut edge_map: HashMap<([i32; 3], [i32; 3]), Vec<usize>> = HashMap::new();
+        for (ti, v) in tris_v.iter().enumerate() {
+            let q = [quant(v[0]), quant(v[1]), quant(v[2])];
+            for e in [edge_key(q[0], q[1]), edge_key(q[1], q[2]), edge_key(q[2], q[0])] {
+                edge_map.entry(e).or_default().push(ti);
+            }
+        }
+        let mut neighbors = vec![Vec::new(); total];
+        for list in edge_map.values() {
+            for ia in 0..list.len() {
+                for ib in (ia + 1)..list.len() {
+                    let (a, b) = (list[ia], list[ib]);
+                    neighbors[a].push(b);
+                    neighbors[b].push(a);
+                }
+            }
+        }
+
+        struct Chart {
+            tris: Vec<usize>,
+            uvs: Vec<[[f32; 2]; 3]>,
+            size: [f32; 2],
+        }
+
+        let mut assigned = vec![false; total];
+        let mut charts: Vec<Chart> = Vec::new();
+        let mut total_area = 0.0f32;
+
+        for seed in 0..total {
+            if assigned[seed] {
+                continue;
+            }
+            assigned[seed] = true;
+            let seed_n = face_n[seed];
+            let mut queue = vec![seed];
+            let mut chart_tris = Vec::new();
+            let mut avg_n = [0.0f32; 3];
+            let mut head = 0;
+            while head < queue.len() {
+                let curr = queue[head];
+                head += 1;
+                chart_tris.push(curr);
+                let w = areas[curr].max(1e-5);
+                avg_n[0] += face_n[curr][0] * w;
+                avg_n[1] += face_n[curr][1] * w;
+                avg_n[2] += face_n[curr][2] * w;
+                for &nb in &neighbors[curr] {
+                    if !assigned[nb] && dot(face_n[nb], seed_n) >= 0.45 {
+                        assigned[nb] = true;
+                        queue.push(nb);
+                    }
+                }
+            }
+
+            let chart_n = if dot(avg_n, avg_n) > 1e-8 { norm(avg_n) } else { seed_n };
+            let up_ref = if chart_n[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+            let tangent = norm(cross(up_ref, chart_n));
+            let bitangent = norm(cross(chart_n, tangent));
+
+            let mut local_uvs = Vec::with_capacity(chart_tris.len());
+            let mut min_p = [f32::INFINITY, f32::INFINITY];
+            let mut max_p = [f32::NEG_INFINITY, f32::NEG_INFINITY];
+            for &ti in &chart_tris {
+                let mut tri_p = [[0.0f32; 2]; 3];
+                for k in 0..3 {
+                    let p = [dot(tris_v[ti][k], tangent), dot(tris_v[ti][k], bitangent)];
+                    tri_p[k] = p;
+                    min_p[0] = min_p[0].min(p[0]);
+                    min_p[1] = min_p[1].min(p[1]);
+                    max_p[0] = max_p[0].max(p[0]);
+                    max_p[1] = max_p[1].max(p[1]);
+                }
+                local_uvs.push(tri_p);
+            }
+
+            let mut sz = [(max_p[0] - min_p[0]).max(0.002), (max_p[1] - min_p[1]).max(0.002)];
+            let rotate_90 = sz[1] > sz[0];
+            for tri_p in &mut local_uvs {
+                for p in tri_p {
+                    let q = [p[0] - min_p[0], p[1] - min_p[1]];
+                    *p = if rotate_90 { [q[1], q[0]] } else { q };
+                }
+            }
+            if rotate_90 {
+                sz = [sz[1], sz[0]];
+            }
+            total_area += sz[0] * sz[1];
+            charts.push(Chart { tris: chart_tris, uvs: local_uvs, size: sz });
+        }
+
+        let mut order: Vec<usize> = (0..charts.len()).collect();
+        order.sort_by(|&a, &b| charts[b].size[1].total_cmp(&charts[a].size[1]));
+
+        let side_f = tex_size.max(128) as f32;
+        let pad = (3.5 / side_f).max(0.004);
+        let max_w = charts.iter().map(|c| c.size[0]).fold(0.001f32, f32::max);
+        let max_h = charts.iter().map(|c| c.size[1]).fold(0.001f32, f32::max);
+        let usable = (1.0 - pad * 2.0).max(0.1);
+        let mut uv_scale = (0.72 / total_area.max(1e-6)).sqrt().min(usable / max_w).min(usable / max_h);
+
+        let mut packed_uvs = vec![[[0.0f32; 2]; 3]; total];
+        for attempt in 0..36 {
+            let cur_pad = if attempt < 18 { pad } else { (3.0 / side_f).max(0.003) };
+            let mut cur_x = cur_pad;
+            let mut cur_y = cur_pad;
+            let mut shelf_h = 0.0f32;
+            let mut overflow = false;
+
+            for &ci in &order {
+                let ch = &charts[ci];
+                let w = ch.size[0] * uv_scale;
+                let h = ch.size[1] * uv_scale;
+                if w > 1.0 - cur_pad * 2.0 {
+                    overflow = true;
+                    break;
+                }
+                if cur_x + w + cur_pad > 1.0 {
+                    cur_x = cur_pad;
+                    cur_y += shelf_h + cur_pad;
+                    shelf_h = 0.0;
+                }
+                if cur_y + h + cur_pad > 1.0 {
+                    overflow = true;
+                    break;
+                }
+                for (i, &ti) in ch.tris.iter().enumerate() {
+                    for k in 0..3 {
+                        packed_uvs[ti][k] = [
+                            (cur_x + ch.uvs[i][k][0] * uv_scale).clamp(0.0, 1.0),
+                            (cur_y + ch.uvs[i][k][1] * uv_scale).clamp(0.0, 1.0),
+                        ];
+                    }
+                }
+                cur_x += w + cur_pad;
+                shelf_h = shelf_h.max(h);
+            }
+            if !overflow {
+                break;
+            }
+            uv_scale *= 0.88;
+        }
+
+        for ti in 0..total {
+            let base = self.vertices.len() as u32;
+            for k in 0..3 {
+                self.vertices.push(Vertex {
+                    position: tris_v[ti][k],
+                    normal: tris_n[ti][k],
+                    uv: packed_uvs[ti][k],
+                });
+            }
+            self.triangles[first + ti] = [base, base + 1, base + 2];
+        }
+    }
 }
 
 /// How far along the line from `from` along `along` the triangle `a`, `b`, `c` lies, and how far
@@ -851,5 +1153,14 @@ f 1/1 2/2 3/3
         let tri = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 -2\nf 1/1/1 2/2/1 3/3/1\n";
         let mesh = read_obj(tri, None).unwrap();
         assert!(mesh.vertices.iter().all(|v| v.normal == [0.0, 0.0, -1.0]));
+    }
+
+    #[test]
+    fn overlapping_untextured_mesh_is_repacked_without_overlaps() {
+        let mut mesh = read_obj(CUBE, None).unwrap();
+        assert!(mesh.part_needs_atlas_uvs(0, 512));
+        mesh.ensure_non_overlapping_uvs(512);
+        assert_eq!(mesh.uv_overlap(0, 256), 0.0);
+        assert!(!mesh.repeats_textures());
     }
 }

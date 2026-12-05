@@ -4329,6 +4329,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** □ is held down: a canvas touch now does what □ + Touch (or □ + Pen) is set to. */
     var modifyHeld = false
         private set
+    var modifyPointerId: Long? = null
+        private set
 
     // when □ went down, and whether a touch has used it since
     private var modifyDownAt = 0L
@@ -4344,6 +4346,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** □ let go: a short press nothing used is a tap ([cancelled] when the finger slid off). */
     fun modifyReleased(cancelled: Boolean) {
         modifyHeld = false
+        modifyPointerId = null
         // a touch the canvas's touches took meanwhile used it too
         if (session?.setModifyHeld(false) == true) modifyUsed = true
         if (!cancelled && !modifyUsed && android.os.SystemClock.uptimeMillis() - modifyDownAt < MODIFY_TAP_MS) tapModify()
@@ -4381,6 +4384,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      * points, on the window): it presses the button, or dragged out from the bar's edge moves the bar.
      */
     fun modifyTouch(id: Long, x: Float, y: Float, ms: Long): io.github.artcraftandroid.procraft.ui.ModifyTouch {
+        modifyPointerId = id
         val (height, topBar) = sideBarRoom[0] to sideBarRoom[1]
         val drag = io.github.artcraftandroid.procraft.core.SideBarDrag(x, y, ms.toDouble(), rightHanded, height, topBar, sideBarCentre)
         val bar = object : io.github.artcraftandroid.procraft.ui.BarDrag {

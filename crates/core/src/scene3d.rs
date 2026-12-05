@@ -1007,10 +1007,11 @@ impl CanvasSession {
         };
         let extension = extension_of(&file_name);
         let (mtl, picked) = companions(&file, &extension, files);
-        let mesh = read_model(&file, &extension, mtl.as_deref())
+        let mut mesh = read_model(&file, &extension, mtl.as_deref())
             .map_err(|e| file_error("opening the model", mesh_error_text(&e)))?;
         let side = if texture_size == 0 { DEFAULT_TEXTURE_SIZE } else { texture_size.clamp(64, MOST_TEXTURE_SIZE) };
         let warnings = warnings_of(&mesh);
+        mesh.ensure_non_overlapping_uvs(side);
         let mut scene = Scene::new(mesh, ModelSource { bytes: file, extension, mtl }, side, 0, Vec::new());
         scene.picked = picked;
         scene.warnings = warnings;
@@ -1840,6 +1841,26 @@ impl CanvasSession {
         st.scene_turn(dx, dy);
         self.shared.frame(&mut st);
     }
+
+    /// The model camera's unit quaternion `[i, j, k, w]`, or empty if no 3D view is shown.
+    pub fn model_rotation(&self) -> Vec<f32> {
+        let st = self.shared.lock();
+        st.scene
+            .as_ref()
+            .filter(|s| !s.flat)
+            .and_then(|s| s.view.as_ref())
+            .map(|v| v.orbit.rotation.to_vec())
+            .unwrap_or_default()
+    }
+
+    /// Snaps the model camera to `yaw` about the upright axis and `pitch` up (radians).
+    pub fn snap_model_view(&self, yaw: f32, pitch: f32) {
+        let mut st = self.shared.lock();
+        if let Some(view) = st.scene.as_mut().and_then(|s| s.view.as_mut()) {
+            view.orbit.rotation = Orbit::rotation_of(yaw, pitch);
+            self.shared.frame(&mut st);
+        }
+    }
 }
 
 #[uniffi::export]
@@ -2627,9 +2648,10 @@ pub(crate) fn open_saved_model(dir: &Path, saved: &SavedModel) -> Result<Scene, 
     let extension = extension_of(&format!("model.{}", saved.extension));
     let bytes = fs::read(dir.join(format!("model.{extension}"))).map_err(|e| file_error("opening the model", e))?;
     let mtl = fs::read_to_string(dir.join("model.mtl")).ok();
-    let mesh = read_model(&bytes, &extension, mtl.as_deref())
+    let mut mesh = read_model(&bytes, &extension, mtl.as_deref())
         .map_err(|e| file_error("opening the model", mesh_error_text(&e)))?;
     let side = saved.texture_size.clamp(64, MOST_TEXTURE_SIZE);
+    mesh.ensure_non_overlapping_uvs(side);
     let waiting = saved
         .sets
         .iter()
