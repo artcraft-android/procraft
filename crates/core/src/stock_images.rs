@@ -1,6 +1,6 @@
 //! The recreated pictures bundled for stock shapes, grains and materials.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Cursor;
 use std::sync::{LazyLock, OnceLock};
 
@@ -427,62 +427,90 @@ const EXTRA_GRAINS: &[&str] = &[
 
 pub(crate) fn library(grain: bool) -> &'static [LibraryImage] {
     static TABS: LazyLock<[Vec<LibraryImage>; 2]> = LazyLock::new(|| {
-        let mut uses = HashMap::<u64, [BTreeSet<bool>; 2]>::new();
+        // The file names are only keys, never shown: a picture takes the name of the first stock
+        // brush that uses it in the tab (shapes, or grains with the materials).
+        let mut uses = HashMap::<u64, [(Option<String>, BTreeSet<bool>); 2]>::new();
         for brush in crate::stock_brushes::SETS.iter().flat_map(|set| set.brushes) {
-            for part in std::iter::once(brush).chain(brush.second) {
-                for (grain, slot) in
-                    [(false, part.shape), (true, part.grain), (true, part.metallic), (true, part.roughness)]
-                {
+            for (part, dual) in std::iter::once((brush, "")).chain(brush.second.map(|second| (second, " Dual"))) {
+                for (grain, slot, role) in [
+                    (false, part.shape, ""),
+                    (true, part.grain, ""),
+                    (true, part.metallic, " Metallic"),
+                    (true, part.roughness, " Roughness"),
+                ] {
                     if let Some(slot) = slot {
                         let [shapes, grains] = uses.entry(image_key(slot.key)).or_default();
-                        let variants = if grain { grains } else { shapes };
+                        let (name, variants) = if grain { grains } else { shapes };
+                        if name.is_none() {
+                            *name = Some(format!("{}{dual}{role}", brush.name));
+                        }
                         variants.insert(slot.inverted);
                     }
                 }
             }
         }
 
-        let mut tabs = [Vec::new(), Vec::new()];
+        // each tab's word for the pictures no brush uses, how many it has, the names taken
+        let mut tabs = [("Shape", 0u32, HashSet::new(), Vec::new()), ("Paper", 0u32, HashSet::new(), Vec::new())];
         for &(file, _) in IMAGES {
             if file == "blank.png" {
                 continue; // the presets use Brush-Preset-Blank
             }
             let sides = uses.remove(&stock_key(file)).unwrap_or_else(|| {
-                if EXTRA_GRAINS.contains(&file) {
-                    [BTreeSet::new(), BTreeSet::from([false])]
-                } else {
-                    [BTreeSet::from([false]), BTreeSet::new()]
-                }
+                let side = |shown: bool| (None, if shown { BTreeSet::from([false]) } else { BTreeSet::new() });
+                let grain = EXTRA_GRAINS.contains(&file);
+                [side(!grain), side(grain)]
             });
-            for (tab, variants) in tabs.iter_mut().zip(sides) {
-                for inverted in variants {
-                    let mut name =
-                        if file == "brush-preset-blank.png" { "Blank".to_owned() } else { display_name(file) };
-                    if inverted {
-                        name.push_str(" (Inverted)");
+            for ((word, unused, taken, images), (name, variants)) in tabs.iter_mut().zip(sides) {
+                if variants.is_empty() {
+                    continue;
+                }
+                let base = match name {
+                    _ if file == "brush-preset-blank.png" => "Blank".to_owned(),
+                    Some(name) => name,
+                    None => {
+                        *unused += 1;
+                        format!("{word} {unused}")
                     }
-                    tab.push(LibraryImage { name, stock: StockImage { name: file.to_owned(), inverted } });
+                };
+                // brushes in different sets can share a name
+                let mut own = base.clone();
+                let mut n = 2;
+                while !taken.insert(own.clone()) {
+                    own = format!("{base} {n}");
+                    n += 1;
+                }
+                for inverted in variants {
+                    let name = if inverted { format!("{own} (Inverted)") } else { own.clone() };
+                    images.push(LibraryImage { name, stock: StockImage { name: file.to_owned(), inverted } });
                 }
             }
         }
-        for tab in &mut tabs {
-            tab.sort_by(|a, b| a.name.cmp(&b.name));
-        }
-        tabs
+        tabs.map(|(_, _, _, mut images)| {
+            images.sort_by_cached_key(|entry| sort_key(&entry.name));
+            images
+        })
     });
     let [shapes, grains] = &*TABS;
     if grain { grains } else { shapes }
 }
 
-fn display_name(file: &str) -> String {
-    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
-    stem.split(['-', '_'])
-        .map(|word| match word {
-            "dof" | "gl" | "osb" => word.to_ascii_uppercase(),
-            _ => word.get(..1).unwrap_or_default().to_ascii_uppercase() + word.get(1..).unwrap_or_default(),
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+/// `name` with its numbers zero-padded, so that "Shape 2" sorts before "Shape 10".
+fn sort_key(name: &str) -> String {
+    let mut key = String::with_capacity(name.len() + 8);
+    let mut digits = String::new();
+    for c in name.chars().map(Some).chain([None]) {
+        if let Some(digit) = c.filter(char::is_ascii_digit) {
+            digits.push(digit);
+            continue;
+        }
+        if !digits.is_empty() {
+            key.push_str(&format!("{digits:0>8}"));
+            digits.clear();
+        }
+        key.extend(c);
+    }
+    key
 }
 
 #[cfg(test)]

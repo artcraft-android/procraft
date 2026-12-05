@@ -86,11 +86,14 @@ fn studio_picker_uses_the_bundled_masks_and_keeps_them_by_name() {
     assert_eq!(s.studio_source(SourceKind::Grain), procraft_engine::textures::grain_image(2).unwrap().pixels);
 
     let mut picked = Vec::new();
-    for (kind, grain, file, inverted, label) in [
-        (SourceKind::Shape, false, "brush-artery-water-flicks.jpg", false, "Brush Artery Water Flicks"),
-        (SourceKind::Grain, true, "brush-artery-graphite.jpg", true, "Brush Artery Graphite (Inverted)"),
+    for (kind, grain, file, inverted) in [
+        (SourceKind::Shape, false, "brush-artery-water-flicks.jpg", false),
+        (SourceKind::Grain, true, "brush-artery-graphite.jpg", true),
     ] {
-        let index = studio_source_library(grain).iter().position(|name| name == label).unwrap() as u32;
+        let entries = library(grain);
+        let index = entries.iter().position(|e| e.stock.name == file && e.stock.inverted == inverted).unwrap();
+        assert_eq!(studio_source_library(grain)[index], entries[index].name);
+        let index = index as u32;
         let expected = source(stock_key(file), inverted).unwrap();
         let pixels = studio_library_image(grain, index, false);
         assert_eq!(pixels, expected.pixels.to_vec());
@@ -109,6 +112,45 @@ fn studio_picker_uses_the_bundled_masks_and_keeps_them_by_name() {
     for (kind, pixels) in picked {
         assert_eq!(reopened.studio_source(kind), pixels);
     }
+}
+
+#[test]
+fn the_library_names_each_picture_its_own_way_once_per_tab() {
+    // a text's words, lower case and spaced, so a file's stem can be found in a name
+    let words = |text: &str| {
+        let words: Vec<_> = text.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        format!(" {} ", words.join(" ").to_lowercase())
+    };
+    let stems: Vec<_> =
+        IMAGES.iter().map(|&(file, _)| words(file.rsplit_once('.').map_or(file, |(stem, _)| stem))).collect();
+    for grain in [false, true] {
+        let mut names = HashSet::new();
+        for entry in library(grain) {
+            assert!(names.insert(entry.name.as_str()), "{} is in the tab twice", entry.name);
+            let name = words(&entry.name);
+            for stem in &stems {
+                // a one-word stem can be an everyday word in one of our brush names
+                let shown = if stem.trim().contains(' ') { name.contains(stem.as_str()) } else { name == *stem };
+                assert!(!shown, "{} shows the file name {}", entry.name, stem.trim());
+            }
+        }
+    }
+
+    // named after the first brush that uses them, the unused ones numbered in order
+    let first = &crate::stock_brushes::SETS[0].brushes[0];
+    let shape = first.shape.unwrap();
+    let named = library(false)
+        .iter()
+        .find(|e| stock_key(&e.stock.name) == image_key(shape.key) && e.stock.inverted == shape.inverted)
+        .unwrap();
+    assert_eq!(named.name, format!("{}{}", first.name, if shape.inverted { " (Inverted)" } else { "" }));
+    let papers: Vec<_> = library(true).iter().filter(|e| e.name.starts_with("Paper ")).collect();
+    assert_eq!(papers.len(), EXTRA_GRAINS.len());
+    assert!(papers.iter().enumerate().all(|(i, e)| e.name == format!("Paper {}", i + 1)));
+    let shapes: Vec<_> =
+        library(false).iter().filter_map(|e| e.name.strip_prefix("Shape ")?.parse::<u32>().ok()).collect();
+    assert!(shapes.iter().enumerate().all(|(i, &n)| n == i as u32 + 1), "{shapes:?}");
+    assert!(library(false).iter().chain(library(true)).any(|e| e.name == "Blank"));
 }
 
 #[test]
